@@ -13,6 +13,63 @@ function rprCondition(string $condition, bool $mysqlMetadata = false): array
     return (new ReflectionMethod(RouteEstimateProvenanceReadinessService::class, 'condition'))->invoke(new RouteEstimateProvenanceReadinessService, $condition, $mysqlMetadata);
 }
 
+/** Captured MariaDB 11.8.8 CHECK clauses and JSON alias metadata; no record data. */
+function rprMariaFixture(): array
+{
+    $fixture = rprMysqlFixture();
+    $fixture['version'] = '11.8.8';
+    foreach (['route_snapshot', 'routing_options'] as $name) {
+        $fixture['columns'][$name][0] = 'longtext';
+        $fixture['columns'][$name][1] = 'longtext';
+        $fixture['collations'][$name] = 'utf8mb4_bin';
+    }
+    $fixture['checks'] = json_decode(<<<'JSON'
+{
+    "rep_marker_ck": "`current_marker` is null or `current_marker` = 1",
+    "rep_mode_ck": "`calculation_mode` in ('manual','planned')",
+    "rep_status_ck": "`verification_status` in ('current','superseded','invalidated')",
+    "rep_current_state_ck": "`verification_status` = 'current' and `current_marker` is not null and `current_marker` = 1 and `ended_at_utc` is null and `end_reason` is null or `verification_status` <> 'current' and `current_marker` is null and `ended_at_utc` is not null and `end_reason` is not null",
+    "rep_mode_fields_ck": "`calculation_mode` = 'manual' and `calculation_uuid` is null and `proof_version` is null and `departure_at_utc` is null and `hospital_timezone` is null and `schedule_fingerprint` is null and `provider` is null and `routing_strategy` is null and `routing_options` is null and `traffic_model_status` is null and `verification_scope` is null and `calculated_at_utc` is null and `distance_meters` is null and `duration_seconds` is null and `proof_issued_at_utc` is null and `proof_expires_at_utc` is null or `calculation_mode` = 'planned' and `calculation_uuid` is not null and `proof_version` is not null and `departure_at_utc` is not null and `hospital_timezone` is not null and `schedule_fingerprint` is not null and `provider` is not null and `routing_strategy` is not null and `routing_options` is not null and `traffic_model_status` is not null and `verification_scope` is not null and `calculated_at_utc` is not null and `distance_meters` is not null and `duration_seconds` is not null and `proof_issued_at_utc` is not null and `proof_expires_at_utc` is not null and `proof_version` = 2 and `hospital_timezone` = 'Asia/Manila' and `provider` = 'TomTom' and `verification_scope` = 'requested_context_only' and `traffic_model_status` in ('unknown','returned','unavailable') and `estimated_distance_km` is not null and `estimated_duration_minutes` is not null",
+    "rep_revisions_ck": "`source_route_revision` >= 0 and `saved_route_revision` > `source_route_revision` and `snapshot_version` > 0",
+    "rep_metrics_ck": "(`distance_meters` is null or `distance_meters` >= 0) and (`duration_seconds` is null or `duration_seconds` >= 0) and (`estimated_distance_km` is null or `estimated_distance_km` >= 0) and (`estimated_duration_minutes` is null or `estimated_duration_minutes` >= 0)",
+    "rep_snapshot_json_ck": "json_valid(`route_snapshot`)",
+    "rep_options_json_ck": "`routing_options` is null or json_valid(`routing_options`)"
+}
+JSON, true, 64, JSON_THROW_ON_ERROR);
+
+    return $fixture;
+}
+
+it('accepts captured MariaDB metadata only with enforced JSON and relational invariants', function (string $driver): void {
+    $fixture = rprMariaFixture();
+    if ($driver === 'mysql') {
+        $fixture['version'] = '11.8.8-MariaDB-ubu2404';
+    }
+    expect((new RouteEstimateProvenanceReadinessService)->installed(rprMysqlConnection($fixture, $driver)))->toBeTrue();
+})->with(['mysql', 'mariadb']);
+
+it('keeps MariaDB readiness fail closed for weakened schema and enforcement', function (string $change): void {
+    $fixture = rprMariaFixture();
+    match ($change) {
+        'checks_off' => $fixture['checks_enabled'] = 0,
+        'foreign_keys_off' => $fixture['foreign_keys_enabled'] = 0,
+        'missing_json_check' => $fixture['checks'] = array_diff_key($fixture['checks'], ['rep_snapshot_json_ck' => true]),
+        'missing_mode_check' => $fixture['checks'] = array_diff_key($fixture['checks'], ['rep_mode_fields_ck' => true]),
+        'json_collation' => $fixture['collations']['route_snapshot'] = 'utf8mb4_general_ci',
+        'json_type' => $fixture['columns']['route_snapshot'][0] = 'text',
+        'marker_semantics' => $fixture['checks']['rep_marker_ck'] = 'current_marker IS NULL OR current_marker >= 1',
+        'wrong_literal_case' => $fixture['checks']['rep_mode_fields_ck'] = str_replace("'TomTom'", "'tomtom'", $fixture['checks']['rep_mode_fields_ck']),
+        'unsupported_version' => $fixture['version'] = '11.8.7',
+        'future_series' => $fixture['version'] = '12.0.1',
+        'non_transactional' => $fixture['engine'] = 'MyISAM',
+        'missing_unique' => $fixture['indexes'] = array_diff_key($fixture['indexes'], ['rep_current_uq' => true]),
+        'wrong_foreign_key' => $fixture['foreign']['route_plan_id'][1] = 'cascade',
+    };
+    expect(fn () => (new RouteEstimateProvenanceReadinessService)->installed(rprMysqlConnection($fixture, 'mariadb')))
+        ->toThrow(HttpResponseException::class);
+})->with(['checks_off', 'foreign_keys_off', 'missing_json_check', 'missing_mode_check', 'json_collation', 'json_type',
+    'marker_semantics', 'wrong_literal_case', 'unsupported_version', 'future_series', 'non_transactional', 'missing_unique', 'wrong_foreign_key']);
+
 /** Captured MySQL 8.4.13 schema metadata, reduced to readiness fields; no record data. */
 function rprMysqlFixture(): array
 {
@@ -82,22 +139,22 @@ function rprMysqlFixture(): array
 JSON, true, 64, JSON_THROW_ON_ERROR);
 }
 
-/** An unconnected metadata-only MySQL double; real PDO access is forbidden. */
-function rprMysqlConnection(array $fixture): Connection
+/** An unconnected metadata-only double; real PDO access is forbidden. */
+function rprMysqlConnection(array $fixture, string $driver = 'mysql'): Connection
 {
     $connection = Mockery::mock(Connection::class);
     $schema = Mockery::mock(Builder::class);
     $connection->shouldNotReceive('getPdo');
     $connection->shouldReceive('getSchemaBuilder')->andReturn($schema);
-    $connection->shouldReceive('getDriverName')->andReturn('mysql');
-    $connection->shouldReceive('getServerVersion')->andReturn('8.4.13');
+    $connection->shouldReceive('getDriverName')->andReturn($driver);
+    $connection->shouldReceive('getServerVersion')->andReturn($fixture['version'] ?? '8.4.13');
     $connection->shouldReceive('getTablePrefix')->andReturn('');
     $connection->shouldReceive('getDatabaseName')->andReturn('synthetic_metadata');
     $schema->shouldReceive('hasTable')->with('route_estimate_provenances')->andReturn(true);
     $schema->shouldReceive('hasColumn')->with('route_plans', 'estimate_revision')->andReturn($fixture['has_revision'] ?? true);
     $columns = [];
     foreach ($fixture['columns'] as $name => [$typeName, $type, $nullable, $default]) {
-        $columns[] = ['name' => $name, 'type_name' => $typeName, 'type' => $type, 'nullable' => $nullable, 'default' => $default];
+        $columns[] = ['name' => $name, 'type_name' => $typeName, 'type' => $type, 'nullable' => $nullable, 'default' => $default, 'collation' => $fixture['collations'][$name] ?? null];
     }
     $schema->shouldReceive('getColumns')->with('route_estimate_provenances')->andReturn($columns);
     $schema->shouldReceive('getColumns')->with('route_plans')->andReturn([
@@ -121,6 +178,10 @@ function rprMysqlConnection(array $fixture): Connection
         $checks[] = (object) ['name' => $name, 'clause' => $clause, 'enforced' => $fixture['enforced'] ?? 'YES'];
     }
     $connection->shouldReceive('select')->withArgs(fn (string $sql, array $bindings): bool => str_contains($sql, 'information_schema.CHECK_CONSTRAINTS') && $bindings === ['synthetic_metadata', 'route_estimate_provenances', 'CHECK'])->andReturn($checks);
+    if (isset($fixture['version'])) {
+        $connection->shouldReceive('selectOne')->with('SELECT @@SESSION.check_constraint_checks AS checks_enabled, @@SESSION.foreign_key_checks AS foreign_keys_enabled')
+            ->andReturn((object) ['checks_enabled' => $fixture['checks_enabled'] ?? 1, 'foreign_keys_enabled' => $fixture['foreign_keys_enabled'] ?? 1]);
+    }
 
     return $connection;
 }

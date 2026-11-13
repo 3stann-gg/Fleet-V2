@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\RouteEstimateDatabaseSupport;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -13,11 +14,11 @@ return new class extends Migration
     public function up(): void
     {
         $connection = DB::connection($this->getConnection());
-        if ($connection->getDriverName() === 'mysql') {
-            $version = $connection->getServerVersion();
-            if (str_contains(strtolower($version), 'mariadb') || version_compare($version, '8.0.16', '<')) {
-                throw new RuntimeException('Provenance requires MySQL with enforced CHECK constraints (8.0.16 or newer).');
-            }
+        if (! RouteEstimateDatabaseSupport::supported($connection)) {
+            throw new RuntimeException('Provenance requires SQLite, MySQL 8.0.16+, or MariaDB 11.8.8+ in the 11.8 series.');
+        }
+        if (RouteEstimateDatabaseSupport::isMariaDb($connection) && ! RouteEstimateDatabaseSupport::mariaDbConstraintsEnforced($connection)) {
+            throw new RuntimeException('MariaDB CHECK and foreign key enforcement must be enabled before provenance DDL.');
         }
         foreach ($this->statements($connection) as $statement) {
             $connection->statement($statement);
@@ -28,12 +29,12 @@ return new class extends Migration
     private function statements(Connection $connection): array
     {
         $driver = $connection->getDriverName();
-        if (! in_array($driver, ['sqlite', 'mysql'], true)) {
-            throw new RuntimeException('The provenance schema supports SQLite and MySQL only.');
+        if (! in_array($driver, ['sqlite', 'mysql', 'mariadb'], true)) {
+            throw new RuntimeException('The provenance schema supports SQLite, MySQL and MariaDB only.');
         }
         $blueprint = new Blueprint($connection, 'route_estimate_provenances', function (Blueprint $table) use ($driver): void {
             $table->create();
-            if ($driver === 'mysql') {
+            if ($driver !== 'sqlite') {
                 $table->engine('InnoDB');
             }
             $table->id();

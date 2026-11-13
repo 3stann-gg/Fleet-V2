@@ -28,10 +28,12 @@ final class RouteEstimateProvenanceReadinessService
         }
         $this->require($table && $revision);
         $driver = $connection->getDriverName();
-        $this->require(in_array($driver, ['sqlite', 'mysql'], true));
-        if ($driver === 'mysql') {
-            $version = $connection->getServerVersion();
-            $this->require(! str_contains(strtolower($version), 'mariadb') && version_compare($version, '8.0.16', '>='));
+        $this->require(RouteEstimateDatabaseSupport::supported($connection));
+        $mariaDb = RouteEstimateDatabaseSupport::isMariaDb($connection);
+        if ($driver !== 'sqlite') {
+            if ($mariaDb) {
+                $this->require(RouteEstimateDatabaseSupport::mariaDbConstraintsEnforced($connection));
+            }
             $tables = array_map(fn (string $name): string => $connection->getTablePrefix().$name, ['route_plans', 'reservations', 'route_stops', 'audit_logs', 'route_estimate_provenances']);
             $engines = $connection->select('SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?,?,?,?,?)', [$connection->getDatabaseName(), ...$tables]);
             $this->require(count($engines) === count($tables));
@@ -58,7 +60,7 @@ final class RouteEstimateProvenanceReadinessService
         }
         foreach (['id', 'route_plan_id', 'reservation_id', 'accepted_by_user_id', 'proof_version', 'source_route_revision', 'saved_route_revision', 'snapshot_version', 'current_marker', 'estimated_duration_minutes'] as $name) {
             $this->require(str_contains(strtolower($columns[$name]['type_name']), 'int'));
-            if ($driver === 'mysql') {
+            if ($driver !== 'sqlite') {
                 $this->require(str_contains(strtolower($columns[$name]['type']), 'unsigned'));
             }
         }
@@ -66,7 +68,11 @@ final class RouteEstimateProvenanceReadinessService
             $this->require(strtolower($columns[$name]['type_name']) === 'datetime' && ($driver === 'sqlite' || strtolower($columns[$name]['type']) === 'datetime(6)'));
         }
         foreach (['route_snapshot', 'routing_options'] as $name) {
-            $this->require($driver === 'sqlite' ? in_array($columns[$name]['type_name'], ['text', 'json'], true) : $columns[$name]['type_name'] === 'json');
+            $this->require($driver === 'sqlite'
+                ? in_array($columns[$name]['type_name'], ['text', 'json'], true)
+                : ($mariaDb
+                    ? $columns[$name]['type_name'] === 'longtext' && $columns[$name]['collation'] === 'utf8mb4_bin'
+                    : $columns[$name]['type_name'] === 'json'));
         }
         foreach (['calculation_mode' => 'varchar(16)', 'calculation_uuid' => 'char(36)', 'hospital_timezone' => 'varchar(64)',
             'schedule_fingerprint' => 'char(64)', 'provider' => 'varchar(32)', 'routing_strategy' => 'varchar(100)',
@@ -93,7 +99,7 @@ final class RouteEstimateProvenanceReadinessService
         }
         $checks = $this->checks($connection);
         foreach ($this->expectedChecks() as $name => $condition) {
-            $this->require(isset($checks[$name]) && $this->condition($checks[$name], $driver === 'mysql') === $this->condition($condition));
+            $this->require(isset($checks[$name]) && $this->condition($checks[$name], $driver !== 'sqlite') === $this->condition($condition));
         }
 
         return true;
@@ -110,10 +116,13 @@ final class RouteEstimateProvenanceReadinessService
 
             return array_column($matches, 2, 1);
         }
-        $rows = $connection->select('SELECT tc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause, tc.ENFORCED AS enforced FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = ?', [$connection->getDatabaseName(), $table, 'CHECK']);
+        $mariaDb = RouteEstimateDatabaseSupport::isMariaDb($connection);
+        $rows = $connection->select($mariaDb
+            ? 'SELECT tc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME AND cc.TABLE_NAME = tc.TABLE_NAME WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = ?'
+            : 'SELECT tc.CONSTRAINT_NAME AS name, cc.CHECK_CLAUSE AS clause, tc.ENFORCED AS enforced FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = ?', [$connection->getDatabaseName(), $table, 'CHECK']);
         $checks = [];
         foreach ($rows as $row) {
-            $this->require($row->enforced === 'YES');
+            $this->require(($mariaDb || $row->enforced === 'YES') && ! isset($checks[$row->name]));
             $checks[$row->name] = $row->clause;
         }
 

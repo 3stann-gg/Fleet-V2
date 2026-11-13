@@ -391,7 +391,7 @@ final class RouteEstimateProvenanceService
         $this->integer($actorId, 1);
         $this->require($connectionName !== '', 'An explicit writer connection is required.');
         $connection = DB::connection($connectionName);
-        $this->require(in_array($connection->getDriverName(), ['sqlite', 'mysql'], true), 'Unsupported writer connection.');
+        $this->require(in_array($connection->getDriverName(), ['sqlite', 'mysql', 'mariadb'], true), 'Unsupported writer connection.');
         $this->require($connection->transactionLevel() === 0 && ! $connection->getPdo()->inTransaction(), 'The writer requires its own top-level transaction.');
 
         return $this->writerTransaction($connection, function () use ($connection, $connectionName, $routeId, $reservationId, $expectedRevision, $actorId, $changes, $authorize, $audit): array {
@@ -581,7 +581,7 @@ final class RouteEstimateProvenanceService
                 }
                 if ($entryLevel !== 0 || $attempt >= 3 || ! $exception instanceof QueryException
                     || ($exception->errorInfo[0] ?? null) !== '40001' || (int) ($exception->errorInfo[1] ?? 0) !== 1213
-                    || $connection->getDriverName() !== 'mysql' || $connection->transactionLevel() !== 0 || $pdo->inTransaction()) {
+                    || ! in_array($connection->getDriverName(), ['mysql', 'mariadb'], true) || $connection->transactionLevel() !== 0 || $pdo->inTransaction()) {
                     throw $exception;
                 }
                 RouteSaveDiagnosticService::retryScheduled($attempt);
