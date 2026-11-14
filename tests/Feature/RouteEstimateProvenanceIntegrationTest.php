@@ -15,6 +15,8 @@ use App\Services\RouteEstimateProvenanceService;
 use App\Services\TomTomRoutingService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -777,3 +779,347 @@ it('preserves creation and duplication as unrecorded draft routes without copyin
     expect($copy->estimate_revision)->toBe(0)->and(RouteEstimateProvenance::query()->where('route_plan_id', $copy->id)->exists())->toBeFalse()
         ->and(RouteEstimateProvenance::query()->where('route_plan_id', $this->route->id)->sole()->verification_status)->toBe('current');
 })->with([true, false]);
+
+it('rechecks the proof bound reservation schedule at Save without fallback or partial writes', function (
+    string $operation,
+    string $change,
+): void {
+    rpiEnablePlanned();
+    $previous = rpiEvidence($this->route, true);
+    $backgroundRoute = rpiRoute();
+    rpiAssign($backgroundRoute->reservation);
+    $backgroundRoute->update(['status' => 'Ready For Dispatch']);
+    Dispatch::query()->create([
+        'dispatch_number' => 'SYNTHETIC-PROOF-SCHEDULE-'.Str::uuid(),
+        'reservation_id' => $backgroundRoute->reservation_id,
+        'dispatch_date' => '2026-11-20',
+        'departure_time' => '09:00:00',
+        'trip_status' => 'Pending',
+    ]);
+    AuditLog::query()->create([
+        'user_id' => $this->user->id,
+        'module' => 'Route Planning',
+        'action' => 'Created',
+        'description' => 'Synthetic proof schedule baseline',
+        'auditable_type' => RoutePlan::class,
+        'auditable_id' => $backgroundRoute->id,
+    ]);
+    expect($this->user->can('update', $this->route))->toBeTrue();
+    $target = $operation === 'transition' ? 'Planned' : 'Draft';
+    $payload = rpiPlannedPayload($this, $this->route, $target, $operation);
+    $proof = json_decode(Crypt::decryptString($payload['optimization_proof']), true, flags: JSON_THROW_ON_ERROR);
+    $departure = [
+        'mode' => 'planned', 'depart_at' => '2026-11-20T09:00:00+08:00', 'timezone' => 'Asia/Manila',
+        'source' => 'reservation_schedule', 'verification' => 'requested_context_only',
+    ];
+    $routing = [
+        'api_version' => '1', 'route_type' => 'fastest', 'travel_mode' => 'car', 'traffic' => true,
+        'depart_at' => $departure['depart_at'],
+    ];
+    $fingerprint = hash('sha256', json_encode([
+        'reservation_id' => $this->route->reservation_id,
+        'schedule_date' => $this->route->reservation->getRawOriginal('schedule_date'),
+        'schedule_time' => $this->route->reservation->getRawOriginal('schedule_time'),
+    ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+    expect($proof['version'])->toBe(2)->and($proof['user_id'])->toBe($this->user->id)
+        ->and($proof['departure_context'])->toBe($departure)
+        ->and($proof['routing_context'])->toBe($routing)
+        ->and($proof['schedule_fingerprint'])->toBe($fingerprint);
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => $request['departAt'] === $departure['depart_at']
+        && $request['traffic'] === 'true' && $request['routeType'] === 'fastest' && $request['travelMode'] === 'car');
+    Http::fake();
+
+    $schedule = match ($change) {
+        'unchanged' => [],
+        'date' => ['schedule_date' => '2026-11-21'],
+        'time' => ['schedule_time' => '10:00:00'],
+        'seconds' => ['schedule_time' => '09:00:01'],
+        'past departure' => ['schedule_date' => '2026-11-11'],
+    };
+    if ($schedule !== []) {
+        $this->route->reservation->update($schedule);
+    }
+    $this->travel(1)->seconds();
+    expect(now()->timestamp)->toBeLessThan($proof['expires_at']);
+    // The intentional fixture schedule change precedes the rejection snapshot; Save must not undo or alter it.
+    $before = rpiState();
+    expect(array_keys($before))->toBe([
+        'route_plans', 'route_stops', 'reservations', 'audit_logs', 'dispatch', 'route_estimate_provenances',
+    ]);
+    foreach ($before as $rows) {
+        expect(json_decode($rows, true, flags: JSON_THROW_ON_ERROR))->not->toBeEmpty();
+    }
+    $response = $operation === 'update'
+        ? $this->putJson(route('route-planning.update', $this->route), $payload)
+        : $this->postJson(route('route-planning.transition', $this->route), $payload);
+
+    if ($change === 'unchanged') {
+        $response->assertOk()->assertJsonPath('success', true)->assertJsonMissingPath('code')
+            ->assertJsonPath('routePlan.status', $target)->assertJsonPath('routePlan.estimate_revision', 2)
+            ->assertJsonPath('estimateProvenance.status', 'current_planned');
+        $current = RouteEstimateProvenance::query()->where('route_plan_id', $this->route->id)
+            ->where('current_marker', 1)->sole();
+        expect($current->calculation_uuid)->toBe($proof['calculation_id'])
+            ->and($current->schedule_fingerprint)->toBe($fingerprint)
+            ->and($current->hospital_timezone)->toBe('Asia/Manila')
+            ->and($current->departure_at_utc->utc()->format('Y-m-d H:i:s'))->toBe('2026-11-20 01:00:00')
+            ->and($current->routing_options)->toBe($routing)
+            ->and($current->traffic_model_status)->toBe('unknown')
+            ->and($current->verification_scope)->toBe('requested_context_only')
+            ->and($previous->fresh()->verification_status)->toBe('superseded');
+        $after = rpiState();
+        expect($after['reservations'])->toBe($before['reservations'])
+            ->and($after['dispatch'])->toBe($before['dispatch']);
+    } else {
+        $response->assertUnprocessable()->assertExactJson([
+            'success' => false,
+            'code' => 'ROUTE_PLANNED_PROOF_INVALID',
+            'message' => 'The planned result is invalid or stale. Calculate the route again.',
+        ]);
+        expect(rpiState())->toBe($before)
+            ->and($this->route->fresh()->status)->toBe('Draft')
+            ->and($this->route->fresh()->estimate_revision)->toBe(1)
+            ->and($previous->fresh()->verification_status)->toBe('current');
+    }
+    Http::assertNothingSent();
+})->with(['ordinary Save' => 'update', 'lifecycle transition' => 'transition'])
+    ->with(['unchanged', 'date', 'time', 'seconds', 'past departure']);
+
+it('enforces the backend issued planned proof expiration boundary without fallback or partial writes', function (
+    string $operation,
+    int $elapsed,
+    bool $accepted,
+): void {
+    rpiEnablePlanned();
+    $previous = rpiEvidence($this->route, true);
+    $backgroundRoute = rpiRoute();
+    rpiAssign($backgroundRoute->reservation);
+    $backgroundRoute->update(['status' => 'Ready For Dispatch']);
+    Dispatch::query()->create([
+        'dispatch_number' => 'SYNTHETIC-PROOF-EXPIRY-'.Str::uuid(),
+        'reservation_id' => $backgroundRoute->reservation_id,
+        'dispatch_date' => '2026-11-20',
+        'departure_time' => '09:00:00',
+        'trip_status' => 'Pending',
+    ]);
+    AuditLog::query()->create([
+        'user_id' => $this->user->id,
+        'module' => 'Route Planning',
+        'action' => 'Created',
+        'description' => 'Synthetic proof expiration baseline',
+        'auditable_type' => RoutePlan::class,
+        'auditable_id' => $backgroundRoute->id,
+    ]);
+    expect($this->user->can('update', $this->route))->toBeTrue();
+    $issuedAt = CarbonImmutable::now();
+    $target = $operation === 'transition' ? 'Planned' : 'Draft';
+    $payload = rpiPlannedPayload($this, $this->route, $target, $operation);
+    $proof = json_decode(Crypt::decryptString($payload['optimization_proof']), true, flags: JSON_THROW_ON_ERROR);
+    expect($proof['version'])->toBe(2)->and($proof['proof_type'])->toBe('planned_route')
+        ->and($proof['user_id'])->toBe($this->user->id)
+        ->and($proof['issued_at'])->toBe($issuedAt->timestamp)
+        ->and($proof['expires_at'] - $proof['issued_at'])->toBe(PlannedRouteProofService::LIFETIME_SECONDS)
+        ->and(PlannedRouteProofService::LIFETIME_SECONDS)->toBe(1800);
+    Http::assertSentCount(1);
+    Http::fake();
+    $before = rpiState();
+    expect(array_keys($before))->toBe([
+        'route_plans', 'route_stops', 'reservations', 'audit_logs', 'dispatch', 'route_estimate_provenances',
+    ]);
+    foreach ($before as $rows) {
+        expect(json_decode($rows, true, flags: JSON_THROW_ON_ERROR))->not->toBeEmpty();
+    }
+
+    $this->travelTo($issuedAt->addSeconds($elapsed));
+    // Keep the authorized session active so the independent idle timeout cannot mask proof expiration.
+    $this->withSession(['last_user_activity' => now()->timestamp]);
+    $response = $operation === 'update'
+        ? $this->putJson(route('route-planning.update', $this->route), $payload)
+        : $this->postJson(route('route-planning.transition', $this->route), $payload);
+
+    if ($accepted) {
+        $response->assertOk()->assertJsonPath('success', true)->assertJsonMissingPath('code')
+            ->assertJsonPath('routePlan.status', $target)->assertJsonPath('routePlan.estimate_revision', 2)
+            ->assertJsonPath('estimateProvenance.status', 'current_planned');
+        $current = RouteEstimateProvenance::query()->where('route_plan_id', $this->route->id)
+            ->where('current_marker', 1)->sole();
+        expect($current->calculation_uuid)->toBe($proof['calculation_id'])
+            ->and($current->proof_issued_at_utc->timestamp)->toBe($proof['issued_at'])
+            ->and($current->proof_expires_at_utc->timestamp)->toBe($proof['expires_at'])
+            ->and($previous->fresh()->verification_status)->toBe('superseded')
+            ->and(AuditLog::query()->count())->toBe(2);
+    } else {
+        $response->assertUnprocessable()->assertExactJson([
+            'success' => false,
+            'code' => 'ROUTE_PLANNED_PROOF_INVALID',
+            'message' => 'The planned result is invalid or stale. Calculate the route again.',
+        ]);
+        expect(rpiState())->toBe($before)
+            ->and($this->route->fresh()->status)->toBe('Draft')
+            ->and($this->route->fresh()->estimate_revision)->toBe(1)
+            ->and($previous->fresh()->verification_status)->toBe('current');
+    }
+    Http::assertNothingSent();
+})->with(['ordinary Save' => 'update', 'lifecycle transition' => 'transition'])
+    ->with([
+        'fresh proof' => [0, true],
+        'one second before expiry' => [PlannedRouteProofService::LIFETIME_SECONDS - 1, true],
+        'exact expiry is inclusive' => [PlannedRouteProofService::LIFETIME_SECONDS, true],
+        'one second after expiry' => [PlannedRouteProofService::LIFETIME_SECONDS + 1, false],
+    ]);
+
+describe('Driver route mutation RBAC', function (): void {
+    beforeEach(function (): void {
+        $this->driverActor = User::factory()->create(['role' => 'driver']);
+        $this->ownDriverRoute = $this->route;
+        $this->unassignedDriverRoute = rpiRoute();
+
+        foreach ([$this->ownDriverRoute, $this->unassignedDriverRoute] as $route) {
+            rpiAssign($route->reservation);
+            rpiEvidence($route, true);
+        }
+
+        Driver::query()->findOrFail($this->ownDriverRoute->reservation->driver_id)
+            ->update(['user_id' => $this->driverActor->id]);
+
+        $backgroundRoute = rpiRoute();
+        rpiAssign($backgroundRoute->reservation);
+        $backgroundRoute->update(['status' => 'Ready For Dispatch']);
+        Dispatch::query()->create([
+            'dispatch_number' => 'SYNTHETIC-DRIVER-RBAC-'.Str::uuid(),
+            'reservation_id' => $backgroundRoute->reservation_id,
+            'dispatch_date' => '2026-11-20',
+            'departure_time' => '09:00:00',
+            'trip_status' => 'Pending',
+        ]);
+        AuditLog::query()->create([
+            'user_id' => $this->user->id,
+            'module' => 'Route Planning',
+            'action' => 'Created',
+            'description' => 'Synthetic Driver RBAC baseline',
+            'auditable_type' => RoutePlan::class,
+            'auditable_id' => $backgroundRoute->id,
+        ]);
+
+        expect($this->driverActor->driverProfile->id)->toBe($this->ownDriverRoute->reservation->driver_id)
+            ->and($this->unassignedDriverRoute->reservation->driver_id)->not->toBe($this->driverActor->driverProfile->id)
+            ->and($this->driverActor->can('view', $this->ownDriverRoute))->toBeTrue()
+            ->and($this->driverActor->can('view', $this->unassignedDriverRoute))->toBeFalse()
+            ->and($this->driverActor->hasPermission('routes.manage'))->toBeFalse();
+
+        $state = rpiState();
+        expect(array_keys($state))->toBe([
+            'route_plans', 'route_stops', 'reservations', 'audit_logs', 'dispatch', 'route_estimate_provenances',
+        ]);
+        foreach ($state as $rows) {
+            expect(json_decode($rows, true, flags: JSON_THROW_ON_ERROR))->not->toBeEmpty();
+        }
+    });
+
+    it('rejects registered Driver mutations without changing any protected state', function (
+        string $ownership,
+        string $operation,
+        bool $recording,
+    ): void {
+        config(['services.route_estimates.provenance_recording_enabled' => $recording]);
+        $route = $ownership === 'own' ? $this->ownDriverRoute : $this->unassignedDriverRoute;
+        $payload = rpiPayload($route, ['notes' => 'Synthetic forbidden Driver edit']);
+        $destinationReservation = null;
+
+        if (in_array($operation, ['planned Save', 'planned transition'], true)) {
+            rpiEnablePlanned();
+            $payload = rpiPlannedPayload(
+                $this,
+                $route,
+                $operation === 'planned transition' ? 'Planned' : 'Draft',
+                $operation === 'planned transition' ? 'transition' : 'update',
+            );
+            expect($payload['optimization_proof'])->toBeString()->not->toBeEmpty();
+            Http::assertSentCount(1);
+            config(['services.route_estimates.provenance_recording_enabled' => $recording]);
+        } elseif ($operation === 'legacy transition') {
+            $payload['status'] = 'Planned';
+        } elseif ($operation === 'restore') {
+            $this->postJson(route('route-planning.archive', $route), [
+                'expected_estimate_revision' => $route->estimate_revision,
+            ])->assertSuccessful()->assertJsonPath('routePlan.status', 'Archived');
+            $route->refresh()->load(['stops', 'reservation']);
+        } elseif ($operation === 'duplicate') {
+            $destinationReservation = $route->reservation->replicate();
+            $destinationReservation->reservation_number = 'SYNTHETIC-DRIVER-RBAC-'.Str::uuid();
+            $destinationReservation->save();
+            expect($destinationReservation->routePlan)->toBeNull();
+        }
+
+        // Only the authorized setup may calculate a proof; denied Driver operations must send no provider requests.
+        Http::fake();
+        $this->actingAs($this->driverActor);
+        $before = rpiState();
+        $this->travel(1)->seconds();
+        expect(config('services.route_estimates.provenance_recording_enabled'))->toBe($recording);
+        $response = match ($operation) {
+            'legacy Save', 'planned Save' => $this->putJson(route('route-planning.update', $route), $payload),
+            'legacy transition', 'planned transition' => $this->postJson(route('route-planning.transition', $route), $payload),
+            'archive', 'restore' => $this->postJson(route('route-planning.'.$operation, $route), [
+                'expected_estimate_revision' => $route->estimate_revision,
+            ]),
+            'duplicate' => $this->postJson(route('route-planning.duplicate', $route), [
+                'reservation_id' => $destinationReservation->id,
+            ]),
+        };
+
+        $response->assertForbidden();
+        expect(rpiState())->toBe($before);
+        Http::assertNothingSent();
+    })->with(['own route' => 'own', 'unassigned route' => 'unassigned'])
+        ->with(['legacy Save', 'planned Save', 'legacy transition', 'planned transition', 'archive', 'restore', 'duplicate'])
+        ->with(['recording OFF' => false, 'recording ON' => true]);
+
+    it('rejects Driver creation for own and unassigned reservations without creating any records', function (
+        string $ownership,
+        bool $recording,
+    ): void {
+        config(['services.route_estimates.provenance_recording_enabled' => $recording]);
+        $route = $ownership === 'own' ? $this->ownDriverRoute : $this->unassignedDriverRoute;
+        $reservation = $route->reservation->replicate();
+        $reservation->reservation_number = 'SYNTHETIC-DRIVER-RBAC-'.Str::uuid();
+        $reservation->save();
+        expect($reservation->routePlan)->toBeNull();
+        Http::fake();
+        $this->actingAs($this->driverActor);
+        $before = rpiState();
+        $this->travel(1)->seconds();
+
+        $this->postJson(route('route-planning.store'), [
+            ...rpiPayload($route),
+            'reservation_id' => $reservation->id,
+            'expected_estimate_revision' => 0,
+        ])->assertForbidden();
+
+        expect(rpiState())->toBe($before);
+        Http::assertNothingSent();
+    })->with(['own reservation' => 'own', 'unassigned reservation' => 'unassigned'])
+        ->with(['recording OFF' => false, 'recording ON' => true]);
+
+    it('rejects unsupported Driver route methods without changing any protected state', function (
+        string $ownership,
+        string $method,
+        bool $recording,
+    ): void {
+        config(['services.route_estimates.provenance_recording_enabled' => $recording]);
+        $route = $ownership === 'own' ? $this->ownDriverRoute : $this->unassignedDriverRoute;
+        Http::fake();
+        $this->actingAs($this->driverActor);
+        $before = rpiState();
+        $this->travel(1)->seconds();
+
+        $this->json($method, route('route-planning.update', $route), rpiPayload($route))
+            ->assertMethodNotAllowed();
+
+        expect(rpiState())->toBe($before);
+        Http::assertNothingSent();
+    })->with(['own route' => 'own', 'unassigned route' => 'unassigned'])
+        ->with(['DELETE', 'PATCH'])
+        ->with(['recording OFF' => false, 'recording ON' => true]);
+});
