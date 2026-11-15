@@ -3,13 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
-use App\Services\AuditLogService;
 use App\Notifications\AccountCreatedNotification;
 use App\Notifications\AccountUpdatedNotification;
 use App\Notifications\PasswordResetByAdminNotification;
+use App\Services\AuditLogService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 class UserAccountController extends Controller
@@ -109,113 +109,92 @@ class UserAccountController extends Controller
 
         $createdUser =
             User::query()->forceCreate([
-                'first_name' =>
-                    $validated[
+                'first_name' => $validated[
                         'first_name'
                     ],
 
-                'middle_name' =>
-                    $validated[
+                'middle_name' => $validated[
                         'middle_name'
                     ] ?? null,
 
-                'last_name' =>
-                    $validated[
+                'last_name' => $validated[
                         'last_name'
                     ],
 
-                'name' =>
-                    trim(
-                        $validated[
-                            'first_name'
-                        ] .
-                        ' ' .
-                        $validated[
-                            'last_name'
-                        ]
-                    ),
-
-                'email' =>
+                'name' => trim(
                     $validated[
+                        'first_name'
+                    ].
+                    ' '.
+                    $validated[
+                        'last_name'
+                    ]
+                ),
+
+                'email' => $validated[
                         'email'
                     ],
 
-                'role' =>
-                    $validated[
+                'role' => $validated[
                         'role'
                     ],
 
-                'department' =>
-                    $validated[
+                'department' => $validated[
                         'department'
                     ] ?? null,
 
-                'job_title' =>
-                    $validated[
+                'job_title' => $validated[
                         'job_title'
                     ] ?? null,
 
-                'password' =>
-                    Hash::make(
-                        $plainPassword
-                    ),
+                'password' => Hash::make(
+                    $plainPassword
+                ),
             ]);
-        
+
         AuditLogService::log(
             module: 'Account Management',
             action: 'Created',
-            description:
-                "Created user account {$createdUser->name}.",
+            description: "Created user account {$createdUser->name}.",
             record: $createdUser,
             newValues: [
-                'name' =>
-                    $createdUser->name,
+                'name' => $createdUser->name,
 
-                'email' =>
-                    $createdUser->email,
+                'email' => $createdUser->email,
 
-                'role' =>
-                    $createdUser->role,
+                'role' => $createdUser->role,
 
-                'department' =>
-                    $createdUser->department,
+                'department' => $createdUser->department,
 
-                'job_title' =>
-                    $createdUser->job_title,
+                'job_title' => $createdUser->job_title,
 
-                'status' =>
-                    $createdUser->status,
+                'status' => $createdUser->status,
             ]
         );
 
-            try {
-                $createdUser->notify(
-                    new AccountCreatedNotification(
-                        $plainPassword
-                    )
-                );
-            } catch (\Throwable $e) {
-                report($e);
-            }
+        try {
+            $createdUser->notify(
+                new AccountCreatedNotification(
+                    $plainPassword
+                )
+            );
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         return response()->json([
             'success' => true,
 
-            'message' =>
-                'User account created successfully.',
+            'message' => 'User account created successfully.',
 
             'user' => [
-                'id' =>
-                    $createdUser->id,
+                'id' => $createdUser->id,
 
-                'name' =>
-                    $createdUser->name,
+                'name' => $createdUser->name,
 
-                'email' =>
-                    $createdUser->email,
+                'email' => $createdUser->email,
 
-                'role' =>
-                    $createdUser->role,
+                'role' => $createdUser->role,
             ],
         ], 201);
     }
@@ -230,38 +209,27 @@ class UserAccountController extends Controller
 
         return response()->json([
             'user' => [
-                'id' =>
-                    $user->id,
+                'id' => $user->id,
 
-                'first_name' =>
-                    $user->first_name,
+                'first_name' => $user->first_name,
 
-                'middle_name' =>
-                    $user->middle_name,
+                'middle_name' => $user->middle_name,
 
-                'last_name' =>
-                    $user->last_name,
+                'last_name' => $user->last_name,
 
-                'name' =>
-                    $user->name,
+                'name' => $user->name,
 
-                'email' =>
-                    $user->email,
+                'email' => $user->email,
 
-                'role' =>
-                    $user->role,
+                'role' => $user->role,
 
-                'department' =>
-                    $user->department,
+                'department' => $user->department,
 
-                'job_title' =>
-                    $user->job_title,
+                'job_title' => $user->job_title,
 
-                'mobile_number' =>
-                    $user->mobile_number,
+                'mobile_number' => $user->mobile_number,
 
-                'status' =>
-                    $user->status,
+                'status' => $user->status,
             ],
         ]);
     }
@@ -395,7 +363,7 @@ class UserAccountController extends Controller
                 ($validated['role'] ?? $user->role) !== 'it_admin'
                 || ($validated['status'] ?? $user->status) !== 'active'
             )
-            && !User::query()
+            && ! User::query()
                 ->whereKeyNot($user->id)
                 ->where('role', 'it_admin')
                 ->where('status', 'active')
@@ -404,7 +372,7 @@ class UserAccountController extends Controller
         if ($removesLastActiveItAdmin) {
             return response()->json([
                 'success' => false,
-                'message' => 'The last active IT administrator cannot be demoted or deactivated.',
+                'message' => 'The last active IT Admin (Super Admin) cannot be demoted or deactivated.',
             ], 422);
         }
 
@@ -421,8 +389,7 @@ class UserAccountController extends Controller
             return response()->json([
                 'success' => false,
 
-                'message' =>
-                    'Driver accounts must be created from the Driver module.',
+                'message' => 'Driver accounts must be created from the Driver module.',
             ], 422);
         }
 
@@ -449,8 +416,8 @@ class UserAccountController extends Controller
         ) {
             $validated['name'] =
                 trim(
-                    $validated['first_name'] .
-                    ' ' .
+                    $validated['first_name'].
+                    ' '.
                     $validated['last_name']
                 );
         }
@@ -488,17 +455,16 @@ class UserAccountController extends Controller
             }
         }
 
-if (!empty($changedNewValues)) {
-    AuditLogService::log(
-        module: 'Account Management',
-        action: 'Updated',
-        description:
-            "Updated user account {$user->name}.",
-        record: $user,
-        oldValues: $changedOldValues,
-        newValues: $changedNewValues
-    );
-}
+        if (! empty($changedNewValues)) {
+            AuditLogService::log(
+                module: 'Account Management',
+                action: 'Updated',
+                description: "Updated user account {$user->name}.",
+                record: $user,
+                oldValues: $changedOldValues,
+                newValues: $changedNewValues
+            );
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -507,7 +473,7 @@ if (!empty($changedNewValues)) {
         */
         try {
             $user->notify(
-                new AccountUpdatedNotification()
+                new AccountUpdatedNotification
             );
         } catch (\Throwable $e) {
             report($e);
@@ -516,21 +482,16 @@ if (!empty($changedNewValues)) {
         return response()->json([
             'success' => true,
 
-            'message' =>
-                'User account updated successfully.',
+            'message' => 'User account updated successfully.',
 
             'user' => [
-                'id' =>
-                    $user->id,
+                'id' => $user->id,
 
-                'name' =>
-                    $user->name,
+                'name' => $user->name,
 
-                'email' =>
-                    $user->email,
+                'email' => $user->email,
 
-                'role' =>
-                    $user->role,
+                'role' => $user->role,
             ],
         ]);
     }
@@ -565,17 +526,15 @@ if (!empty($changedNewValues)) {
             $validated['password'];
 
         $user->update([
-            'password' =>
-                Hash::make(
-                    $plainPassword
-                ),
+            'password' => Hash::make(
+                $plainPassword
+            ),
         ]);
 
         AuditLogService::log(
             module: 'Account Management',
             action: 'Password Reset',
-            description:
-                "Reset the password for user account {$user->name}.",
+            description: "Reset the password for user account {$user->name}.",
             record: $user
         );
 
@@ -591,8 +550,7 @@ if (!empty($changedNewValues)) {
 
         return response()->json([
             'success' => true,
-            'message' =>
-                'Password reset successfully.',
+            'message' => 'Password reset successfully.',
         ]);
     }
 
@@ -611,15 +569,14 @@ if (!empty($changedNewValues)) {
         ) {
             return response()->json([
                 'success' => false,
-                'message' =>
-                    'You cannot deactivate your own account from Account Management.',
+                'message' => 'You cannot deactivate your own account from Account Management.',
             ], 422);
         }
 
         if (
             $user->role === 'it_admin'
             && $user->status === 'active'
-            && !User::query()
+            && ! User::query()
                 ->whereKeyNot($user->id)
                 ->where('role', 'it_admin')
                 ->where('status', 'active')
@@ -627,7 +584,7 @@ if (!empty($changedNewValues)) {
         ) {
             return response()->json([
                 'success' => false,
-                'message' => 'The last active IT administrator cannot be deactivated.',
+                'message' => 'The last active IT Admin (Super Admin) cannot be deactivated.',
             ], 422);
         }
 
@@ -645,8 +602,7 @@ if (!empty($changedNewValues)) {
 
         return response()->json([
             'success' => true,
-            'message' =>
-                'User account deactivated successfully.',
+            'message' => 'User account deactivated successfully.',
         ]);
     }
 }

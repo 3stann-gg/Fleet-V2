@@ -299,7 +299,7 @@ class DispatchController extends Controller
             'canArchive' => $user->hasPermission('dispatch.archive'),
             'canBulkArchive' => $user->hasPermission('dispatch.archive'),
             'canRestore' => $user->hasPermission('dispatch.archive'),
-            'canReviewReassignment' => $user->hasRole('dispatcher'),
+            'canReviewReassignment' => $user->hasPermission('dispatch.reassignments.review'),
         ];
 
         return view(

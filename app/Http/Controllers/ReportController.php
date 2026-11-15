@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Vehicle;
-use App\Models\Driver;
-use App\Models\Reservation;
 use App\Models\Dispatch;
-use App\Models\Maintenance;
+use App\Models\Driver;
 use App\Models\FuelLog;
+use App\Models\Maintenance;
+use App\Models\Reservation;
+use App\Models\Vehicle;
 use Illuminate\Http\Request;
 
 class ReportController extends Controller
@@ -26,35 +26,24 @@ class ReportController extends Controller
 
             'canExport' => $user->hasPermission('reports.export'),
 
-            'departmentScoped' =>
-                $user->hasRole('department_head'),
+            'departmentScoped' => $user->hasRole('department_head'),
 
-            'operationalOnly' =>
-                $user->hasRole('dispatcher'),
+            'operationalOnly' => $user->hasRole('dispatcher'),
 
-            'maintenanceLimited' =>
-                $user->hasRole('maintenance'),
+            'maintenanceLimited' => $user->hasRole('maintenance'),
 
-            'viewOnly' =>
-                $user->hasRole('it_admin'),
+            'viewOnly' => ! $user->hasPermission('reports.export'),
 
-            'canOpenVehicles' =>
-                $user->canViewModule('vehicles'),
-            'canOpenDispatch' =>
-                $user->canViewModule('dispatch'),
-            'canOpenDrivers' =>
-                $user->canViewModule('drivers'),
-            'canOpenReservations' =>
-                $user->canViewModule('reservations'),
-            'canOpenMaintenance' =>
-                $user->canViewModule('maintenance'),
-            'canOpenFuel' =>
-                $user->canViewModule('fuel'),
+            'canOpenVehicles' => $user->canViewModule('vehicles'),
+            'canOpenDispatch' => $user->canViewModule('dispatch'),
+            'canOpenDrivers' => $user->canViewModule('drivers'),
+            'canOpenReservations' => $user->canViewModule('reservations'),
+            'canOpenMaintenance' => $user->canViewModule('maintenance'),
+            'canOpenFuel' => $user->canViewModule('fuel'),
 
-            'allowedReportTypes' =>
-                $this->allowedReportTypes(
-                    $user->role
-                ),
+            'allowedReportTypes' => $this->allowedReportTypes(
+                $user->role
+            ),
         ];
 
         return view(
@@ -91,7 +80,7 @@ class ReportController extends Controller
         |
         | Full report datasets.
         |
-        | IT Admin remains read-only because this endpoint is GET only.
+        | Report retrieval is read-only; export is authorized separately.
         |--------------------------------------------------------------------------
         */
         if (
@@ -244,7 +233,7 @@ class ReportController extends Controller
             $department =
                 $user->department ?? null;
 
-            if (!$department) {
+            if (! $department) {
                 return response()->json([
                     'vehicles' => [],
                     'drivers' => [],
@@ -255,10 +244,9 @@ class ReportController extends Controller
 
                     'scope' => [
                         'department' => null,
-                        'allowedReportTypes' =>
-                            $this->allowedReportTypes(
-                                $user->role
-                            ),
+                        'allowedReportTypes' => $this->allowedReportTypes(
+                            $user->role
+                        ),
                     ],
                 ]);
             }
@@ -343,8 +331,7 @@ class ReportController extends Controller
                 ->with('vehicle')
                 ->get()
                 ->filter(
-                    fn ($record) =>
-                        $record->vehicle?->department ===
+                    fn ($record) => $record->vehicle?->department ===
                             $department
                 )
                 ->values();
@@ -361,8 +348,7 @@ class ReportController extends Controller
                 ])
                 ->get()
                 ->filter(
-                    fn ($record) =>
-                        $record->vehicle?->department ===
+                    fn ($record) => $record->vehicle?->department ===
                             $department
                 )
                 ->values();
@@ -382,8 +368,7 @@ class ReportController extends Controller
                 ->with('vehicle')
                 ->get()
                 ->filter(
-                    fn ($driver) =>
-                        $driver->assigned_vehicle_id &&
+                    fn ($driver) => $driver->assigned_vehicle_id &&
                         $vehicleIds->contains(
                             (string)
                             $driver->assigned_vehicle_id
@@ -393,51 +378,38 @@ class ReportController extends Controller
         }
 
         return response()->json([
-            'vehicles' =>
-                $vehicles->values(),
+            'vehicles' => $vehicles->values(),
 
-            'drivers' =>
-                $drivers->values(),
+            'drivers' => $drivers->values(),
 
-            'reservations' =>
-                $reservations->values(),
+            'reservations' => $reservations->values(),
 
-            'dispatches' =>
-                $dispatches->values(),
+            'dispatches' => $dispatches->values(),
 
-            'maintenance' =>
-                $maintenance->values(),
+            'maintenance' => $maintenance->values(),
 
-            'fuel' =>
-                $fuel->values(),
+            'fuel' => $fuel->values(),
 
             'scope' => [
-                'department' =>
-                    $user->hasRole(
-                        'department_head'
-                    )
+                'department' => $user->hasRole(
+                    'department_head'
+                )
                         ? ($user->department ?? null)
                         : null,
 
-                'allowedReportTypes' =>
-                    $this->allowedReportTypes(
-                        $user->role
-                    ),
+                'allowedReportTypes' => $this->allowedReportTypes(
+                    $user->role
+                ),
 
-                'operationalOnly' =>
-                    $user->hasRole(
-                        'dispatcher'
-                    ),
+                'operationalOnly' => $user->hasRole(
+                    'dispatcher'
+                ),
 
-                'maintenanceLimited' =>
-                    $user->hasRole(
-                        'maintenance'
-                    ),
+                'maintenanceLimited' => $user->hasRole(
+                    'maintenance'
+                ),
 
-                'viewOnly' =>
-                    $user->hasRole(
-                        'it_admin'
-                    ),
+                'viewOnly' => ! $user->hasPermission('reports.export'),
             ],
         ]);
     }

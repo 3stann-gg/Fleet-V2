@@ -20,7 +20,7 @@ class FleetSessionSecurity
         | Only enforce this for authenticated users
         |--------------------------------------------------------------------------
         */
-        if (!Auth::check()) {
+        if (! Auth::check()) {
             return $next($request);
         }
 
@@ -40,7 +40,7 @@ class FleetSessionSecurity
             return redirect()
                 ->route('login')
                 ->withErrors([
-                    'email' => 'This account is inactive. Contact an IT administrator.',
+                    'email' => 'This account is inactive. Contact an IT Admin (Super Admin).',
                 ]);
         }
 
@@ -63,7 +63,7 @@ class FleetSessionSecurity
         | Initialize activity timestamp for existing sessions.
         |--------------------------------------------------------------------------
         */
-        if (!$lastActivity) {
+        if (! $lastActivity) {
             $request->session()->put(
                 'last_user_activity',
                 now()->timestamp
@@ -93,10 +93,8 @@ class FleetSessionSecurity
             ) {
                 return response()->json([
                     'success' => false,
-                    'message' =>
-                        'Your session expired due to inactivity.',
-                    'code' =>
-                        'SESSION_IDLE_TIMEOUT',
+                    'message' => 'Your session expired due to inactivity.',
+                    'code' => 'SESSION_IDLE_TIMEOUT',
                 ], 401);
             }
 

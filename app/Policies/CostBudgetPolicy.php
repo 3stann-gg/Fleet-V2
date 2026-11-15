@@ -21,9 +21,6 @@ class CostBudgetPolicy
 
     public function manage(User $user): bool
     {
-        return $user->hasRole(
-            'fleet_manager',
-            'finance'
-        );
+        return $user->hasPermission('cost_analysis.manage');
     }
 }

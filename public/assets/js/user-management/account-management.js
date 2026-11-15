@@ -13,8 +13,8 @@ function getAccountDisplayName(user) {
 
 function getAccountRoleLabel(role) {
     const roleLabels = {
-        fleet_manager: "Fleet Manager",
-        it_admin: "IT Admin",
+        fleet_manager: "Fleet Manager (Admin)",
+        it_admin: "IT Admin (Super Admin)",
         dispatcher: "Dispatcher",
         driver: "Driver",
         maintenance: "Maintenance",
@@ -1001,9 +1001,7 @@ async function loadDeleteAccountDetails(userId) {
             user.name ||
             `${user.first_name || ""} ${user.last_name || ""}`.trim() ||
             "User";
-        const roleLabel = String(user.role || "")
-            .replaceAll("_", " ")
-            .replace(/\b\w/g, (letter) => letter.toUpperCase());
+        const roleLabel = getAccountRoleLabel(user.role);
         container.innerHTML = `
             <div class="account-delete-summary account-danger-zone">
 
@@ -1404,12 +1402,12 @@ function initAccountModalCancelButtons() {
 
 function buildAccountRoleOptions(selectedRole) {
     const roles = [
-        ["fleet_manager", "Fleet Manager"],
+        ["fleet_manager", "Fleet Manager (Admin)"],
         ["dispatcher", "Dispatcher"],
         ["department_head", "Department Head"],
         ["finance", "Finance"],
         ["maintenance", "Maintenance"],
-        ["it_admin", "IT Admin"],
+        ["it_admin", "IT Admin (Super Admin)"],
     ];
 
     if (selectedRole === "driver") {
@@ -1512,7 +1510,7 @@ function renderAccountCreateForm() {
                         </option>
 
                         <option value="fleet_manager">
-                            Fleet Manager
+                            Fleet Manager (Admin)
                         </option>
 
                         <option value="dispatcher">
@@ -1532,7 +1530,7 @@ function renderAccountCreateForm() {
                         </option>
 
                         <option value="it_admin">
-                            IT Admin
+                            IT Admin (Super Admin)
                         </option>
                     </select>
                 </div>

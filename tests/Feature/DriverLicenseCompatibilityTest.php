@@ -281,8 +281,8 @@ it('rejects an invalid LTO vehicle category server-side', function () {
         ->assertJsonValidationErrors('lto_vehicle_category');
 });
 
-it('allows Fleet Manager to update canonical licensing data', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+it('allows operational administrators to update canonical licensing data', function (string $role) {
+    $manager = User::factory()->create(['role' => $role]);
     $driver = ltoDriver([], ['B']);
 
     $this->actingAs($manager)
@@ -294,10 +294,10 @@ it('allows Fleet Manager to update canonical licensing data', function () {
 
     expect($driver->fresh('licenseCodes')->dl_codes)->toBe(['A', 'B1'])
         ->and($driver->fresh()->clutch_authorization)->toBe('AT');
-});
+})->with(['fleet_manager', 'it_admin']);
 
-it('allows Fleet Manager to record vehicle category and transmission for a non-motorcycle', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+it('allows operational administrators to record vehicle category and transmission for a non-motorcycle', function (string $role) {
+    $manager = User::factory()->create(['role' => $role]);
     $vehicle = ltoVehicle(['lto_vehicle_category' => null, 'transmission_type' => null]);
 
     $this->actingAs($manager)
@@ -318,7 +318,7 @@ it('allows Fleet Manager to record vehicle category and transmission for a non-m
     expect($vehicle->fresh()->lto_vehicle_category)->toBe('N1')
         ->and($vehicle->fresh()->transmission_type)->toBe('manual')
         ->and($vehicle->fresh()->required_dl_code)->toBe('B2');
-});
+})->with(['fleet_manager', 'it_admin']);
 
 it('prevents Maintenance from changing vehicle legal classification fields', function () {
     $maintenance = User::factory()->create(['role' => 'maintenance']);
@@ -335,7 +335,7 @@ it('prevents Maintenance from changing vehicle legal classification fields', fun
         ->and($vehicle->fresh()->transmission_type)->toBe('automatic');
 });
 
-it('forbids non-Fleet-Manager roles from mutating Driver legal-license data', function (string $role) {
+it('forbids roles without Driver administration from mutating legal-license data', function (string $role) {
     $user = User::factory()->create(['role' => $role]);
     $driver = ltoDriver();
 
@@ -343,5 +343,5 @@ it('forbids non-Fleet-Manager roles from mutating Driver legal-license data', fu
         ->putJson(route('drivers.update', $driver), ltoDriverUpdatePayload($driver, ['dl_codes' => ['A']]))
         ->assertForbidden();
 })->with([
-    'dispatcher', 'driver', 'maintenance', 'finance', 'department_head', 'it_admin',
+    'dispatcher', 'driver', 'maintenance', 'finance', 'department_head',
 ]);

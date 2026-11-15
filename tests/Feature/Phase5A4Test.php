@@ -113,6 +113,202 @@ const jsonResponse=(data,status=200)=>({ok:status>=200&&status<300,status,header
 JS;
 }
 
+function p54OptimizationModeSetup(): string
+{
+    return p54PlannedPreviewSetup().<<<'JS'
+for(const id of ['routeOptimizationModeControl','routeOptimizationMode','routeOptimizationModeHelp','optimizeRouteBtn'])nodes[id]??=new Element();
+nodes.routeOptimizationMode.value='legacy';nodes.optimizeRouteBtn.disabled=false;nodes.optimizeRouteBtn.innerHTML='Run Optimize';
+Element.prototype.addEventListener=function(type,listener){this.listeners??={};(this.listeners[type]??=[]).push(listener);};
+const emitModeEvent=async(node,type)=>{for(const listener of node.listeners?.[type]||[])await listener({target:node});};
+const chooseMode=async value=>{nodes.routeOptimizationMode.value=value;await emitModeEvent(nodes.routeOptimizationMode,'change');};
+const clickOptimize=()=>emitModeEvent(nodes.optimizeRouteBtn,'click');
+const eligiblePlannedResponse=()=>({...plannedResponse(),save_eligible:true,apply_eligible:true,
+    optimization_proof:'opaque-server-proof',expected_estimate_revision:4,intended_operation:'transition',target_status:'Planned'});
+context.fetchRoutePlanById=async id=>({...record(id),estimateRevision:4});
+context.initRoutePlanningModals();
+JS;
+}
+
+describe('optimization mode selector', function (): void {
+    it('renders an accessible optimization mode selector with a strictly gated planned option', function (mixed $gate): void {
+        if ($gate !== 'missing') {
+            config(['services.tomtom.planned_departure_enabled' => $gate]);
+        }
+        $response = $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->get(route('route-planning'))
+            ->assertSuccessful()->assertSee('for="routeOptimizationMode"', false)
+            ->assertSee('id="routeOptimizationMode" aria-describedby="routeOptimizationModeHelp"', false)
+            ->assertSee('<option value="legacy" selected>Standard Optimization</option>', false)
+            ->assertSee('id="routeOptimizationModeHelp" aria-live="polite"', false);
+        preg_match('/<select id="routeOptimizationMode".*?<\/select>/s', $response->getContent(), $selector);
+        expect($selector)->toHaveCount(1)
+            ->and(str_contains($selector[0], '<option value="planned">AI-9 Planned Optimization</option>'))->toBe($gate === true)
+            ->and(substr_count($response->getContent(), 'id="optimizeRouteBtn"'))->toBe(1);
+    })->with(['missing', false, null, 'true', 1, true]);
+
+    it('defaults optimization mode on every form opening and hides it outside Edit', function (): void {
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().<<<'JS'
+await open();assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(nodes.routeOptimizationModeControl.hidden,false);
+await chooseMode('planned');assert.equal(nodes.saveRouteBtn.disabled,true);
+await open();assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(nodes.saveRouteBtn.disabled,false);
+await open('add');assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(nodes.routeOptimizationModeControl.hidden,true);
+assert.equal(nodes.routeOptimizationMode.disabled,true);
+await open();await chooseMode('planned');context.closeRouteFormModal();
+assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(nodes.routeOptimizationModeControl.hidden,true);
+assert.equal(vm.runInContext('routeOptimizationModeNeedsCalculation',context),false);
+console.log(JSON.stringify({passed:true}));
+JS))->toBe(['passed' => true]);
+    });
+
+    it('dispatches the selected optimization mode through one existing click handler', function (string $mode): void {
+        $scenario = 'const selectedMode='.json_encode($mode, JSON_THROW_ON_ERROR).";\n".<<<'JS'
+await open();await chooseMode(selectedMode);context.initRoutePlanningModals();
+assert.equal(nodes.optimizeRouteBtn.listeners.click.length,1);assert.equal(nodes.routeOptimizationMode.listeners.change.length,1);
+const calls=[];context.runRouteOptimization=async options=>{
+    assert.equal(nodes.optimizeRouteBtn.disabled,true);assert.equal(nodes.routeOptimizationMode.disabled,true);
+    calls.push(plain(options));
+};
+await clickOptimize();
+assert.deepEqual(calls,[{calculationMode:selectedMode,showSuccessToast:true}]);
+assert.equal(nodes.optimizeRouteBtn.innerHTML,'Run Optimize');assert.equal(nodes.optimizeRouteBtn.disabled,false);
+assert.equal(nodes.routeOptimizationMode.disabled,false);assert.equal(saveCalls.length,0);
+console.log(JSON.stringify({passed:true}));
+JS;
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().$scenario))->toBe(['passed' => true]);
+    })->with(['legacy', 'planned']);
+
+    it('retains eligible planned proof Apply Save and revision protections from the selector', function (): void {
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().<<<'JS'
+await open();await chooseMode('planned');let requests=0;
+context.fetch=async(url,options)=>{
+    requests++;const payload=JSON.parse(options.body);
+    assert.equal(payload.departure_mode,'planned');assert.equal(payload.route_id,11);
+    assert.equal(payload.expected_estimate_revision,4);assert.equal('depart_at' in payload,false);
+    return jsonResponse(eligiblePlannedResponse());
+};
+await clickOptimize();assert.equal(requests,1);assert.equal(fallbackCalls,0);assert.equal(saveCalls.length,0);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,false);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.deepEqual(plain(context.getRouteStopsFromForm()),stops.map(s=>s.location));
+await emitModeEvent(nodes.applyRouteOptimizationBtn,'click');assert.equal(nodes.saveRouteBtn.disabled,false);
+await context.saveRouteFromForm();
+assert.equal(saveCalls.length,1);assert.equal(saveCalls[0].mode,'transition');
+assert.equal(saveCalls[0].payload.optimization_proof,'opaque-server-proof');
+assert.equal(saveCalls[0].payload.expected_estimate_revision,4);assert.equal(requests,1);
+console.log(JSON.stringify({passed:true}));
+JS))->toBe(['passed' => true]);
+    });
+
+    it('retains preview only planned results without enabling Apply Save or copying preview metrics', function (): void {
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().<<<'JS'
+await open();await chooseMode('planned');const before=plain(context.collectRouteFormData());let requests=0;
+context.fetch=async()=>{requests++;return jsonResponse(plannedResponse());};
+await clickOptimize();
+assert.equal(requests,1);assert.equal(nodes.applyRouteOptimizationBtn.disabled,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.deepEqual(plain(context.collectRouteFormData()),before);
+assert.equal(vm.runInContext('routePlannedPreview.optimizationProof',context),null);
+assert.match(nodes.routeDepartureContext.innerHTML,/Asia\/Manila/);
+assert.match(notices.at(-1).message,/Apply and Save remain unavailable/);
+await emitModeEvent(nodes.applyRouteOptimizationBtn,'click');await context.saveRouteFromForm();
+assert.equal(saveCalls.length,0);assert.equal(fallbackCalls,0);assert.equal(requests,1);
+console.log(JSON.stringify({passed:true}));
+JS))->toBe(['passed' => true]);
+    });
+
+    it('invalidates mode bound previews and proofs without changing repeated stop occurrences', function (string $from): void {
+        $scenario = 'const fromMode='.json_encode($from, JSON_THROW_ON_ERROR).";\n".<<<'JS'
+stops[1].coordinate={...stops[0].coordinate};await open();
+context.fetch=async()=>jsonResponse(eligiblePlannedResponse());
+const plannedRequest=context.requestTomTomRoute;
+context.requestTomTomRoute=async(points,record)=>record.calculationMode==='planned'?plannedRequest(points,record):traffic([
+    {providedIndex:0,optimizedIndex:0},{providedIndex:1,optimizedIndex:1},{providedIndex:2,optimizedIndex:2}]);
+await chooseMode(fromMode);await clickOptimize();await emitModeEvent(nodes.applyRouteOptimizationBtn,'click');
+const beforeStops=plain(context.getRouteStopsFromForm());
+const beforeInputs=Array.from(nodes.routeStopsList.querySelectorAll('input.route-stop-input'));
+const beforeRows=plain(beforeInputs.map(input=>({value:input.value,dataset:{...input.dataset}})));
+const applied=vm.runInContext('routeLastOptimization',context),appliedStops=plain(applied.routeCoordinates.stops);
+assert.deepEqual(appliedStops[0].coordinate,appliedStops[1].coordinate);
+const previousFingerprint=context.routeCalculationFingerprint();
+await chooseMode(fromMode==='planned'?'legacy':'planned');
+assert.notEqual(context.routeCalculationFingerprint(),previousFingerprint);
+assert.equal(vm.runInContext('routePendingOptimization',context),null);
+assert.equal(vm.runInContext('routeLastOptimization',context),null);
+assert.equal(vm.runInContext('routePlannedPreview',context),null);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.deepEqual(plain(context.getRouteStopsFromForm()),beforeStops);
+const afterInputs=Array.from(nodes.routeStopsList.querySelectorAll('input.route-stop-input'));
+assert.deepEqual(plain(afterInputs.map(input=>({value:input.value,dataset:{...input.dataset}}))),beforeRows);
+beforeInputs.forEach((input,index)=>assert.equal(afterInputs[index],input));
+assert.deepEqual(plain(applied.routeCoordinates.stops),appliedStops);
+assert.equal(context.collectRouteFormData().stopCoordinates.every(stop=>stop.latitude===null&&stop.longitude===null),true);
+assert.equal(beforeStops.filter(label=>label==='Repeated stop').length,2);
+context.updateRouteFormWorkflowUi();assert.equal(nodes.saveRouteBtn.disabled,true);
+await context.saveRouteFromForm();assert.equal(saveCalls.length,0);assert.match(notices.at(-1).message,/Run Optimize/);
+await clickOptimize();assert.equal(vm.runInContext('routeOptimizationModeNeedsCalculation',context),false);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,false);
+assert.equal(nodes.saveRouteBtn.disabled,fromMode==='legacy');
+console.log(JSON.stringify({passed:true}));
+JS;
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().$scenario))->toBe(['passed' => true]);
+    })->with(['legacy', 'planned']);
+
+    it('keeps selector errors semantic and preserves rate limit cooldown without fallback', function (int $status): void {
+        $scenario = "const failureStatus={$status};\n".<<<'JS'
+await open();await chooseMode('planned');let requests=0;
+context.fetch=async()=>{requests++;return jsonResponse({success:false,code:failureStatus===429?'ROUTE_RATE_LIMITED':'ROUTE_PLANNED_PROOF_INVALID',message:'Synthetic route rejection'},failureStatus);};
+await clickOptimize();
+assert.equal(requests,1);assert.equal(fallbackCalls,0);assert.equal(saveCalls.length,0);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.equal(vm.runInContext('routePendingOptimization',context),null);
+assert.equal(notices.at(-1).type,failureStatus===429?'warning':'error');
+assert.equal(nodes.optimizeRouteBtn.disabled,failureStatus===429);
+if(failureStatus===429){await clickOptimize();assert.equal(requests,1);}
+console.log(JSON.stringify({passed:true}));
+JS;
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().$scenario))->toBe(['passed' => true]);
+    })->with([409, 422, 429, 503]);
+
+    it('ignores late planned responses after a mode change and suppresses duplicate Run clicks', function (): void {
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().<<<'JS'
+await open();await chooseMode('planned');const response=deferred();let requests=0;
+context.fetch=async()=>{requests++;return response.promise;};
+const running=clickOptimize();for(let i=0;i<30&&requests===0;i++)await Promise.resolve();
+assert.equal(requests,1);await clickOptimize();assert.equal(requests,1);
+await chooseMode('legacy');response.resolve(jsonResponse(eligiblePlannedResponse()));await running;
+assert.equal(vm.runInContext('routePendingOptimization',context),null);
+assert.equal(vm.runInContext('routeLastOptimization',context),null);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(saveCalls.length,0);
+console.log(JSON.stringify({passed:true}));
+JS))->toBe(['passed' => true]);
+    });
+
+    it('preserves pending Save ownership when the optimization mode changes', function (): void {
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().<<<'JS'
+await open();await chooseMode('planned');context.fetch=async()=>jsonResponse(eligiblePlannedResponse());
+await clickOptimize();await emitModeEvent(nodes.applyRouteOptimizationBtn,'click');
+const response=deferred();context.transitionRoutePlanApi=async()=>response.promise;
+const saving=context.saveRouteFromForm();assert.equal(nodes.saveRouteBtn.disabled,true);
+await chooseMode('legacy');response.resolve(saved());await saving;
+assert.equal(modalOpen,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.equal(nodes.routeOptimizationMode.value,'legacy');assert.equal(vm.runInContext('routeSaveOperation',context),null);
+assert.equal(notices.some(n=>n.message==='Synthetic save complete'),false);
+console.log(JSON.stringify({passed:true}));
+JS))->toBe(['passed' => true]);
+    });
+
+    it('rejects tampered selector modes without a routing request or silent legacy fallback', function (string $mode): void {
+        $scenario = 'const tamperedMode='.json_encode($mode, JSON_THROW_ON_ERROR).";\n".<<<'JS'
+await open();if(tamperedMode==='planned')nodes.routePlanningPage.dataset.plannedDepartureEnabled='false';
+await chooseMode(tamperedMode);let requests=0;context.fetch=async()=>{requests++;throw Error('Unexpected request');};
+await clickOptimize();
+assert.equal(requests,0);assert.equal(fallbackCalls,0);assert.equal(saveCalls.length,0);
+assert.equal(nodes.applyRouteOptimizationBtn.disabled,true);assert.equal(nodes.saveRouteBtn.disabled,true);
+assert.equal(notices.at(-1).type,'error');
+console.log(JSON.stringify({passed:true}));
+JS;
+        expect(p54RunRouteSaveJavaScript(p54OptimizationModeSetup().$scenario))->toBe(['passed' => true]);
+    })->with(['unknown-mode', 'planned']);
+});
+
 it('preserves server eligible planned evidence through preview apply and revision bound save', function (): void {
     expect(p54RunRouteSaveJavaScript(p54PlannedPreviewSetup().<<<'JS'
 const originalRecord=record;

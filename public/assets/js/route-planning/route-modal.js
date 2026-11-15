@@ -130,6 +130,7 @@ function canDuplicateRoute() {
 let routeLastOptimization = null;
 let routePendingOptimization = null;
 let routePlannedPreview = null;
+let routeOptimizationModeNeedsCalculation = false;
 
 let routeOptimizationGeneration = 0;
 let routeOptimizationRequestPending = false;
@@ -138,6 +139,45 @@ let routeComparisonTimer = null;
 let routeTrafficCooldownTimer = null;
 let routeFormGeneration = 0;
 let routeSaveOperation = null;
+
+function getRouteOptimizationMode() {
+    const selector = document.getElementById("routeOptimizationMode");
+    if (!selector) return "legacy";
+    if (!["legacy", "planned"].includes(selector.value)) {
+        throw new Error("Choose Standard Optimization or AI-9 Planned Optimization.");
+    }
+    return selector.value;
+}
+
+function updateRouteOptimizationModeHelp() {
+    const help = document.getElementById("routeOptimizationModeHelp");
+    if (!help) return;
+    const mode = document.getElementById("routeOptimizationMode")?.value || "legacy";
+    const description = mode === "planned"
+        ? "Requires an approved reservation and an existing Draft/Planned route without a dispatch. Uses its future scheduled departure in Asia/Manila; some results are preview-only."
+        : "Calculate, review, then apply the stop order.";
+    help.textContent = (routeOptimizationModeNeedsCalculation
+        ? "Mode changed. Run Optimize before applying or saving. "
+        : "") + description;
+}
+
+function resetRouteOptimizationMode() {
+    routeOptimizationModeNeedsCalculation = false;
+    const selector = document.getElementById("routeOptimizationMode");
+    if (selector) {
+        selector.value = "legacy";
+        selector.disabled = routeFormMode !== "edit";
+    }
+    const control = document.getElementById("routeOptimizationModeControl");
+    if (control) control.hidden = routeFormMode !== "edit";
+    updateRouteOptimizationModeHelp();
+}
+
+function changeRouteOptimizationMode() {
+    invalidateRouteSaveContext();
+    routeOptimizationModeNeedsCalculation = true;
+    resetRouteOptimization();
+}
 
 function invalidateRouteSaveContext() {
     routeFormGeneration++;
@@ -182,6 +222,7 @@ function routeCalculationFingerprint() {
     return JSON.stringify({
         mode: routeFormMode,
         id: routeEditingId,
+        calculationMode: document.getElementById("routeOptimizationMode")?.value || "legacy",
         fields: ids.map(id => {
             const field = document.getElementById(id);
             return [field?.value || "", field?.dataset.latitude ?? null, field?.dataset.longitude ?? null];
@@ -477,6 +518,7 @@ function setRouteWorkflowPrimaryAction(primaryButton) {
 }
 
 function updateRouteFormWorkflowUi(reservation = null) {
+    updateRouteOptimizationModeHelp();
     updateRouteStrategyPresentation();
     const form = document.getElementById("routeForm");
     const status = String(document.getElementById("routeStatus")?.value || "Draft");
@@ -501,7 +543,11 @@ function updateRouteFormWorkflowUi(reservation = null) {
     let message = "Complete the route plan, then optimize it.";
     let primaryAction = "saveRouteBtn";
 
-    if (status === "Ready For Dispatch" || status === "Completed") {
+    if (routeOptimizationModeNeedsCalculation) {
+        activeStep = hasPlan ? 1 : 0;
+        message = "Optimization mode changed. Run Optimize before applying or saving.";
+        primaryAction = "optimizeRouteBtn";
+    } else if (status === "Ready For Dispatch" || status === "Completed") {
         activeStep = 3;
         message =
             status === "Completed"
@@ -546,7 +592,7 @@ function updateRouteFormWorkflowUi(reservation = null) {
     setRouteWorkflowPrimaryAction(primaryAction);
     const saveButton = document.getElementById("saveRouteBtn");
     if (saveButton && !routeSaveOperation?.ownsSubmitButton) {
-        saveButton.disabled = Boolean(routePlannedPreview ||
+        saveButton.disabled = Boolean(routeOptimizationModeNeedsCalculation || routePlannedPreview ||
             (routePendingOptimization?.calculationMode === "planned") ||
             isNonSaveEligibleRouteResult(routeLastOptimization));
     }
@@ -1814,6 +1860,7 @@ async function openRouteFormModal(mode, record = null) {
     invalidateRouteSaveContext();
     clearRouteDepartureContext();
     routeFormMode = mode;
+    resetRouteOptimizationMode();
     routeOptimizationGeneration++;
     routeOptimizationRequestPending = false;
     clearRouteComparison();
@@ -2130,6 +2177,7 @@ function closeRouteFormModal() {
     routeEditingId = null;
     routeObservedEstimateRevision = null;
     routeFormMode = "add";
+    resetRouteOptimizationMode();
     routeLastOptimization = null;
     routePendingOptimization = null;
     modal.querySelector("form")?.removeAttribute(
@@ -2330,6 +2378,10 @@ function closeDeleteRouteModal() {
 }
 */ 
 async function saveRouteFromForm() {
+    if (routeOptimizationModeNeedsCalculation) {
+        window.showToast?.("Optimization mode changed. Run Optimize before saving.", "warning");
+        return;
+    }
     if (routePlannedPreview || isNonSaveEligibleRouteResult(routePendingOptimization) || isNonSaveEligibleRouteResult(routeLastOptimization)) {
         window.showToast?.("Planned departure previews cannot be applied or saved yet.", "warning");
         return;
@@ -2685,6 +2737,7 @@ async function runRouteOptimization({ showSuccessToast = true, calculationMode =
             throw routeSemanticError("ROUTE_DEPARTURE_CONTEXT_INVALID", "The server departure context could not be verified. No form changes were applied.");
         }
         routePlannedPreview = {...result, optimizationProof: null, optimizationApplied: false, saveEligible: false};
+        routeOptimizationModeNeedsCalculation = false;
         renderRouteDepartureContext(routePlannedPreview);
         renderRouteComparison(routePlannedPreview);
         const applyButton = document.getElementById("applyRouteOptimizationBtn");
@@ -2718,6 +2771,7 @@ async function runRouteOptimization({ showSuccessToast = true, calculationMode =
         ...result,
         optimizationApplied: false,
     };
+    routeOptimizationModeNeedsCalculation = false;
     renderRouteComparison(result);
     const applyButton = document.getElementById("applyRouteOptimizationBtn");
     if (applyButton) {
@@ -2782,6 +2836,7 @@ function initRoutePlanningModals() {
         return;
     }
     routeModalsInitialized = true;
+    document.getElementById("routeOptimizationMode")?.addEventListener("change", changeRouteOptimizationMode);
     document.getElementById("routeComparisonEnabled")?.addEventListener("change", resetRouteOptimization);
     const comparisonForm = document.getElementById("routeForm");
     const invalidatePlannedInputs = () => {
@@ -2916,8 +2971,12 @@ function initRoutePlanningModals() {
         .getElementById("optimizeRouteBtn")
         ?.addEventListener("click", async () => {
             const optimizeButton = document.getElementById("optimizeRouteBtn");
+            if (optimizeButton?.disabled) return;
+            const modeSelector = document.getElementById("routeOptimizationMode");
             const originalHtml = optimizeButton?.innerHTML;
             try {
+                const calculationMode = getRouteOptimizationMode();
+                if (modeSelector) modeSelector.disabled = true;
                 if (optimizeButton) {
                     optimizeButton.disabled = true;
 
@@ -2927,6 +2986,7 @@ function initRoutePlanningModals() {
                     `;
                 }
                 await runRouteOptimization({
+                    calculationMode,
                     showSuccessToast: true,
                 });
             } catch (error) {
@@ -2939,6 +2999,7 @@ function initRoutePlanningModals() {
                     );
                 }
             } finally {
+                if (modeSelector) modeSelector.disabled = routeFormMode !== "edit" || routeOptimizationRequestPending;
                 if (optimizeButton) {
                     optimizeButton.disabled = false;
 

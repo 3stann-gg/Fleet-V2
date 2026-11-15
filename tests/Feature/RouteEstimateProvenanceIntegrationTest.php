@@ -312,7 +312,8 @@ function rpiPlannedPayload(TestCase $test, RoutePlan $route, string $target = 'D
         'optimization_applied' => true, 'optimization_proof' => $issued->json('optimization_proof')]);
 }
 
-it('issues and consumes a revision bound planned proof with repeated stop occurrences and durable audit', function (): void {
+it('issues and consumes a revision bound planned proof with repeated stop occurrences and durable audit', function (string $role): void {
+    $this->actingAs(User::factory()->create(['role' => $role]));
     rpiEnablePlanned();
     $payload = rpiPlannedPayload($this, $this->route);
     Http::assertSentCount(1);
@@ -331,7 +332,7 @@ it('issues and consumes a revision bound planned proof with repeated stop occurr
     Http::assertSentCount(1);
     $this->getJson(route('route-planning.show', $this->route))->assertSuccessful()->assertJsonPath('estimateProvenance.status', 'current_planned');
     expect($response->getContent())->not->toContain('proof_token', 'route_snapshot');
-});
+})->with(['dispatcher', 'fleet_manager', 'it_admin']);
 
 it('consumes a fresh calculation even when the saved planned values do not change', function (): void {
     rpiEnablePlanned();
@@ -374,7 +375,7 @@ it('checks changed schema again at planned Save and leaves all records untouched
 
 it('rejects unauthorized issuance before provider access or response evidence', function (): void {
     rpiEnablePlanned();
-    $this->actingAs(User::factory()->create(['role' => 'it_admin']));
+    $this->actingAs(User::factory()->create(['role' => 'finance']));
     $before = rpiState();
     $this->postJson(route('route-planning.traffic-route'), ['departure_mode' => 'planned',
         'coordinates' => [['latitude' => 14.6, 'longitude' => 121.0], ['latitude' => 14.7, 'longitude' => 121.1]],
@@ -447,7 +448,7 @@ it('rejects altered planned submissions without any persistent partial writes', 
         'operation' => null,
         'status' => $payload['status'] = 'Planned',
         'actor' => $this->actingAs(User::factory()->create(['role' => 'fleet_manager'])),
-        'rbac' => $this->actingAs(User::factory()->create(['role' => 'it_admin'])),
+        'rbac' => $this->actingAs(User::factory()->create(['role' => 'finance'])),
         'route_state' => $this->route->update(['status' => 'Ready For Dispatch']),
         'eligible_state' => $this->route->update(['status' => 'Planned']),
         default => throw new RuntimeException('Unknown test variation'),
@@ -616,7 +617,7 @@ it('preserves ordinary Ready For Dispatch edits and blocks Completed or dispatch
 
 it('does not weaken authorization for updates archive or restore', function (string $event): void {
     config(['services.route_estimates.provenance_recording_enabled' => true]);
-    $this->actingAs(User::factory()->create(['role' => 'it_admin']));
+    $this->actingAs(User::factory()->create(['role' => 'finance']));
     $before = rpiState();
     $response = $event === 'update'
         ? $this->putJson(route('route-planning.update', $this->route), rpiPayload($this->route, ['estimated_time' => 30]))

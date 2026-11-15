@@ -705,7 +705,7 @@ function renderDispatchTable(dispatches) {
                                     : ""
                             }    
                             ${
-                                ["dispatcher", "fleet_manager"].includes(role) &&
+                                ["dispatcher", "fleet_manager", "it_admin"].includes(role) &&
                                 status === "Completed" &&
                                 dispatch.trip_log
                                     ? `

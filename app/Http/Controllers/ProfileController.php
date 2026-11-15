@@ -7,10 +7,10 @@ use App\Services\AuditLogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Illuminate\Support\Facades\Hash;
 
 class ProfileController extends Controller
 {
@@ -31,20 +31,14 @@ class ProfileController extends Controller
 
             'canEditPersonal' => true,
 
-            'canEditAdministrative' =>
-                $user->hasRole('it_admin'),
+            'canEditAdministrative' => $user->hasRole('it_admin'),
 
-            'canAccessSettings' =>
-                $user->hasRole(
-                    'fleet_manager',
-                    'it_admin'
-                ),
+            'canAccessSettings' => $user->hasPermission('settings.view'),
         ];
 
         return view('profile.index', [
             'user' => $user,
-            'profilePermissions' =>
-                $profilePermissions,
+            'profilePermissions' => $profilePermissions,
         ]);
     }
 
@@ -93,7 +87,7 @@ class ProfileController extends Controller
         | Administrative Profile Fields
         |--------------------------------------------------------------------------
         */
-        if (!$user->hasRole('it_admin')) {
+        if (! $user->hasRole('it_admin')) {
             unset(
                 $validated['employee_id'],
                 $validated['department'],
@@ -246,17 +240,15 @@ class ProfileController extends Controller
             );
 
         $user->update([
-            'password' =>
-                Hash::make(
-                    $validated['password']
-                ),
+            'password' => Hash::make(
+                $validated['password']
+            ),
         ]);
 
         AuditLogService::log(
             module: 'Profile',
             action: 'Password Changed',
-            description:
-                'Changed own account password.',
+            description: 'Changed own account password.',
             record: $user
         );
 
@@ -274,6 +266,12 @@ class ProfileController extends Controller
     public function destroy(
         Request $request
     ): RedirectResponse {
+        abort_if(
+            $request->user()->hasRole('it_admin'),
+            403,
+            'IT Admin (Super Admin) accounts cannot delete themselves.'
+        );
+
         $request->validateWithBag(
             'userDeletion',
             [

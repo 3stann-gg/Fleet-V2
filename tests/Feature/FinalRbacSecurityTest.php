@@ -44,9 +44,9 @@ it('enforces the final permission matrix for :role and :permission', function (
     'it admin assigns roles' => ['it_admin', 'users.assign_role', true],
     'it admin updates settings' => ['it_admin', 'settings.update', true],
     'it admin views audit logs' => ['it_admin', 'audit_logs.view', true],
-    'it admin cannot create dispatches' => ['it_admin', 'dispatch.create', false],
-    'it admin cannot create maintenance' => ['it_admin', 'maintenance.create', false],
-    'it admin cannot create fuel records' => ['it_admin', 'fuel.create', false],
+    'IT Admin creates dispatches' => ['it_admin', 'dispatch.create', true],
+    'IT Admin creates maintenance' => ['it_admin', 'maintenance.create', true],
+    'IT Admin creates fuel records' => ['it_admin', 'fuel.create', true],
     'dispatcher views vehicles' => ['dispatcher', 'vehicles.view', true],
     'dispatcher views drivers' => ['dispatcher', 'drivers.view', true],
     'dispatcher manages reservations' => ['dispatcher', 'reservations.manage_all', true],
@@ -91,10 +91,10 @@ it('scopes dispatch records to the authenticated driver', function () {
     $ownDriver->id = 10;
     $user->setRelation('driverProfile', $ownDriver);
 
-    $ownDispatch = new Dispatch();
+    $ownDispatch = new Dispatch;
     $ownDispatch->setRelation('reservation', new Reservation(['driver_id' => 10]));
 
-    $otherDispatch = new Dispatch();
+    $otherDispatch = new Dispatch;
     $otherDispatch->setRelation('reservation', new Reservation(['driver_id' => 11]));
 
     $policy = app(DispatchPolicy::class);
@@ -127,9 +127,9 @@ it('scopes vehicle records to the authenticated driver assignment', function () 
     $driver->id = 10;
     $user->setRelation('driverProfile', $driver);
 
-    $ownVehicle = new Vehicle();
+    $ownVehicle = new Vehicle;
     $ownVehicle->id = 20;
-    $otherVehicle = new Vehicle();
+    $otherVehicle = new Vehicle;
     $otherVehicle->id = 21;
 
     $policy = app(VehiclePolicy::class);
@@ -263,7 +263,7 @@ it('prevents an IT administrator from changing their own role or status', functi
 });
 
 it('does not mass assign role or status on the user model', function () {
-    $user = new User();
+    $user = new User;
     $user->fill([
         'name' => 'Mass Assignment Attempt',
         'role' => 'it_admin',
@@ -326,10 +326,10 @@ it('denies finance direct access to candidate comparison', function () {
         ->assertForbidden();
 });
 
-it('denies IT admin operational mutation despite read access', function () {
+it('validates IT Admin operational mutations instead of treating the role as read only', function () {
     $itAdmin = User::factory()->create(['role' => 'it_admin']);
 
     $this->actingAs($itAdmin)
         ->postJson(route('vehicles.store'), [])
-        ->assertForbidden();
+        ->assertUnprocessable();
 });

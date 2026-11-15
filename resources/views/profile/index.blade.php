@@ -28,7 +28,7 @@
         : null;
 
     $roleLabel = $user->role
-        ? ucwords(str_replace(['_', '-'], ' ', $user->role))
+        ? config('fleet_rbac.roles.'.$user->role, 'Staff')
         : 'Staff';
 
     $statusLabel = $user->status

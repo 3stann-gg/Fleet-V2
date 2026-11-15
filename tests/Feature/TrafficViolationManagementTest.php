@@ -254,9 +254,9 @@ it('enforces :role :permission as :expected', function (string $role, string $pe
     'maintenance view' => ['maintenance', 'traffic_violations.view', true], 'maintenance create' => ['maintenance', 'traffic_violations.create', false],
     'maintenance update' => ['maintenance', 'traffic_violations.update', false], 'maintenance review' => ['maintenance', 'traffic_violations.review', false],
     'maintenance archive' => ['maintenance', 'traffic_violations.archive', false], 'maintenance settle' => ['maintenance', 'traffic_violations.settlement', false],
-    'it view' => ['it_admin', 'traffic_violations.view', true], 'it create' => ['it_admin', 'traffic_violations.create', false],
-    'it update' => ['it_admin', 'traffic_violations.update', false], 'it review' => ['it_admin', 'traffic_violations.review', false],
-    'it archive' => ['it_admin', 'traffic_violations.archive', false], 'it settle' => ['it_admin', 'traffic_violations.settlement', false],
+    'it view' => ['it_admin', 'traffic_violations.view', true], 'it create' => ['it_admin', 'traffic_violations.create', true],
+    'it update' => ['it_admin', 'traffic_violations.update', true], 'it review' => ['it_admin', 'traffic_violations.review', true],
+    'it archive' => ['it_admin', 'traffic_violations.archive', true], 'it settle' => ['it_admin', 'traffic_violations.settlement', true],
     'head view' => ['department_head', 'traffic_violations.view', false], 'head create' => ['department_head', 'traffic_violations.create', false],
     'head update' => ['department_head', 'traffic_violations.update', false], 'head review' => ['department_head', 'traffic_violations.review', false],
     'head archive' => ['department_head', 'traffic_violations.archive', false], 'head settle' => ['department_head', 'traffic_violations.settlement', false],
@@ -327,10 +327,10 @@ it('blocks mutation of archived records', function (string $routeName) {
     $this->actingAs($manager)->putJson(route($routeName, $violation), $payload)->assertUnprocessable();
 })->with(['traffic-violations.update', 'traffic-violations.review', 'traffic-violations.settlement']);
 
-it('keeps finance settlement-only IT read-only and department head denied', function () {
+it('keeps finance settlement-only and department head denied while allowing IT Admin administration', function () {
     $violation = TrafficViolation::factory()->create();
     $this->actingAs(violationUser('finance'))->putJson(route('traffic-violations.update', $violation), violationPayload())->assertForbidden();
-    $this->actingAs(violationUser('it_admin'))->putJson(route('traffic-violations.update', $violation), violationPayload())->assertForbidden();
+    $this->actingAs(violationUser('it_admin'))->putJson(route('traffic-violations.update', $violation), violationPayload())->assertSuccessful();
     $this->actingAs(violationUser('department_head'))->get(route('traffic-violations.index'))->assertForbidden();
 });
 

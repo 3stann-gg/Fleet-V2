@@ -177,6 +177,15 @@ function setReservationEditFieldAccess(id, visible) {
 }
 function applyReservationEditRbac() {
     const role = getReservationEditRole();
+    if (["fleet_manager", "it_admin"].includes(role)) {
+        [
+            "editReservationNumber",
+            "editReservationVehicle",
+            "editReservationDriver",
+            "editReservationStatus",
+        ].forEach((id) => setReservationEditFieldAccess(id, true));
+        return;
+    }
     /*
     |--------------------------------------------------------------------------
     | Fleet Manager
@@ -495,7 +504,7 @@ async function initEditReservationModal() {
     setValue("editReservationDate", getRowData(row, "scheduleDate"));
     setValue("editReservationTime", getRowData(row, "scheduleTime"));
     setValue("editReservationPriority", getRowData(row, "priority"));
-    if (getReservationEditRole() === "fleet_manager") {
+    if (["fleet_manager", "it_admin"].includes(getReservationEditRole())) {
         const currentStatus = getRowText(row, ".status-badge");
         setValue("editReservationStatus", currentStatus);
     }
@@ -835,7 +844,7 @@ async function initEditReservationModal() {
               document.getElementById("editReservationNotes")?.value.trim() ||
               "",
       };
-      if (role === "fleet_manager") {
+      if (["fleet_manager", "it_admin"].includes(role)) {
           formData = {
               reservation_number: reservationNumber.value.trim(),
               ...formData,

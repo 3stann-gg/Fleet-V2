@@ -65,14 +65,13 @@ class LoginRequest extends FormRequest
          * Unlike Auth::attempt(), this does not
          * authenticate the user into the session.
          */
-        if (!$guard->validate($credentials)) {
+        if (! $guard->validate($credentials)) {
             RateLimiter::hit(
                 $this->throttleKey()
             );
 
             throw ValidationException::withMessages([
-                'email' =>
-                    'The provided credentials do not match our records.',
+                'email' => 'The provided credentials do not match our records.',
             ]);
         }
 
@@ -82,10 +81,9 @@ class LoginRequest extends FormRequest
 
         $user = $guard->getLastAttempted();
 
-        if (!$user instanceof User) {
+        if (! $user instanceof User) {
             throw ValidationException::withMessages([
-                'email' =>
-                    'Unable to authenticate the account.',
+                'email' => 'Unable to authenticate the account.',
             ]);
         }
 
@@ -93,7 +91,7 @@ class LoginRequest extends FormRequest
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
-                'email' => 'This account is inactive. Contact an IT administrator.',
+                'email' => 'This account is inactive. Contact an IT Admin (Super Admin).',
             ]);
         }
 
@@ -119,7 +117,7 @@ class LoginRequest extends FormRequest
      */
     public function ensureIsNotRateLimited(): void
     {
-        if (!RateLimiter::tooManyAttempts(
+        if (! RateLimiter::tooManyAttempts(
             $this->throttleKey(),
             5
         )) {
@@ -137,13 +135,11 @@ class LoginRequest extends FormRequest
             'email' => trans(
                 'auth.throttle',
                 [
-                    'seconds' =>
-                        $seconds,
+                    'seconds' => $seconds,
 
-                    'minutes' =>
-                        ceil(
-                            $seconds / 60
-                        ),
+                    'minutes' => ceil(
+                        $seconds / 60
+                    ),
                 ]
             ),
         ]);
@@ -158,8 +154,8 @@ class LoginRequest extends FormRequest
             Str::lower(
                 $this->string('email')
             )
-            . '|'
-            . $this->ip()
+            .'|'
+            .$this->ip()
         );
     }
 }

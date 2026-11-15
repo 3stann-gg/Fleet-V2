@@ -22,7 +22,7 @@ class DispatchPolicy
         |--------------------------------------------------------------------------
         */
         if (
-            !$user->hasRole('driver', 'department_head')
+            ! $user->hasRole('driver', 'department_head')
             && $user->hasPermission('dispatch.view')
         ) {
             return true;
@@ -49,7 +49,7 @@ class DispatchPolicy
         */
         if ($user->hasRole('department_head')) {
             return
-                !empty($user->department) &&
+                ! empty($user->department) &&
                 $dispatch->reservation?->department ===
                     $user->department;
         }
@@ -76,7 +76,7 @@ class DispatchPolicy
         | Dispatcher - full edit/update access
         |--------------------------------------------------------------------------
         */
-        if ($user->hasPermission('dispatch.update') && !$user->hasRole('driver')) {
+        if ($user->hasPermission('dispatch.update') && ! $user->hasRole('driver')) {
             return true;
         }
 
@@ -131,7 +131,7 @@ class DispatchPolicy
         User $user,
         Dispatch $dispatch
     ): bool {
-        if (!$user->hasRole('driver')) {
+        if (! $user->hasRole('driver')) {
             return false;
         }
 
@@ -151,7 +151,7 @@ class DispatchPolicy
         User $user,
         Dispatch $dispatch
     ): bool {
-        if (!$user->hasRole('driver')) {
+        if (! $user->hasRole('driver')) {
             return false;
         }
 
@@ -171,32 +171,26 @@ class DispatchPolicy
         User $user,
         Dispatch $dispatch
     ): bool {
-        return $user->hasRole(
-            'dispatcher',
-        );
+        return $user->hasPermission('dispatch.reassignments.review');
     }
 
     public function approveReassignment(
         User $user,
         Dispatch $dispatch
     ): bool {
-        return $user->hasRole(
-            'dispatcher',
-        );
+        return $user->hasPermission('dispatch.reassignments.review');
     }
 
     public function rejectReassignment(
         User $user,
         Dispatch $dispatch
     ): bool {
-        return $user->hasRole(
-            'dispatcher',
-        );
+        return $user->hasPermission('dispatch.reassignments.review');
     }
 
     public function reviewReassignmentList(User $user): bool
     {
-        return $user->hasRole('dispatcher');
+        return $user->hasPermission('dispatch.reassignments.review');
     }
 
     public function completePreTrip(User $user, Dispatch $dispatch): bool
@@ -218,7 +212,7 @@ class DispatchPolicy
 
     private function assignedDriverCanUpdate(User $user, Dispatch $dispatch): bool
     {
-        if (!$user->hasRole('driver')) {
+        if (! $user->hasRole('driver')) {
             return false;
         }
 
@@ -227,5 +221,4 @@ class DispatchPolicy
         return $driverId !== null
             && (int) $dispatch->reservation?->driver_id === (int) $driverId;
     }
-
 }

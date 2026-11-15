@@ -275,7 +275,7 @@ class ReservationController extends Controller
         ]);
 
         if (
-            $user->hasRole('fleet_manager') &&
+            $user->hasPermission('reservations.archive') &&
             $request->boolean('show_archived')
         ) {
             $query->whereNotNull('archived_at');
@@ -1002,10 +1002,7 @@ class ReservationController extends Controller
         |--------------------------------------------------------------------------
         */
         if (
-            $user->hasRole(
-                'fleet_manager',
-                'dispatcher'
-            )
+            $user->hasPermission('reservations.manage_all')
         ) {
             $validator = Validator::make(
                 $request->all(),

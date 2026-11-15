@@ -130,7 +130,7 @@
                 font-weight:600;
             "
         >
-            {{ ucwords(str_replace('_', ' ', $user->role)) }}
+            {{ config('fleet_rbac.roles.'.$user->role, 'Staff') }}
         </td>
     </tr>
 </table>

@@ -755,6 +755,16 @@
                   <textarea id="routeNotes" rows="3" placeholder="Optional notes"></textarea>
                 </div>
               </div>
+              <div class="form-group route-optimization-mode" id="routeOptimizationModeControl" hidden>
+                <label for="routeOptimizationMode">Optimization mode</label>
+                <select id="routeOptimizationMode" aria-describedby="routeOptimizationModeHelp">
+                  <option value="legacy" selected>Standard Optimization</option>
+                  @if(config('services.tomtom.planned_departure_enabled', false) === true)
+                    <option value="planned">AI-9 Planned Optimization</option>
+                  @endif
+                </select>
+                <p id="routeOptimizationModeHelp" aria-live="polite">Calculate, review, then apply the stop order.</p>
+              </div>
               <div class="route-comparison-option">
                 <label for="routeComparisonEnabled">
                   <input type="checkbox" id="routeComparisonEnabled" aria-describedby="routeComparisonHelp" />

@@ -2,19 +2,20 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\FuelLog;
-use App\Models\Vehicle;
 use App\Models\Driver;
 use App\Models\FleetSetting;
-use App\Services\FleetNotificationService;
+use App\Models\FuelLog;
+use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\FleetNotificationService;
 use App\Services\FuelEfficiencyService;
 use App\Services\FuelPeriodComparisonService;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 
 class FuelLogController extends Controller
 {
@@ -49,8 +50,7 @@ class FuelLogController extends Controller
                     ),
                     // Fuel stations are always contractual.
                     'contractType' => 'Contractual',
-                    'active' =>
-                        ($station['active'] ?? true) !== false,
+                    'active' => ($station['active'] ?? true) !== false,
                 ];
             })
             ->filter(function ($station) {
@@ -61,23 +61,19 @@ class FuelLogController extends Controller
             ->all();
 
         return [
-            'requireOdometer' =>
-                $fuelSettings['requireOdometer'] ?? true,
+            'requireOdometer' => $fuelSettings['requireOdometer'] ?? true,
 
-            'requireStation' =>
-                $fuelSettings['requireStation'] ?? false,
+            'requireStation' => $fuelSettings['requireStation'] ?? false,
 
-            'highCostAlert' =>
-                max(
-                    0,
-                    (float) (
-                        $fuelSettings['highCostAlert']
-                        ?? 5000
-                    )
-                ),
+            'highCostAlert' => max(
+                0,
+                (float) (
+                    $fuelSettings['highCostAlert']
+                    ?? 5000
+                )
+            ),
 
-            'fuelStations' =>
-                $fuelStations,
+            'fuelStations' => $fuelStations,
         ];
     }
 
@@ -90,18 +86,15 @@ class FuelLogController extends Controller
         );
         $fuelPermissions = [
             'role' => $user->role,
-            'canView' =>
-                $user->can(
-                    'viewAny',
-                    FuelLog::class
-                ),
-            'canCreate' =>
-                $user->can(
-                    'create',
-                    FuelLog::class
-                ),
-            'canUpdate' =>
-                $user->hasPermission('fuel.update'),
+            'canView' => $user->can(
+                'viewAny',
+                FuelLog::class
+            ),
+            'canCreate' => $user->can(
+                'create',
+                FuelLog::class
+            ),
+            'canUpdate' => $user->hasPermission('fuel.update'),
             /*
             |--------------------------------------------------------------------------
             | Fuel logs are intentionally non-deletable
@@ -109,16 +102,10 @@ class FuelLogController extends Controller
             */
             'canDelete' => false,
             'canBulkDelete' => false,
-            'isDriver' =>
-                $user->hasRole(
-                    'driver'
-                ),
-            'viewOnly' =>
-                $user->hasRole(
-                    'dispatcher',
-                    'finance',
-                    'it_admin'
-                ),
+            'isDriver' => $user->hasRole(
+                'driver'
+            ),
+            'viewOnly' => ! $user->hasPermission('fuel.create'),
         ];
 
         return view(
@@ -198,8 +185,7 @@ class FuelLogController extends Controller
             ),
 
             'settings' => [
-                'high_cost_alert' =>
-                    $highCostAlert,
+                'high_cost_alert' => $highCostAlert,
             ],
         ]);
     }
@@ -227,13 +213,11 @@ class FuelLogController extends Controller
         $validator = Validator::make(
             $request->all(),
             [
-                'vehicle_id' =>
-                    $isDriver
+                'vehicle_id' => $isDriver
                         ? ['nullable', 'exists:vehicles,id']
                         : ['required', 'exists:vehicles,id'],
 
-                'driver_id' =>
-                    $isDriver
+                'driver_id' => $isDriver
                         ? ['nullable', 'exists:drivers,id']
                         : ['required', 'exists:drivers,id'],
                 'fuel_amount' => [
@@ -266,8 +250,7 @@ class FuelLogController extends Controller
                     'required',
                     'date_format:H:i',
                 ],
-                'fuel_type' =>
-                    $isDriver
+                'fuel_type' => $isDriver
                         ? [
                             'nullable',
                             'in:Diesel,Gasoline,Premium Gasoline',
@@ -313,18 +296,17 @@ class FuelLogController extends Controller
 
         if (
             $submittedStation !== '' &&
-            !$this->isActiveFuelStation(
+            ! $this->isActiveFuelStation(
                 $submittedStation,
                 $fuelStations
             )
         ) {
             return response()->json([
                 'success' => false,
-                'message' =>
-                    'The selected fuel station is invalid or inactive.',
+                'message' => 'The selected fuel station is invalid or inactive.',
                 'errors' => [
                     'fuel_station' => [
-                        'Please select an active contractual fuel station.'
+                        'Please select an active contractual fuel station.',
                     ],
                 ],
             ], 422);
@@ -332,18 +314,17 @@ class FuelLogController extends Controller
 
         if (
             $requireStation &&
-            !$this->isActiveFuelStation(
+            ! $this->isActiveFuelStation(
                 $submittedStation,
                 $fuelStations
             )
         ) {
             return response()->json([
                 'success' => false,
-                'message' =>
-                    'A valid active contractual fuel station is required.',
+                'message' => 'A valid active contractual fuel station is required.',
                 'errors' => [
                     'fuel_station' => [
-                        'Please select an active contractual fuel station.'
+                        'Please select an active contractual fuel station.',
                     ],
                 ],
             ], 422);
@@ -374,13 +355,13 @@ class FuelLogController extends Controller
                     $driverProfile =
                         $user->driverProfile;
 
-                    if (!$driverProfile) {
+                    if (! $driverProfile) {
                         throw new \Exception(
                             'Your account is not linked to a driver profile.'
                         );
                     }
                     if (
-                        !$driverProfile->assigned_vehicle_id
+                        ! $driverProfile->assigned_vehicle_id
                     ) {
                         throw new \Exception(
                             'You do not have an assigned vehicle.'
@@ -405,7 +386,7 @@ class FuelLogController extends Controller
                     $validated['fuel_type'] =
                         $assignedVehicle->fuel_type;
                 }
-                
+
                 $validated['fuel_number'] =
                     $this->generateFuelNumber();
                 /*
@@ -445,7 +426,7 @@ class FuelLogController extends Controller
                 ];
 
                 if (
-                    !in_array(
+                    ! in_array(
                         $validated['fuel_type'],
                         $allowedFuelTypes,
                         true
@@ -532,8 +513,7 @@ class FuelLogController extends Controller
                 |--------------------------------------------------------------------------
                 */
                 $vehicleUpdate = [
-                    'current_fuel' =>
-                        $newFuelLevel,
+                    'current_fuel' => $newFuelLevel,
                 ];
 
                 if (
@@ -560,13 +540,11 @@ class FuelLogController extends Controller
                 AuditLogService::log(
                     module: 'Fuel Management',
                     action: 'Created',
-                    description:
-                        "Created fuel record {$fuelLog->fuel_number}.",
+                    description: "Created fuel record {$fuelLog->fuel_number}.",
                     record: $fuelLog,
-                    newValues:
-                        $this->getFuelAuditValues(
-                            $fuelLog
-                        )
+                    newValues: $this->getFuelAuditValues(
+                        $fuelLog
+                    )
                 );
 
                 $fuelLog->setAttribute(
@@ -593,8 +571,8 @@ class FuelLogController extends Controller
                 $fuelCost >= $threshold
             ) {
                 $vehicleLabel = trim(
-                    ($fuelLog->vehicle?->brand ?? '') .
-                    ' ' .
+                    ($fuelLog->vehicle?->brand ?? '').
+                    ' '.
                     ($fuelLog->vehicle?->model ?? '')
                 );
 
@@ -605,10 +583,10 @@ class FuelLogController extends Controller
                 FleetNotificationService::createWhenEnabled(
                     'fuelHighCost',
                     'High Fuel Cost',
-                    "Fuel record {$fuelLog->fuel_number} for {$vehicleLabel} reached ₱" .
-                    number_format($fuelCost, 2) .
-                    ", exceeding the configured ₱" .
-                    number_format($threshold, 2) .
+                    "Fuel record {$fuelLog->fuel_number} for {$vehicleLabel} reached ₱".
+                    number_format($fuelCost, 2).
+                    ', exceeding the configured ₱'.
+                    number_format($threshold, 2).
                     ' alert threshold.',
                     false
                 );
@@ -618,8 +596,7 @@ class FuelLogController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' =>
-                    'Fuel record requested successfully.',
+                'message' => 'Fuel record requested successfully.',
                 'fuelLog' => $fuelLog,
             ], 201);
 
@@ -658,7 +635,7 @@ class FuelLogController extends Controller
     public function update(Request $request, FuelLog $fuelLog)
     {
         $this->authorize('update', $fuelLog);
-        
+
         $fuelSettings =
             $this->getFuelSettings();
         $requireStation =
@@ -746,22 +723,21 @@ class FuelLogController extends Controller
                     $currentStation,
                     $fuelStations
                 ) &&
-                !$this->isActiveFuelStation(
+                ! $this->isActiveFuelStation(
                     $currentStation,
                     $fuelStations
                 );
 
             if (
-                !$isActiveStation &&
-                !$isCurrentInactiveStation
+                ! $isActiveStation &&
+                ! $isCurrentInactiveStation
             ) {
                 return response()->json([
                     'success' => false,
-                    'message' =>
-                        'The selected fuel station is invalid or inactive.',
+                    'message' => 'The selected fuel station is invalid or inactive.',
                     'errors' => [
                         'fuel_station' => [
-                            'Please select an active contractual fuel station.'
+                            'Please select an active contractual fuel station.',
                         ],
                     ],
                 ], 422);
@@ -774,11 +750,10 @@ class FuelLogController extends Controller
         ) {
             return response()->json([
                 'success' => false,
-                'message' =>
-                    'A valid fuel station is required.',
+                'message' => 'A valid fuel station is required.',
                 'errors' => [
                     'fuel_station' => [
-                        'Please select a fuel station.'
+                        'Please select a fuel station.',
                     ],
                 ],
             ], 422);
@@ -862,8 +837,7 @@ class FuelLogController extends Controller
                 $changedNewValues = [];
 
                 foreach (
-                    $newAuditValues
-                    as $field => $newValue
+                    $newAuditValues as $field => $newValue
                 ) {
                     $oldValue =
                         $oldAuditValues[$field]
@@ -881,17 +855,14 @@ class FuelLogController extends Controller
                     }
                 }
 
-                if (!empty($changedNewValues)) {
+                if (! empty($changedNewValues)) {
                     AuditLogService::log(
                         module: 'Fuel Management',
                         action: 'Updated',
-                        description:
-                            "Updated fuel record {$fuelLog->fuel_number}.",
+                        description: "Updated fuel record {$fuelLog->fuel_number}.",
                         record: $fuelLog,
-                        oldValues:
-                            $changedOldValues,
-                        newValues:
-                            $changedNewValues
+                        oldValues: $changedOldValues,
+                        newValues: $changedNewValues
                     );
                 }
 
@@ -901,10 +872,8 @@ class FuelLogController extends Controller
                 ]);
 
                 return [
-                    'fuelLog' =>
-                        $fuelLog,
-                    'previousCost' =>
-                        $previousCost,
+                    'fuelLog' => $fuelLog,
+                    'previousCost' => $previousCost,
                 ];
             });
             $fuelLogResult =
@@ -922,8 +891,8 @@ class FuelLogController extends Controller
                 $newCost >= $threshold
             ) {
                 $vehicleLabel = trim(
-                    ($fuelLogResult->vehicle?->brand ?? '') .
-                    ' ' .
+                    ($fuelLogResult->vehicle?->brand ?? '').
+                    ' '.
                     ($fuelLogResult->vehicle?->model ?? '')
                 );
 
@@ -934,10 +903,10 @@ class FuelLogController extends Controller
                 FleetNotificationService::createWhenEnabled(
                     'fuelHighCost',
                     'High Fuel Cost',
-                    "Fuel record {$fuelLogResult->fuel_number} for {$vehicleLabel} reached ₱" .
-                    number_format($newCost, 2) .
-                    ", exceeding the configured ₱" .
-                    number_format($threshold, 2) .
+                    "Fuel record {$fuelLogResult->fuel_number} for {$vehicleLabel} reached ₱".
+                    number_format($newCost, 2).
+                    ', exceeding the configured ₱'.
+                    number_format($threshold, 2).
                     ' alert threshold.',
                     false,
                     route('fuel')
@@ -948,10 +917,8 @@ class FuelLogController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' =>
-                    'Fuel record updated successfully.',
-                'fuelLog' =>
-                    $fuelLogResult,
+                'message' => 'Fuel record updated successfully.',
+                'fuelLog' => $fuelLogResult,
             ]);
 
         } catch (\Exception $e) {
@@ -968,6 +935,7 @@ class FuelLogController extends Controller
     public function destroy(FuelLog $fuelLog)
     {
         $this->authorize('delete', $fuelLog);
+
         /*
         |--------------------------------------------------------------------------
         | Important:
@@ -979,8 +947,7 @@ class FuelLogController extends Controller
         */
         return response()->json([
             'success' => false,
-            'message' =>
-                'Fuel records cannot be deleted because they affect vehicle fuel and mileage history.',
+            'message' => 'Fuel records cannot be deleted because they affect vehicle fuel and mileage history.',
         ], 422);
     }
 
@@ -1019,8 +986,7 @@ class FuelLogController extends Controller
 
         return response()->json([
             'success' => false,
-            'message' =>
-                'Fuel records cannot be deleted because they affect vehicle fuel and mileage history.',
+            'message' => 'Fuel records cannot be deleted because they affect vehicle fuel and mileage history.',
         ], 422);
     }
 
@@ -1081,7 +1047,6 @@ class FuelLogController extends Controller
         return false;
     }
 
-
     private function generateFuelNumber(): string
     {
         $year = now()->format('Y');
@@ -1092,10 +1057,10 @@ class FuelLogController extends Controller
         $lastFuel = FuelLog::where(
             'fuel_number',
             'like',
-            $prefix . '%'
+            $prefix.'%'
         )
-        ->orderByDesc('fuel_number')
-        ->first();
+            ->orderByDesc('fuel_number')
+            ->first();
 
         $nextSequence = 1;
 
@@ -1108,18 +1073,18 @@ class FuelLogController extends Controller
             $nextSequence = $lastNumber + 1;
         }
 
-        return $prefix . str_pad(
+        return $prefix.str_pad(
             $nextSequence,
             3,
             '0',
             STR_PAD_LEFT
         );
     }
-    
+
     public function nextNumber()
     {
         $this->authorize('create', FuelLog::class);
-        
+
         return response()->json([
             'fuel_number' => $this->generateFuelNumber(),
         ]);
@@ -1129,45 +1094,33 @@ class FuelLogController extends Controller
         FuelLog $fuelLog
     ): array {
         return [
-            'fuel_number' =>
-                $fuelLog->fuel_number,
+            'fuel_number' => $fuelLog->fuel_number,
 
-            'vehicle_id' =>
-                $fuelLog->vehicle_id,
+            'vehicle_id' => $fuelLog->vehicle_id,
 
-            'driver_id' =>
-                $fuelLog->driver_id,
+            'driver_id' => $fuelLog->driver_id,
 
-            'fuel_amount' =>
-                $fuelLog->fuel_amount,
+            'fuel_amount' => $fuelLog->fuel_amount,
 
-            'cost_per_liter' =>
-                $fuelLog->cost_per_liter,
+            'cost_per_liter' => $fuelLog->cost_per_liter,
 
-            'cost' =>
-                $fuelLog->cost,
+            'cost' => $fuelLog->cost,
 
-            'odometer' =>
-                $fuelLog->odometer,
+            'odometer' => $fuelLog->odometer,
 
-            'date' =>
-                $fuelLog->date
-                    ? \Carbon\Carbon::parse(
+            'date' => $fuelLog->date
+                    ? Carbon::parse(
                         $fuelLog->date
                     )->format('Y-m-d')
                     : null,
 
-            'refuel_time' =>
-                $fuelLog->refuel_time,
+            'refuel_time' => $fuelLog->refuel_time,
 
-            'fuel_type' =>
-                $fuelLog->fuel_type,
+            'fuel_type' => $fuelLog->fuel_type,
 
-            'fuel_station' =>
-                $fuelLog->fuel_station,
+            'fuel_station' => $fuelLog->fuel_station,
 
-            'payment_method' =>
-                $fuelLog->payment_method,
+            'payment_method' => $fuelLog->payment_method,
         ];
     }
 }

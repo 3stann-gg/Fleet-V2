@@ -120,7 +120,7 @@ function applyVehicleEditRbac() {
      * can be opened multiple times.
      */
     managerFields.forEach((id) => {
-        setEditVehicleFieldAccess(id, role === "fleet_manager");
+        setEditVehicleFieldAccess(id, ["fleet_manager", "it_admin"].includes(role));
     });
     /*
      * Limited Vehicle editors
@@ -566,7 +566,7 @@ async function initEditVehicleModal() {
             return;
         }
         if (
-            getVehicleEditRole() === "fleet_manager" &&
+            ["fleet_manager", "it_admin"].includes(getVehicleEditRole()) &&
             window.VehicleEnergyFields?.supportsFuel(
                 document.getElementById("editVehiclePowertrain")?.value || "",
             ) &&
@@ -593,7 +593,7 @@ async function initEditVehicleModal() {
             */
         const role = getVehicleEditRole();
         let formData = {};
-        if (role === "fleet_manager") {
+        if (["fleet_manager", "it_admin"].includes(role)) {
             const powertrainType =
                 document.getElementById("editVehiclePowertrain")?.value || "";
             formData = {

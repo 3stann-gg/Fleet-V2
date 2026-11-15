@@ -36,7 +36,7 @@ it('denies roles without reports export permission', function (string $role) {
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload())
         ->assertForbidden();
-})->with(['driver', 'department_head', 'it_admin']);
+})->with(['driver', 'department_head']);
 
 it('allows finalized authorized roles to confirm permitted exports', function (string $role, string $reportType) {
     $user = User::factory()->create(['role' => $role]);
@@ -52,6 +52,7 @@ it('allows finalized authorized roles to confirm permitted exports', function (s
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 })->with([
     ['fleet_manager', 'overview'],
+    ['it_admin', 'overview'],
     ['dispatcher', 'trips'],
     ['maintenance', 'maintenance'],
     ['finance', 'fuel'],

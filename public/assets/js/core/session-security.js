@@ -15,6 +15,9 @@
     const SESSION_STATE_KEY = "himsFleetSessionState";
     const LOGOUT_EVENT_KEY = "himsFleetLogoutEvent";
     const LAST_EXIT_KEY = "himsFleetLastExit";
+    const loginId = document
+        .querySelector('meta[name="fleet-login-id"]')
+        ?.getAttribute("content");
 
     let logoutStarted = false;
     let lastActivityAt = Date.now();
@@ -148,6 +151,11 @@
     async function enforceFreshLoginAfterLastTabClosed() {
         const sessionState = getSessionState();
 
+        // Only completed server authentication can introduce a new login ID.
+        if (loginId && sessionState?.loginId !== loginId) {
+            return false;
+        }
+
         const otherTabs = getOtherActiveTabs();
 
         const lastExit = safeParse(localStorage.getItem(LAST_EXIT_KEY), null);
@@ -241,6 +249,7 @@
         lastActivityAt = Date.now();
 
         setSessionState({
+            ...getSessionState(),
             active: true,
             lastActivityAt,
         });
@@ -262,6 +271,7 @@
 
         try {
             setSessionState({
+                ...getSessionState(),
                 active: false,
                 logoutAt: Date.now(),
             });
@@ -447,15 +457,17 @@
 
         const now = Date.now();
 
-        if (!sessionState || sessionState.active !== true) {
+        const isFreshLogin = loginId && sessionState?.loginId !== loginId;
+        const needsActivityPing = sessionState?.active !== true || isFreshLogin;
+
+        if (needsActivityPing) {
             lastActivityAt = now;
 
             setSessionState({
                 active: true,
                 lastActivityAt: now,
+                loginId: loginId || sessionState?.loginId || null,
             });
-
-            await sendActivityPing(true);
         } else {
             lastActivityAt = Number(sessionState.lastActivityAt || now);
         }
@@ -466,6 +478,11 @@
         initTabExitHandler();
 
         setInterval(checkIdleTimeout, 1000);
+
+        // Navigation must not wait for the network before pagehide is installed.
+        if (needsActivityPing) {
+            sendActivityPing(true);
+        }
     }
 
     /*

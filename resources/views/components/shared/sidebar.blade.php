@@ -163,13 +163,7 @@
 
     $roleLabel =
         $sidebarUser?->role
-            ? ucwords(
-                str_replace(
-                    ['_', '-'],
-                    ' ',
-                    $sidebarUser->role
-                )
-            )
+            ? config('fleet_rbac.roles.'.$sidebarUser->role, 'Staff')
             : 'Staff';
 @endphp
 

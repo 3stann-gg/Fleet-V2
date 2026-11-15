@@ -539,7 +539,7 @@ class VehicleController extends Controller
 
         $vehicle->load($relations);
 
-        $availableDrivers = $user->hasRole('fleet_manager')
+        $availableDrivers = $user->hasRole('fleet_manager', 'it_admin')
             ? Driver::whereNull('assigned_vehicle_id')
                 ->orWhere('assigned_vehicle_id', $vehicle->id)
                 ->get()
@@ -593,7 +593,7 @@ class VehicleController extends Controller
         | Fleet Manager
         |--------------------------------------------------------------------------
         */
-        if ($user->hasRole('fleet_manager')) {
+        if ($user->hasRole('fleet_manager', 'it_admin')) {
 
             $vehicleSettings = $this->getVehicleSettings();
             $requirePlateNumber =

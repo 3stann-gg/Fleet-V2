@@ -581,7 +581,7 @@ it('requires route management before resolving planned reservation data', functi
         'departure_mode' => 'planned', 'reservation_id' => 999999,
     ])->assertForbidden();
     Http::assertNothingSent();
-})->with(['driver', 'it_admin', 'department_head']);
+})->with(['driver', 'finance', 'department_head']);
 
 it('preserves reservation and associated route policy denials for planned previews', function (bool $denyReservation): void {
     p53EnablePlannedDeparture();
@@ -987,7 +987,7 @@ it('requires explicit comparison capability before any provider call', function 
         ->postJson(route('route-planning.traffic-route'), p53ComparisonPayload(p53Reservation()))
         ->assertForbidden();
     Http::assertNothingSent();
-})->with(['driver', 'it_admin', 'department_head']);
+})->with(['driver', 'finance', 'department_head']);
 
 it('checks reservation and associated route policies before comparison calls', function (bool $denyReservation) {
     $reservation = p53Reservation();

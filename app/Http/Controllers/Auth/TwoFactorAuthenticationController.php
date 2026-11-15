@@ -10,14 +10,14 @@ use App\Services\AuthenticationCodeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class TwoFactorAuthenticationController extends Controller
 {
     public function __construct(
         private AuthenticationCodeService $codeService
-    ) {
-    }
+    ) {}
 
     /**
      * Display the 2FA verification page.
@@ -27,7 +27,7 @@ class TwoFactorAuthenticationController extends Controller
     ): View|RedirectResponse {
         $user = $this->pendingUser();
 
-        if (!$user) {
+        if (! $user) {
             return redirect()
                 ->route('login');
         }
@@ -48,8 +48,7 @@ class TwoFactorAuthenticationController extends Controller
             [
                 'user' => $user,
                 'expiresAt' => $expiresAt,
-                'resendCooldown' =>
-                    $resendStatus['cooldown'],
+                'resendCooldown' => $resendStatus['cooldown'],
             ]
         );
     }
@@ -69,12 +68,11 @@ class TwoFactorAuthenticationController extends Controller
 
         $user = $this->pendingUser();
 
-        if (!$user) {
+        if (! $user) {
             return redirect()
                 ->route('login')
                 ->withErrors([
-                    'email' =>
-                        'Your two-factor authentication session has expired. Please log in again.',
+                    'email' => 'Your two-factor authentication session has expired. Please log in again.',
                 ]);
         }
 
@@ -84,11 +82,10 @@ class TwoFactorAuthenticationController extends Controller
             $validated['code']
         );
 
-        if (!$valid) {
+        if (! $valid) {
             return back()
                 ->withErrors([
-                    'code' =>
-                        'The verification code is invalid or has expired.',
+                    'code' => 'The verification code is invalid or has expired.',
                 ]);
         }
 
@@ -120,6 +117,8 @@ class TwoFactorAuthenticationController extends Controller
         |--------------------------------------------------------------------------
         */
         $request->session()->regenerate();
+
+        $request->session()->put('fleet_login_id', (string) Str::uuid());
 
         /*
         |--------------------------------------------------------------------------
@@ -162,8 +161,7 @@ class TwoFactorAuthenticationController extends Controller
         AuditLogService::log(
             module: 'Authentication',
             action: 'Login',
-            description:
-                'Logged in successfully after two-factor authentication.'
+            description: 'Logged in successfully after two-factor authentication.'
         );
 
         return redirect()->intended(
@@ -182,12 +180,11 @@ class TwoFactorAuthenticationController extends Controller
     ): RedirectResponse {
         $user = $this->pendingUser();
 
-        if (!$user) {
+        if (! $user) {
             return redirect()
                 ->route('login')
                 ->withErrors([
-                    'email' =>
-                        'Your two-factor authentication session has expired. Please log in again.',
+                    'email' => 'Your two-factor authentication session has expired. Please log in again.',
                 ]);
         }
 
@@ -196,12 +193,11 @@ class TwoFactorAuthenticationController extends Controller
                 AuthenticationCodeService::TYPE_TWO_FACTOR
             );
 
-        if (!$resendStatus['allowed']) {
+        if (! $resendStatus['allowed']) {
             return back()
                 ->withErrors([
-                    'code' =>
-                        'Please wait ' .
-                        $resendStatus['cooldown'] .
+                    'code' => 'Please wait '.
+                        $resendStatus['cooldown'].
                         ' seconds before requesting another code.',
                 ]);
         }
@@ -232,7 +228,7 @@ class TwoFactorAuthenticationController extends Controller
             'two_factor_user_id'
         );
 
-        if (!$userId) {
+        if (! $userId) {
             return null;
         }
 
