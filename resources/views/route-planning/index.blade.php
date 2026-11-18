@@ -241,7 +241,7 @@
             @endif
 
             <div class="route-planning-layout">
-              <div id="routeMapSection" class="card route-map-card" tabindex="-1">
+              <div id="routeMapSection" class="card route-map-card" data-map-view="overview" tabindex="-1">
                   <div class="card-header route-map-header">
                     <div>
                         <h3>Route Map Preview</h3>
@@ -265,17 +265,23 @@
                         </button>
                     </div>
                 </div>
+                  <div class="route-map-card-body">
                   <div
                       id="routeLeafletMap"
                       class="route-leaflet-map"
                       role="region"
                       aria-label="Route planning map preview"
                   ></div>
-                  <div class="route-map-legend" aria-label="Map marker guide">
+                  <div class="route-map-legend route-map-legend--overview" role="group" aria-label="Overview map markers">
+                    <span><i class="route-map-legend-dot is-facility" aria-hidden="true"></i>Facility</span>
+                    <span><i class="route-map-legend-dot is-vehicle" aria-hidden="true"></i>Vehicle location</span>
+                    <span>Numbers count facilities at the same location.</span>
+                  </div>
+                  <div class="route-map-legend route-map-legend--selected" role="group" aria-label="Selected route map markers">
                     <span><i class="route-map-legend-dot is-origin" aria-hidden="true"></i>Origin</span>
                     <span><i class="route-map-legend-dot is-stop" aria-hidden="true"></i>Stop</span>
                     <span><i class="route-map-legend-dot is-destination" aria-hidden="true"></i>Destination</span>
-                    <span><i class="route-map-legend-line" aria-hidden="true"></i>Optimized route</span>
+                    <span><i class="route-map-legend-line" aria-hidden="true"></i>Route path</span>
                   </div>
                   <div class="route-map-meta">
                       <div>
@@ -299,6 +305,7 @@
                       Route calculations use traffic-aware TomTom routing with
                       OpenStreetMap map visualization and OSRM fallback.
                   </p>
+                  </div>
               </div>
 
               <div id="routeOptimizationSection" class="card route-opt-card" tabindex="-1">
@@ -306,17 +313,12 @@
                   <div>
                     <h3>Optimization Summary</h3>
                     <p class="card-subtitle">
-                        Generated results must be reviewed, applied, and saved.
+                        Estimates and assessment for the selected route.
                     </p>
                   </div>
                   <span class="route-optimization-state" id="routeOptimizationStateLabel">Not generated</span>
                 </div>
-                <div class="route-optimization-flow" aria-label="Optimization progression">
-                  <span>Generate</span><i class="ph ph-arrow-right" aria-hidden="true"></i>
-                  <span>Review</span><i class="ph ph-arrow-right" aria-hidden="true"></i>
-                  <span>Apply</span><i class="ph ph-arrow-right" aria-hidden="true"></i>
-                  <span>Save</span>
-                </div>
+                <div class="route-opt-card-body">
                 <ul class="route-opt-list">
                   <li><span>Estimated Distance</span><strong id="optSummaryDistance">—</strong></li>
                   <li><span>Estimated Travel Time</span><strong id="optSummaryTime">—</strong></li>
@@ -325,7 +327,8 @@
                   <li><span>Recommended Driver</span><strong id="optSummaryDriver">—</strong></li>
                   <li><span>Route Assessment Score</span><strong id="optSummaryScore">—</strong></li>
                 </ul>
-                <p>Application-defined score out of 100 based on traffic and routing availability, with waypoint metadata considered where available. It is not a percentage saved, AI confidence, or a guarantee of the best route.</p>
+                <p class="route-score-note">Application-defined score out of 100 based on traffic and routing availability, with waypoint metadata considered where available. It is not a percentage saved, AI confidence, or a guarantee of the best route.</p>
+                </div>
               </div>
             </div>
 

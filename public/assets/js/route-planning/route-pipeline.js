@@ -1123,6 +1123,16 @@ async function initRouteLeafletMap() {
     routeLeafletMarkerLayer = L.layerGroup().addTo(routeLeafletMap);
     routeLeafletVehicleMarkerLayer = L.layerGroup().addTo(routeLeafletMap);
     routeLeafletMapInitialized = true;
+    if (typeof ResizeObserver === "function") {
+        const map = routeLeafletMap;
+        const observer = new ResizeObserver(() => {
+            if (mapElement.clientWidth && mapElement.clientHeight) {
+                map.invalidateSize({ debounceMoveend: true });
+            }
+        });
+        observer.observe(mapElement);
+        map.once("unload", () => observer.disconnect());
+    }
     window.setTimeout(() => {
         routeLeafletMap?.invalidateSize();
     }, 150);
@@ -1507,57 +1517,46 @@ function renderRoutePlanningHospitalOverview(facilities) {
         return;
     }
     routeLeafletMarkerLayer.clearLayers();
-    const bounds = [];
+    const locations = new Map();
     const list = Array.isArray(facilities)
         ? facilities
         : [];
-    list.forEach((facility) => {
-        const latitude = Number(facility?.latitude);
-        const longitude = Number(facility?.longitude);
-
-        if (
-            !Number.isFinite(latitude) ||
-            !Number.isFinite(longitude)
-        ) {
-            return;
+    for (const facility of list) {
+        if (!hasValidRouteCoordinate(facility?.latitude, facility?.longitude)) {
+            continue;
         }
-        const marker = L.marker(
-            [latitude, longitude],
-            {
-                icon: createRouteMarkerIcon(
-                    "hospital",
-                    facility.name,
-                ),
-            },
-        );
-        const location = [
-            facility.address,
-            facility.city,
-            facility.province,
-        ]
-            .filter(Boolean)
-            .join(", ");
+        const coordinate = [Number(facility.latitude), Number(facility.longitude)];
+        const key = coordinate.join(",");
+        if (!locations.has(key)) {
+            locations.set(key, { coordinate, facilities: [] });
+        }
+        locations.get(key).facilities.push(facility);
+    }
 
-        marker.bindPopup(`
-            <strong>
-                ${escapeRouteHtml(facility.name || "Hospital")}
-            </strong>
-            ${
-                location
-                    ? `<br>${escapeRouteHtml(location)}`
-                    : ""
-            }
-            ${
-                facility.type
-                    ? `<br><strong>Type:</strong> ${escapeRouteHtml(
-                          facility.type,
-                      )}`
-                    : ""
-            }
-        `);
-        marker.addTo(routeLeafletMarkerLayer);
-        bounds.push([latitude, longitude]);
-    });
+    const bounds = [];
+    for (const { coordinate, facilities: grouped } of locations.values()) {
+        const count = grouped.length;
+        const title = count === 1 ? grouped[0].name || "Facility" : `${count} facilities at this location`;
+        const size = count === 1 ? 16 : 24;
+        const icon = L.divIcon({
+            className: "route-overview-pin",
+            html: count === 1 ? "" : String(count),
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2],
+            popupAnchor: [0, -size / 2],
+        });
+        const details = grouped.map((facility) => {
+            const address = [facility.address, facility.city, facility.province].filter(Boolean).join(", ");
+            return `<strong>${escapeRouteHtml(facility.name || "Facility")}</strong>
+                ${address ? `<br>${escapeRouteHtml(address)}` : ""}
+                ${facility.type ? `<br>${escapeRouteHtml(facility.type)}` : ""}`;
+        });
+        L.marker(coordinate, { icon, title, riseOnHover: true })
+            .bindPopup(count === 1 ? details[0] : `<strong>${title}</strong>
+                <ul class="route-overview-popup">${details.map((detail) => `<li>${detail}</li>`).join("")}</ul>`)
+            .addTo(routeLeafletMarkerLayer);
+        bounds.push(coordinate);
+    }
     if (bounds.length > 0) {
         routeLeafletMap.fitBounds(bounds, {
             padding: [40, 40],
@@ -2439,11 +2438,20 @@ function getCurrentRoutePlanningMapRoute() {
 
 async function updateRouteMapPanel(record) {
     const viewToken = ++routeMapViewToken;
+    if (record && !currentRoutePlanningMapRecord) {
+        routeLeafletMarkerLayer?.clearLayers();
+        routeLeafletVehicleMarkerLayer?.clearLayers();
+        routeLeafletOverviewVehicleMarkers = [];
+    }
     currentRoutePlanningMapRecord = record || null;
     currentRoutePlanningMapRoute = null;
     window.updateRouteWorkflowPresentation?.(record || null);
 
     const stateElement = document.getElementById("routeMapState");
+    const mapCard = document.getElementById("routeMapSection");
+    if (mapCard) {
+        mapCard.dataset.mapView = record ? "selected" : "overview";
+    }
 
     if (stateElement) {
         stateElement.textContent = record

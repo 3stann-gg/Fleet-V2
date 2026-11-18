@@ -5,7 +5,7 @@
     </button>
 
     <div class="app-identity">
-      <p class="app-identity-title" title="Fleet &amp; Transportation Management">Fleet &amp; Transportation Management</p>
+      <p class="app-identity-title" title="Fleet &amp; Transportation Management">Fleet &amp; Transportation <wbr>Management</p>
       <span class="app-identity-subtitle" title="{{ auth()->user()?->department ?: 'Hospital Operations Suite' }}">{{ auth()->user()?->department ?: 'Hospital Operations Suite' }}</span>
     </div>
   </div>

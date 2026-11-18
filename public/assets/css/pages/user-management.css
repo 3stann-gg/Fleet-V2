@@ -7,6 +7,10 @@
   overflow: hidden;
 }
 
+.fleet-shell .user-management-directory .user-management-table {
+  min-width: 0;
+}
+
 .user-management-directory .card-header h2 {
   margin: 0;
   color: var(--color-text);
@@ -14,15 +18,17 @@
   font-weight: var(--font-semibold);
 }
 
-.user-management-table td {
+.fleet-shell .user-management-table td {
   vertical-align: middle;
+  white-space: normal;
 }
 
 .user-management-identity {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .user-management-identity strong {
@@ -39,15 +45,98 @@
 .user-management-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  min-width: max-content;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.user-management-actions .action-btn--security {
+.fleet-shell .user-management-actions .action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  min-height: 36px;
+  padding-inline: 9px;
+  color: var(--color-text);
+  font: 600 12px/1.2 var(--fleet-body, sans-serif);
+  white-space: nowrap;
+}
+
+.fleet-shell .user-management-actions i {
+  font-size: 17px;
+}
+
+.fleet-shell .user-management-actions .action-btn:not(:disabled):hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.fleet-shell .user-management-actions .action-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.fleet-shell .user-management-actions .action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.user-management-protection {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-meta);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .fleet-shell .user-management-actions .action-btn {
+    min-height: 44px;
+    padding-inline: 8px;
+  }
+
+  .fleet-shell .user-management-table {
+    display: block;
+    min-width: 0;
+  }
+
+  .user-management-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .user-management-table tbody {
+    display: block;
+  }
+
+  .user-management-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .fleet-shell .user-management-table tr > td {
+    min-width: 0;
+    height: auto;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .user-management-table tr > :first-child,
+  .user-management-table tr > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.fleet-shell .user-management-actions .action-btn--security {
   color: var(--color-warning-text);
 }
 
-.user-management-actions .action-btn--danger {
+.fleet-shell .user-management-actions .action-btn--danger {
   color: var(--color-danger-text);
 }
 

@@ -3755,6 +3755,7 @@
         overlay.setAttribute("aria-hidden", "false");
         document.body.dataset.fullRouteMapOpen = "true";
         document.body.style.overflow = "hidden";
+        getElement("backFromFullRouteMapBtn")?.focus({ preventScroll: true });
         initFullRouteMap();
         requestAnimationFrame(() => {
             if (!fullRouteMap) {
@@ -3905,6 +3906,7 @@
         isNearDestination = false;
 
         clearFullRouteMap();
+        getElement("openFullRouteMapBtn")?.focus({ preventScroll: true });
     }
 
     /* =====================================================
@@ -4025,11 +4027,15 @@
             });
         }
         document.addEventListener("keydown", (event) => {
-            if (
-                event.key === "Escape" &&
-                routeDriverStatusConfirmModal?.classList.contains("show")
-            ) {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+
+            if (routeDriverStatusConfirmModal?.classList.contains("show")) {
                 closeRouteDriverStatusConfirmModal();
+            } else if (
+                document.body.dataset.fullRouteMapOpen === "true" &&
+                !document.querySelector(".modal-overlay.show")
+            ) {
+                closeFullRouteMap();
             }
         });
         bindFullRouteMapEvents();

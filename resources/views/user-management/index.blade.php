@@ -5,7 +5,7 @@
 @section('content')
 
 <section class="page-wrapper fleet-module-workspace" data-fleet-module="user-management" data-fleet-phase="2">
-    <div class="vehicle-page user-management-page" id="userManagementPage">
+    <div class="vehicle-page user-management-page" id="userManagementPage" data-current-account-id="{{ auth()->id() }}">
         <div class="page-header">
             <div>
                 <h1>User Management</h1>

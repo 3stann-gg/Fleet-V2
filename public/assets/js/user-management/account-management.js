@@ -46,6 +46,15 @@ function buildSelectedAccountIdentity(user) {
     `;
 }
 
+function isCurrentManagedAccount(userId) {
+    return String(userId) === document.getElementById("userManagementPage")?.dataset.currentAccountId;
+}
+
+function isLastActiveItAdmin(user, users = accountDirectoryUsers) {
+    return user.role === "it_admin" && user.status === "active" &&
+        !users.some((other) => String(other.id) !== String(user.id) && other.role === "it_admin" && other.status === "active");
+}
+
 function renderAccountDirectory(users) {
     const tableBody = document.getElementById("userManagementTableBody");
     const status = document.getElementById("userManagementTableStatus");
@@ -73,6 +82,8 @@ function renderAccountDirectory(users) {
             const statusValue = String(user.status || "inactive").toLowerCase();
             const statusLabel =
                 statusValue === "active" ? "Active" : "Inactive";
+            const isSelf = isCurrentManagedAccount(user.id);
+            const isLastAdmin = isLastActiveItAdmin(user, users);
 
             return `
                 <tr>
@@ -82,12 +93,12 @@ function renderAccountDirectory(users) {
                             <span>${escapeAccountHtml(user.email || "No email")}</span>
                         </div>
                     </td>
-                    <td>
+                    <td class="user-management-role">
                         <span class="status-chip status-chip--neutral">
                             ${escapeAccountHtml(getAccountRoleLabel(user.role))}
                         </span>
                     </td>
-                    <td>
+                    <td class="user-management-status">
                         <span class="status-badge ${statusValue === "active" ? "active" : "inactive"}">
                             ${statusLabel}
                         </span>
@@ -103,6 +114,7 @@ function renderAccountDirectory(users) {
                                 title="Edit account"
                             >
                                 <i class="ph ph-pencil-simple" aria-hidden="true"></i>
+                                <span>Edit</span>
                             </button>
                             <button
                                 type="button"
@@ -111,8 +123,10 @@ function renderAccountDirectory(users) {
                                 data-user-id="${user.id}"
                                 aria-label="Reset password for ${escapeAccountHtml(displayName)}"
                                 title="Reset password"
+                                ${isSelf ? "disabled" : ""}
                             >
                                 <i class="ph ph-key" aria-hidden="true"></i>
+                                <span>Reset Password</span>
                             </button>
                             <button
                                 type="button"
@@ -121,10 +135,16 @@ function renderAccountDirectory(users) {
                                 data-user-id="${user.id}"
                                 aria-label="Deactivate ${escapeAccountHtml(displayName)}"
                                 title="Deactivate account"
+                                ${isSelf || isLastAdmin ? "disabled" : ""}
                             >
-                                <i class="ph ph-trash" aria-hidden="true"></i>
+                                <i class="ph ph-user-minus" aria-hidden="true"></i>
+                                <span>Deactivate</span>
                             </button>
                         </div>
+                        ${isSelf || isLastAdmin ? `<small class="user-management-protection">
+                            ${isSelf ? "Use Profile to change your password. You cannot deactivate your own account." : ""}
+                            ${isLastAdmin ? "Last active IT Admin." : ""}
+                        </small>` : ""}
                     </td>
                 </tr>
             `;
@@ -436,6 +456,10 @@ async function renderAccountResetPasswordForm(selectedUserId = null) {
     if (!content) {
         return;
     }
+    if (selectedUserId && isCurrentManagedAccount(selectedUserId)) {
+        content.innerHTML = '<p class="settings-note">Use your profile security settings to change your own password.</p>';
+        return;
+    }
     content.innerHTML = `
         <div class="settings-empty-state">
             <i class="ph ph-spinner" aria-hidden="true"></i>
@@ -468,7 +492,7 @@ async function renderAccountResetPasswordForm(selectedUserId = null) {
                     user.email;
 
                 return `
-                        <option value="${user.id}">
+                        <option value="${user.id}" ${isCurrentManagedAccount(user.id) ? "disabled" : ""}>
                             ${escapeAccountHtml(name)}
                             — ${escapeAccountHtml(user.email || "")}
                         </option>
@@ -662,7 +686,7 @@ async function renderAccountDeleteForm(selectedUserId = null) {
                     user.email;
 
                 return `
-                        <option value="${user.id}">
+                        <option value="${user.id}" ${isCurrentManagedAccount(user.id) || isLastActiveItAdmin(user, users) ? "disabled" : ""}>
                             ${escapeAccountHtml(name)}
                             — ${escapeAccountHtml(user.email || "")}
                         </option>
@@ -794,6 +818,7 @@ async function loadUpdateAccountForm(userId) {
         }
         const user = data.user;
         const isDriver = user.role === "driver";
+        const roleProtected = isCurrentManagedAccount(user.id) || isLastActiveItAdmin(user);
         container.innerHTML = `
             ${buildSelectedAccountIdentity(user)}
             <form id="updateUserAccountForm">
@@ -881,11 +906,12 @@ async function loadUpdateAccountForm(userId) {
 
                         <select
                             id="updateAccountRole"
-                            ${isDriver ? "disabled" : ""}
+                            ${isDriver || roleProtected ? "disabled" : ""}
                             required
                         >
                             ${buildAccountRoleOptions(user.role)}
                         </select>
+                        ${roleProtected ? '<small class="settings-inline-hint">Your own role and the last active IT Admin role are protected.</small>' : ""}
                     </div>
 
                     <div class="form-group">
@@ -997,6 +1023,10 @@ async function loadDeleteAccountDetails(userId) {
             throw new Error(data?.message || "Unable to load account.");
         }
         const user = data.user;
+        if (isCurrentManagedAccount(user.id) || isLastActiveItAdmin(user)) {
+            container.innerHTML = '<p class="settings-note">Your own account and the last active IT Admin cannot be deactivated.</p>';
+            return;
+        }
         const displayName =
             user.name ||
             `${user.first_name || ""} ${user.last_name || ""}`.trim() ||
@@ -1061,7 +1091,7 @@ async function loadDeleteAccountDetails(userId) {
                         data-user-id="${user.id}"
                         disabled
                     >
-                        <i class="ph ph-trash" aria-hidden="true"></i>
+                        <i class="ph ph-user-minus" aria-hidden="true"></i>
                         Deactivate Account
                     </button>
                 </div>
@@ -1380,7 +1410,7 @@ function initDeleteUserAccount() {
                 button.disabled = !checkbox.checked;
 
                 button.innerHTML = `
-            <i class="ph ph-trash" aria-hidden="true"></i>
+            <i class="ph ph-user-minus" aria-hidden="true"></i>
             Deactivate Account
         `;
             }

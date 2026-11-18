@@ -156,7 +156,7 @@ html[data-theme="dark"] .fleet-auth-heading > span { color: #56d3a3; border-colo
   .fleet-shell.sidebar-collapsed .sidebar-v1 .sidebar-nav .nav-link { padding: 10px 0; justify-content: center; }
 }
 .fleet-shell .navbar-custom { height: 60px; min-height: 60px; padding: 0 20px; gap: 12px; flex-wrap: nowrap; }
-.fleet-shell .navbar-left { order: 0; flex: 0 1 240px; gap: 10px; min-width: 100px; }
+.fleet-shell .navbar-left { order: 0; flex: 0 0 295px; gap: 10px; min-width: 0; }
 .fleet-shell .app-identity { max-width: 100%; }
 .fleet-shell .app-identity-title { font: 600 15.2px/1.2 var(--fleet-body); color: var(--fleet-ink); }
 .fleet-shell .app-identity-subtitle { font: 10px/1.4 var(--fleet-mono); color: var(--fleet-muted); }
@@ -168,7 +168,7 @@ html[data-theme="dark"] .fleet-auth-heading > span { color: #56d3a3; border-colo
 .fleet-shell .navbar-center .search-box input { padding: 0; height: 100%; min-width: 0; font: 13.28px var(--fleet-body); outline: none; box-shadow: none; }
 .fleet-shell .navbar-center .search-box:focus-within { border-color: var(--fleet-green); box-shadow: 0 0 0 3px #14c79a2e; }
 .fleet-search-shortcut { flex-shrink: 0; font: 10.4px var(--fleet-mono); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--fleet-line); background: var(--fleet-surface); color: var(--fleet-muted); }
-.fleet-shell .navbar-right { order: 2; gap: 10px; }
+.fleet-shell .navbar-right { order: 2; flex: 0 0 auto; gap: 10px; }
 .fleet-shell .navbar-right .icon-btn { width: 34px; height: 34px; border-radius: 6.4px; border: 1px solid var(--fleet-line); background: transparent; color: var(--fleet-muted); font-size: 14.4px; }
 .fleet-shell .navbar-right .icon-btn:hover { border-color: var(--fleet-green); color: var(--fleet-green); }
 .fleet-shell .navbar-right .icon-btn:focus-visible { outline: 2px solid var(--fleet-green); outline-offset: 2px; }
@@ -186,7 +186,7 @@ html[data-theme="dark"] .fleet-auth-heading > span { color: #56d3a3; border-colo
 .fleet-shell .navbar-search-item span { color: var(--fleet-muted); }
 .fleet-shell .fleet-search-toggle, .fleet-search-close { display: none; }
 @media (min-width: 576px) and (max-width: 991px) {
-  .fleet-shell .navbar-left { flex-basis: 160px; }
+  .fleet-shell .navbar-left { flex: 0 1 295px; }
   .fleet-shell .navbar-center { flex-basis: 240px; min-width: 150px; }
   .fleet-shell .navbar-center .search-box { max-width: 320px; }
   .fleet-shell .navbar-center:focus-within .search-box { max-width: 440px; }
@@ -195,15 +195,23 @@ html[data-theme="dark"] .fleet-auth-heading > span { color: #56d3a3; border-colo
 @media (max-width: 575px) {
   .fleet-shell .navbar-custom { padding: 0 12px; }
   .fleet-shell .navbar-left { flex: 1; min-width: 0; }
-  .fleet-shell .app-identity { max-width: calc(100vw - 200px); }
-  .fleet-shell .app-identity-title { font-size: 13px; }
-  .fleet-shell .app-identity-subtitle { font-size: 9px; }
+  .fleet-shell .app-identity-subtitle { display: none; }
   .fleet-shell .navbar-center { display: none; }
   .fleet-shell .fleet-search-toggle { display: inline-flex; }
   .fleet-topbar-clock, .fleet-search-shortcut { display: none; }
   .fleet-shell .navbar-custom.fleet-search-open .navbar-center { position: absolute; inset: 0; display: flex; gap: 8px; padding: 0 12px; background: var(--fleet-surface); z-index: 2; }
   .fleet-shell .fleet-search-open .fleet-search-close { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px; width: 34px; height: 34px; border: 0; background: transparent; color: var(--fleet-ink); }
   .fleet-shell #navbarMessagesPanel, .fleet-shell #navbarNotificationsPanel { position: fixed; top: 68px; left: 12px; right: 12px; width: auto; max-height: calc(100dvh - 80px); overflow-y: auto; }
+}
+@media (max-width: 991px) {
+  .fleet-shell .app-identity-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
 }
 @media (max-width: 991px) { .fleet-shell .sidebar-v1 .sidebar-nav :is(.nav-link, .sidebar-group-toggle) { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .fleet-shell .navbar-center, .fleet-shell .navbar-center .search-box { transition: none; } }

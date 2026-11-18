@@ -433,15 +433,15 @@
   height: 10px;
   display: inline-block;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: #16a34a;
 }
 
 .route-map-legend-dot.is-stop {
-  background: var(--color-warning);
+  background: #2563eb;
 }
 
 .route-map-legend-dot.is-destination {
-  background: var(--color-info);
+  background: #dc2626;
 }
 
 .route-map-legend-line {
@@ -449,7 +449,7 @@
   height: 3px;
   display: inline-block;
   border-radius: var(--radius-pill);
-  background: var(--color-primary);
+  background: #3388ff;
 }
 
 .route-map-meta > div {
@@ -532,6 +532,168 @@
   color: var(--color-text);
   font-weight: 600;
   text-align: right;
+}
+
+.fleet-shell .route-planning-page .route-workflow-card {
+  padding: clamp(16px, 2.4vw, 24px);
+}
+
+.route-planning-page .route-workflow-header {
+  flex-wrap: wrap;
+}
+
+.route-planning-page .route-workflow-header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.route-planning-page .route-workflow-header h2 {
+  line-height: 1.25;
+}
+
+.route-planning-page .route-state-summary strong {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.route-planning-page #routeWorkflowSteps .route-workflow-step > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.route-planning-page #routeWorkflowSteps .is-active {
+  box-shadow: inset 3px 0 var(--color-primary);
+}
+
+.route-planning-page #routeWorkflowSteps .is-complete .route-workflow-step-number {
+  background: var(--color-success-soft);
+}
+
+.route-planning-page .route-map-card-body,
+.route-planning-page .route-opt-card-body {
+  padding: clamp(12px, 2vw, 18px);
+}
+
+.route-planning-page .route-map-card-body .route-leaflet-map {
+  border-radius: var(--radius-md);
+}
+
+.route-map-card[data-map-view="overview"] .route-map-legend--selected,
+.route-map-card[data-map-view="selected"] .route-map-legend--overview {
+  display: none;
+}
+
+.route-map-card .route-map-legend {
+  column-gap: 14px;
+  row-gap: 6px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+
+.route-map-legend-dot.is-facility { background: #475569; }
+.route-map-legend-dot.is-vehicle { background: #1d4ed8; }
+
+#routeLeafletMap .route-live-vehicle-marker {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 10px auto;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #1d4ed8;
+  color: #fff;
+  box-shadow: 0 1px 4px #0006;
+}
+
+#routeLeafletMap .route-overview-pin {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #475569;
+  color: #fff;
+  box-shadow: 0 1px 4px #0006;
+  font: 700 10px/1 var(--fleet-body, sans-serif);
+}
+
+#routeLeafletMap .route-overview-pin:is(:focus-visible, :hover),
+#routeLeafletMap .hims-route-marker-icon:is(:focus-visible, :hover) {
+  z-index: 1000 !important;
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+.route-overview-popup {
+  max-height: 180px;
+  overflow-y: auto;
+  padding-left: 16px;
+  margin: 8px 0 0;
+}
+
+.route-overview-popup li + li {
+  margin-top: 6px;
+}
+
+.route-planning-page .route-opt-card .card-header > div {
+  min-width: 0;
+}
+
+.route-planning-page .route-optimization-state {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.route-planning-page .route-opt-list {
+  gap: 0;
+}
+
+.route-planning-page .route-opt-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 12px;
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.route-planning-page .route-score-note {
+  margin: 12px 0 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-meta);
+  line-height: 1.55;
+}
+
+@media (max-width: 575px) {
+  .route-planning-page .route-state-summary,
+  .route-planning-page #routeWorkflowSteps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .route-planning-page .route-opt-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .route-planning-page .route-opt-list strong {
+    text-align: start;
+  }
+}
+
+@media (min-width: 576px) and (max-width: 991px) {
+  .route-planning-page #routeWorkflowSteps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .route-stop-row {
