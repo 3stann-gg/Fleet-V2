@@ -77,15 +77,22 @@ class TrafficViolationController extends Controller
         $trafficViolation->load($this->relations());
 
         if (! $request->user()->hasPermission('traffic_violations.settlement')
-            && ! $request->user()->hasPermission('traffic_violations.financial.view')
-            && ! $request->user()->hasPermission('traffic_violations.review')) {
+            && ! $request->user()->hasPermission('traffic_violations.financial.view')) {
             $trafficViolation->makeHidden([
                 'fine_amount', 'due_date', 'payment_status', 'payment_status_label',
                 'payment_date', 'payment_reference', 'settlement_notes',
             ]);
         }
 
-        return response()->json(['traffic_violation' => $trafficViolation]);
+        $payload = ['traffic_violation' => $trafficViolation];
+        if ($trafficViolation->archived_at === null && $request->user()->can('review', $trafficViolation)) {
+            $payload['review_statuses'] = array_values(array_filter(
+                array_keys(TrafficViolation::STATUS_LABELS),
+                fn (string $status): bool => $trafficViolation->canTransitionTo($status),
+            ));
+        }
+
+        return response()->json($payload);
     }
 
     public function store(StoreTrafficViolationRequest $request): JsonResponse
@@ -172,7 +179,7 @@ class TrafficViolationController extends Controller
             $trafficViolation->fill($validated);
             $trafficViolation->reviewed_by = $request->user()->id;
             $trafficViolation->reviewed_at = now();
-            $trafficViolation->resolved_at = in_array($validated['status'], ['settled', 'dismissed', 'closed'], true)
+            $trafficViolation->resolved_at = in_array($validated['status'], TrafficViolation::RESOLVED_STATUSES, true)
                 ? ($trafficViolation->resolved_at ?? now())
                 : null;
             $trafficViolation->save();
@@ -186,8 +193,6 @@ class TrafficViolationController extends Controller
             foreach ([
                 'responsibility' => 'Responsibility Changed',
                 'status' => 'Status Changed',
-                'fine_amount' => 'Fine Amount Changed',
-                'payment_status' => 'Payment Status Changed',
             ] as $field => $action) {
                 if ($oldValues[$field] !== $trafficViolation->{$field}) {
                     $this->logFieldChange($trafficViolation, $action, $oldValues, $field);
@@ -229,19 +234,21 @@ class TrafficViolationController extends Controller
     public function archive(Request $request, TrafficViolation $trafficViolation): JsonResponse
     {
         $this->authorize('archive', $trafficViolation);
+        $reason = $this->validateArchiveReason($request);
 
-        DB::transaction(function () use ($request, $trafficViolation): void {
+        DB::transaction(function () use ($request, $trafficViolation, $reason): void {
             $trafficViolation = TrafficViolation::query()
                 ->lockForUpdate()
                 ->findOrFail($trafficViolation->id);
 
             abort_if($trafficViolation->archived_at !== null, 422, 'Traffic violation is already archived.');
+            abort_unless($trafficViolation->canBeArchived(), 422, 'Only resolved traffic violations without an outstanding fine may be archived.');
             $oldValues = $this->auditValues($trafficViolation);
             $trafficViolation->update(['archived_at' => now(), 'archived_by' => $request->user()->id]);
             AuditLogService::log(
                 module: 'Traffic Violation Management', action: 'Violation Archived',
                 description: "Traffic violation #{$trafficViolation->id} was archived.", record: $trafficViolation,
-                oldValues: $oldValues, newValues: $this->auditValues($trafficViolation)
+                oldValues: $oldValues, newValues: [...$this->auditValues($trafficViolation), 'reason' => $reason]
             );
         });
 
@@ -251,8 +258,9 @@ class TrafficViolationController extends Controller
     public function restore(Request $request, TrafficViolation $trafficViolation): JsonResponse
     {
         $this->authorize('restore', $trafficViolation);
+        $reason = $this->validateArchiveReason($request);
 
-        DB::transaction(function () use ($trafficViolation): void {
+        DB::transaction(function () use ($trafficViolation, $reason): void {
             $trafficViolation = TrafficViolation::query()
                 ->lockForUpdate()
                 ->findOrFail($trafficViolation->id);
@@ -263,11 +271,18 @@ class TrafficViolationController extends Controller
             AuditLogService::log(
                 module: 'Traffic Violation Management', action: 'Violation Restored',
                 description: "Traffic violation #{$trafficViolation->id} was restored.", record: $trafficViolation,
-                oldValues: $oldValues, newValues: $this->auditValues($trafficViolation)
+                oldValues: $oldValues, newValues: [...$this->auditValues($trafficViolation), 'reason' => $reason]
             );
         });
 
         return response()->json(['message' => 'Traffic violation restored successfully.']);
+    }
+
+    private function validateArchiveReason(Request $request): string
+    {
+        abort_if(array_diff(array_keys($request->all()), ['reason', '_method', '_token']) !== [], 403);
+
+        return $request->validate(['reason' => ['required', 'string', 'max:5000']])['reason'];
     }
 
     private function visibleQuery(Request $request): Builder

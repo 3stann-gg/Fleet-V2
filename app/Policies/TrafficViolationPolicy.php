@@ -52,7 +52,7 @@ class TrafficViolationPolicy
     }
 
     /**
-     * Determine whether the user can delete the model.
+     * Determine whether the user can review the model.
      */
     public function review(User $user, TrafficViolation $trafficViolation): bool
     {

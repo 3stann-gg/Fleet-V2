@@ -14,11 +14,20 @@ use Illuminate\View\View;
 
 class SettingsController extends Controller
 {
+    private const GENERAL_RULES = [
+        'organizationName' => ['sometimes', 'required', 'string', 'max:120'],
+        'fleetUnitName' => ['sometimes', 'nullable', 'string', 'max:80'],
+        'contactEmail' => ['sometimes', 'nullable', 'email', 'max:120'],
+        'contactPhone' => ['sometimes', 'nullable', 'string', 'max:40'],
+        'defaultLandingPage' => ['sometimes', 'required', 'in:dashboard,vehicles,reservations,dispatch,reports'],
+        'defaultRowsPerPage' => ['sometimes', 'required', 'integer', 'in:5,10,20,25,50'],
+    ];
+
     public function index(): View
     {
         Gate::authorize('settings.view');
 
-        return view('settings.index');
+        return view('settings.index', ['generalSettingKeys' => array_keys(self::GENERAL_RULES)]);
     }
 
     public function show(): JsonResponse
@@ -35,6 +44,10 @@ class SettingsController extends Controller
 
     public function update(Request $request): JsonResponse
     {
+        if (Gate::allows('settings.general.update')) {
+            return $this->updateGeneral($request);
+        }
+
         Gate::authorize('settings.update');
 
         $request->validate([
@@ -103,6 +116,62 @@ class SettingsController extends Controller
 
             'settings' => $record->settings,
 
+            'updated_at' => $record->updated_at,
+        ]);
+    }
+
+    private function updateGeneral(Request $request): JsonResponse
+    {
+        Gate::authorize('settings.general.update');
+
+        $input = $request->all();
+        $settings = $input['settings'] ?? null;
+        $general = is_array($settings) ? ($settings['general'] ?? null) : null;
+        abort_if(
+            array_diff(array_keys($input), ['settings', '_token', '_method']) !== []
+                || (is_array($settings) && array_diff(array_keys($settings), ['general']) !== [])
+                || (is_array($general) && array_diff(array_keys($general), array_keys(self::GENERAL_RULES)) !== []),
+            403,
+            'Only the approved General Fleet settings can be updated.'
+        );
+
+        $rules = ['settings.general' => ['required', 'array', 'min:1']];
+        foreach (self::GENERAL_RULES as $field => $fieldRules) {
+            $rules['settings.general.'.$field] = $fieldRules;
+        }
+        $patch = $request->validate($rules)['settings']['general'];
+        if (array_key_exists('defaultRowsPerPage', $patch)) {
+            $patch['defaultRowsPerPage'] = (int) $patch['defaultRowsPerPage'];
+        }
+
+        $record = DB::transaction(function () use ($patch, $request): FleetSetting {
+            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $settings = $record->settings ?? [];
+            $general = $settings['general'] ?? [];
+            abort_unless(is_array($general), 422, 'The stored General Fleet settings are invalid.');
+
+            $changes = array_filter($patch, fn ($value, string $key): bool => ! array_key_exists($key, $general) || $general[$key] !== $value, ARRAY_FILTER_USE_BOTH);
+            if ($changes === []) {
+                return $record;
+            }
+
+            $settings['general'] = array_replace($general, $changes);
+            $record->settings = $settings;
+            $record->updated_by = $request->user()->id;
+            $record->save();
+
+            AuditLogService::log(
+                module: 'Settings', action: 'Updated', description: 'Updated General Fleet settings.', record: $record,
+                oldValues: ['settings' => ['general' => array_intersect_key($general, $changes)]],
+                newValues: ['settings' => ['general' => $changes]],
+            );
+
+            return $record;
+        }, 3);
+
+        return response()->json([
+            'message' => 'Fleet settings saved successfully.',
+            'settings' => $record->settings,
             'updated_at' => $record->updated_at,
         ]);
     }

@@ -205,7 +205,7 @@ it('saves a manual vehicle default and preserves unrelated settings', function (
 
     // Exercise retained settings validation behind an explicit test-only authorization double.
     Gate::define('settings.update', fn () => true);
-    $this->actingAs(User::factory()->create(['role' => 'it_admin']))
+    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
         ->putJson(route('settings.update'), ['settings' => $settings])
         ->assertSuccessful()
         ->assertJsonPath('settings.vehicles.defaultStatus', 'Out of Service')
@@ -215,7 +215,7 @@ it('saves a manual vehicle default and preserves unrelated settings', function (
 it('rejects workflow-owned vehicle defaults', function (string $status) {
     // Exercise retained settings validation behind an explicit test-only authorization double.
     Gate::define('settings.update', fn () => true);
-    $this->actingAs(User::factory()->create(['role' => 'it_admin']))
+    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
         ->putJson(route('settings.update'), ['settings' => ['vehicles' => ['defaultStatus' => $status]]])
         ->assertUnprocessable()
         ->assertJsonValidationErrors('settings.vehicles.defaultStatus');

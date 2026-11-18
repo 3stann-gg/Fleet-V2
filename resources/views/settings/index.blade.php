@@ -4,6 +4,11 @@
 
 @section('content')
 
+        @php
+            $canUpdateAllSettings = auth()->user()->can('settings.update');
+            $canUpdateGeneral = auth()->user()->can('settings.general.update');
+        @endphp
+
         <section class="page-wrapper fleet-module-workspace" data-fleet-module="settings" data-fleet-phase="2">
           <div class="vehicle-page settings-page" id="settingsPage">
             <div class="page-header">
@@ -16,9 +21,11 @@
                 <p class="settings-last-updated" id="settingsLastSaved">
                   Last saved: —
                 </p>
-                @cannot('settings.update')
+                @if($canUpdateGeneral)
+                  <p class="settings-note">You can edit General Fleet settings. Other sections are read-only.</p>
+                @elseif(!$canUpdateAllSettings)
                   <p class="settings-note">Read-only access. System settings cannot be changed from this account.</p>
-                @endcannot
+                @endif
               </div>
             </div>
 
@@ -89,8 +96,10 @@
                 @endcan
               </nav>
 
-              <form class="settings-main" id="fleetSettingsForm" data-can-update="{{ auth()->user()->can('settings.update') ? 'true' : 'false' }}">
-                <fieldset class="settings-permission-fields" @disabled(! auth()->user()->can('settings.update'))>
+              <form class="settings-main" id="fleetSettingsForm"
+                data-can-update="{{ $canUpdateGeneral || $canUpdateAllSettings ? 'true' : 'false' }}"
+                @if($canUpdateGeneral) data-general-setting-keys="{{ json_encode($generalSettingKeys) }}" @endif>
+                <fieldset class="settings-permission-fields" @disabled(!$canUpdateGeneral && !$canUpdateAllSettings)>
                 <!-- General -->
                 <section class="card settings-card" id="settingsGeneral">
                   <div class="card-header">
@@ -143,7 +152,9 @@
                     during backend integration. Modules currently keep their own page-size controls.
                   </p>
                 </section>
+                </fieldset>
 
+                <fieldset class="settings-permission-fields" @disabled(!$canUpdateAllSettings || $canUpdateGeneral)>
                 <!-- Regional -->
                 <section class="card settings-card" id="settingsRegional">
                   <div class="card-header">
@@ -839,6 +850,9 @@
                   </p>
                 </section>
 
+                @endcan
+                </fieldset>
+                @if($canUpdateGeneral || $canUpdateAllSettings)
                 <div class="settings-action-bar" id="settingsActionBar">
                   <div class="settings-action-meta">
                     <span id="settingsDirtyHint">Fleet settings are saved</span>
@@ -856,8 +870,7 @@
                     </button>
                   </div>
                 </div>
-                @endcan
-                </fieldset>
+                @endif
               </form>
             </div>
           </div>

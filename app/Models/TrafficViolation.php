@@ -34,6 +34,8 @@ class TrafficViolation extends Model
         'paid' => 'Paid', 'waived' => 'Waived',
     ];
 
+    public const RESOLVED_STATUSES = ['settled', 'dismissed', 'closed'];
+
     protected $fillable = [
         'citation_number', 'violation_date', 'violation_time', 'location', 'issuing_agency', 'violation_type',
         'description', 'notes', 'driver_id', 'vehicle_id', 'dispatch_id', 'trip_log_id', 'reservation_id',
@@ -140,6 +142,10 @@ class TrafficViolation extends Model
             return true;
         }
 
+        if ($status === 'settled' && ! in_array($this->payment_status, ['paid', 'waived'], true)) {
+            return false;
+        }
+
         return in_array($status, match ($this->status) {
             'reported' => ['under_review', 'contested', 'for_settlement', 'dismissed', 'closed'],
             'under_review' => ['reported', 'contested', 'for_settlement', 'dismissed', 'closed'],
@@ -148,5 +154,13 @@ class TrafficViolation extends Model
             'settled' => ['closed'], 'dismissed' => ['closed'],
             'closed' => [], default => [],
         }, true);
+    }
+
+    public function canBeArchived(): bool
+    {
+        return $this->archived_at === null
+            && in_array($this->status, self::RESOLVED_STATUSES, true)
+            && (in_array($this->payment_status, ['paid', 'waived'], true)
+                || ($this->payment_status === 'not_applicable' && (float) $this->fine_amount === 0.0));
     }
 }

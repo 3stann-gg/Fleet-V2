@@ -121,9 +121,10 @@ it('permits only the final approved non-view permissions for privileged roles', 
     }
     expect(Gate::forUser($user)->allows('unknown.permission'))->toBeFalse();
 })->with([
-    ['it_admin', ['users.create', 'users.update', 'users.activate', 'users.deactivate', 'users.assign_role']],
+    ['it_admin', ['users.create', 'users.update', 'users.activate', 'users.deactivate', 'users.assign_role', 'settings.general.update']],
     ['fleet_manager', ['vehicles.create', 'vehicles.update', 'vehicles.archive', 'battery_health.update',
-        'drivers.create', 'drivers.update', 'drivers.archive', 'driver_qualifications.update', 'reservations.approve', 'reservations.reject']],
+        'drivers.create', 'drivers.update', 'drivers.archive', 'driver_qualifications.update', 'reservations.approve', 'reservations.reject',
+        'traffic_violations.review', 'traffic_violations.archive']],
 ]);
 
 dataset('final rbac operational writes', [
@@ -142,8 +143,7 @@ dataset('final rbac operational writes', [
     ['POST', '/fuel-records'], ['PUT', '/fuel-records/{fuelLog}'], ['DELETE', '/fuel-records/{fuelLog}'], ['DELETE', '/fuel-records/bulk-delete'],
     ['POST', '/charging-records'], ['POST', '/sanitation'], ['PUT', '/sanitation/{sanitationLog}'], ['POST', '/sanitation/{sanitationLog}/transition'],
     ['POST', '/traffic-violations'], ['PUT', '/traffic-violations/{trafficViolation}'],
-    ['PUT', '/traffic-violations/{trafficViolation}/review'], ['PUT', '/traffic-violations/{trafficViolation}/settlement'],
-    ['POST', '/traffic-violations/{trafficViolation}/archive'], ['POST', '/traffic-violations/{trafficViolation}/restore'],
+    ['PUT', '/traffic-violations/{trafficViolation}/settlement'],
     ['PUT', '/cost-analysis/budget'], ['DELETE', '/cost-analysis/budget'], ['DELETE', '/cost-analysis/budget/history'],
     ['PUT', '/settings'], ['POST', '/settings/reset'], ['POST', '/drivers/{driver}/create-account'],
     ['POST', '/reports/secure-export/authorize'], ['POST', '/reports/secure-export/csv'], ['POST', '/reports/audit-export'],
@@ -185,6 +185,8 @@ it('denies IT Admin vehicle driver and reservation decision mutations', function
     ['POST', '/drivers'], ['PUT', '/drivers/{driver}'], ['POST', '/drivers/bulk-archive'],
     ['POST', '/drivers/{driver}/archive'], ['POST', '/drivers/{driver}/restore'],
     ['POST', '/reservation/{reservation}/approve'], ['POST', '/reservation/{reservation}/reject'],
+    ['PUT', '/traffic-violations/{trafficViolation}/review'],
+    ['POST', '/traffic-violations/{trafficViolation}/archive'], ['POST', '/traffic-violations/{trafficViolation}/restore'],
 ]);
 
 it('keeps decision permissions independent of generic reservation editing', function (string $role) {
@@ -229,12 +231,18 @@ it('renders the final role actions without changing module visibility or design'
     $this->get(route('reservation.index'))->assertSuccessful()
         ->assertViewHas('reservationPermissions', fn (array $permissions): bool => ! $permissions['canCreate'] && ! $permissions['canUpdate'] && ! $permissions['canArchive'] && $permissions['canApprove'] === $manager && $permissions['canReject'] === $manager)
         ->assertDontSee('id="addReservationBtn"', false)->assertDontSee('id="editReservationFromViewBtn"', false);
-    $settings = $this->get(route('settings'))->assertSuccessful()->assertSee('Read-only access.')
-        ->assertDontSee('id="saveFleetSettings"', false)->assertDontSee('id="resetFleetSettings"', false)->assertDontSee('id="exportFleetSettings"', false);
+    $settings = $this->get(route('settings'))->assertSuccessful()
+        ->assertDontSee('id="resetFleetSettings"', false)->assertDontSee('id="exportFleetSettings"', false);
+    if ($manager) {
+        $settings->assertSee('Read-only access.')->assertDontSee('id="saveFleetSettings"', false);
+    } else {
+        $settings->assertSee('You can edit General Fleet settings.')->assertSee('id="saveFleetSettings"', false);
+    }
     $document = new DOMDocument;
     @$document->loadHTML($settings->getContent());
-    $fields = (new DOMXPath($document))->query('//fieldset[contains(@class,"settings-permission-fields")]')->item(0);
-    expect($fields?->hasAttribute('disabled'))->toBeTrue();
+    $fields = (new DOMXPath($document))->query('//fieldset[contains(@class,"settings-permission-fields")]');
+    expect($fields->item(0)?->hasAttribute('disabled'))->toBe($manager)
+        ->and($fields->item(1)?->hasAttribute('disabled'))->toBeTrue();
     if ($manager) {
         $this->get(route('user-management.index'))->assertForbidden();
     } else {

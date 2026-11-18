@@ -1407,9 +1407,21 @@ function readSettingsFromForm() {
     });
 }
 
+function getGeneralSettingsChanges(current) {
+    const allowed = document.getElementById("fleetSettingsForm")?.dataset.generalSettingKeys;
+    if (!allowed) return null;
+
+    const keys = JSON.parse(allowed);
+    return Object.fromEntries(keys
+        .filter((key) => current.general[key] !== settingsBaseline.general[key])
+        .map((key) => [key, current.general[key]]));
+}
+
 function isSettingsFormDirty() {
     if (!settingsBaseline) return false;
     const current = readSettingsFromForm();
+    const generalChanges = getGeneralSettingsChanges(current);
+    if (generalChanges) return Object.keys(generalChanges).length > 0;
     const theme = settingsReadThemeFromForm();
     return (
         settingsStableStringify(current) !==
@@ -1475,7 +1487,9 @@ function validateSettingsForm() {
 
 async function saveFleetSettingsPage() {
     if (!settingsDirty) return;
-    if (!validateSettingsForm()) {
+    const next = readSettingsFromForm();
+    const generalChanges = getGeneralSettingsChanges(next);
+    if (!generalChanges && !validateSettingsForm()) {
         return;
     }
     const saveButton = document.getElementById("saveFleetSettings");
@@ -1486,8 +1500,9 @@ async function saveFleetSettingsPage() {
     if (cancelButton) {
         cancelButton.disabled = true;
     }
-    const next = readSettingsFromForm();
-    const saved = await persistFleetSettings(next);
+    const saved = generalChanges
+        ? await persistFleetSettings({ general: generalChanges }, { partial: true })
+        : await persistFleetSettings(next);
     if (!saved) {
         updateSettingsDirtyUi();
         return;
@@ -1495,11 +1510,10 @@ async function saveFleetSettingsPage() {
     /*
      * Theme remains browser-local.
      */
-    const theme = settingsReadThemeFromForm();
-    settingsApplyTheme(theme, {
-        persist: true,
-    });
-    settingsSyncThemeMenu();
+    if (!generalChanges) {
+        settingsApplyTheme(settingsReadThemeFromForm(), { persist: true });
+        settingsSyncThemeMenu();
+    }
     applySettingsToForm(saved);
     captureSettingsBaseline();
     if (typeof showToast === "function") {
@@ -1517,13 +1531,12 @@ function cancelFleetSettingsPage() {
     applySettingsToForm(settingsBaseline, {
         syncTheme: false,
     });
-    const restoreTheme =
-        themeBaseline || settingsGetThemePreference() || "light";
-    settingsWriteThemeToForm(restoreTheme);
-    settingsApplyTheme(restoreTheme, {
-        persist: false,
-    });
-    settingsSyncThemeMenu();
+    if (!document.getElementById("fleetSettingsForm")?.dataset.generalSettingKeys) {
+        const restoreTheme = themeBaseline || settingsGetThemePreference() || "light";
+        settingsWriteThemeToForm(restoreTheme);
+        settingsApplyTheme(restoreTheme, { persist: false });
+        settingsSyncThemeMenu();
+    }
     captureSettingsBaseline();
     if (typeof showToast === "function") {
         showToast("Changes discarded.", "info");

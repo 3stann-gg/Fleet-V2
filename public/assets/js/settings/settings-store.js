@@ -552,11 +552,12 @@ async function loadFleetSettings() {
 }
 
 async function persistFleetSettings(
-  settings
+  settings,
+  { partial = false } = {}
 ) {
   try {
     const normalized =
-      normalizeFleetSettings(settings);
+      partial ? settings : normalizeFleetSettings(settings);
 
     const csrfToken =
       document

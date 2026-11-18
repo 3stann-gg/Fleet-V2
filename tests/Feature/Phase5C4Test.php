@@ -15,7 +15,6 @@ use App\Models\RoutePlan;
 use App\Models\TrafficViolation;
 use App\Models\User;
 use App\Models\Vehicle;
-use App\Policies\TrafficViolationPolicy;
 use App\Services\DispatchAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -415,23 +414,13 @@ it('does not let a stale traffic violation edit overwrite terminal resolution', 
 });
 
 it('still permits a valid traffic violation review transition', function () {
-    /** Test the retained transition validator independently of the final read-only administrator policy. */
-    $policy = Mockery::mock(TrafficViolationPolicy::class)->makePartial();
-    $policy->shouldReceive('review')->andReturnTrue();
-    app()->instance(TrafficViolationPolicy::class, $policy);
     $trafficViolation = TrafficViolation::factory()->create(['status' => 'reported']);
 
-    $this->actingAs(p5c4User())
+    $this->actingAs(p5c4User('fleet_manager'))
         ->putJson(route('traffic-violations.review', $trafficViolation), [
             'responsibility' => 'under_review',
-            'responsibility_notes' => null,
+            'responsibility_notes' => 'Synthetic review reason.',
             'status' => 'under_review',
-            'fine_amount' => null,
-            'due_date' => null,
-            'payment_status' => 'not_applicable',
-            'payment_date' => null,
-            'payment_reference' => null,
-            'settlement_notes' => null,
         ])->assertSuccessful();
 
     expect($trafficViolation->fresh()->status)->toBe('under_review');

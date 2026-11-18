@@ -9,6 +9,8 @@ use Illuminate\Validation\Rule;
 
 class ReviewTrafficViolationRequest extends FormRequest
 {
+    private const REVIEW_FIELDS = ['responsibility', 'responsibility_notes', 'status'];
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -17,7 +19,8 @@ class ReviewTrafficViolationRequest extends FormRequest
         $trafficViolation = $this->route('trafficViolation');
 
         return $trafficViolation instanceof TrafficViolation
-            && $this->user()?->can('review', $trafficViolation) === true;
+            && $this->user()?->can('review', $trafficViolation) === true
+            && array_diff(array_keys($this->all()), [...self::REVIEW_FIELDS, '_method', '_token']) === [];
     }
 
     /**
@@ -29,14 +32,8 @@ class ReviewTrafficViolationRequest extends FormRequest
     {
         return [
             'responsibility' => ['required', Rule::in(array_keys(TrafficViolation::RESPONSIBILITY_LABELS))],
-            'responsibility_notes' => ['nullable', 'string', 'max:5000'],
+            'responsibility_notes' => ['required', 'string', 'max:5000'],
             'status' => ['required', Rule::in(array_keys(TrafficViolation::STATUS_LABELS))],
-            'fine_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
-            'due_date' => ['nullable', 'date'],
-            'payment_status' => ['required', Rule::in(array_keys(TrafficViolation::PAYMENT_STATUS_LABELS))],
-            'payment_date' => ['nullable', 'required_if:payment_status,paid', 'date'],
-            'payment_reference' => ['nullable', 'string', 'max:150'],
-            'settlement_notes' => ['nullable', 'string', 'max:5000'],
         ];
     }
 }

@@ -5,7 +5,6 @@ use App\Models\Driver;
 use App\Models\TrafficViolation;
 use App\Models\User;
 use App\Models\Vehicle;
-use App\Policies\TrafficViolationPolicy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
@@ -16,16 +15,6 @@ uses(RefreshDatabase::class);
 function violationUser(string $role): User
 {
     return User::factory()->create(['role' => $role]);
-}
-
-/** Retain dormant review/archive validation coverage without granting any production role those actions. */
-function violationValidationActor(): User
-{
-    $policy = Mockery::mock(TrafficViolationPolicy::class)->makePartial();
-    $policy->shouldReceive('review', 'archive', 'restore', 'settlement')->andReturnTrue();
-    app()->instance(TrafficViolationPolicy::class, $policy);
-
-    return violationUser('dispatcher');
 }
 
 function violationDriver(?User $user = null): Driver
@@ -59,9 +48,7 @@ function violationPayload(array $overrides = []): array
 function reviewPayload(array $overrides = []): array
 {
     return array_merge([
-        'responsibility' => 'under_review', 'responsibility_notes' => null, 'status' => 'under_review',
-        'fine_amount' => null, 'due_date' => null, 'payment_status' => 'not_applicable',
-        'payment_date' => null, 'payment_reference' => null, 'settlement_notes' => null,
+        'responsibility' => 'under_review', 'responsibility_notes' => 'Synthetic review reason.', 'status' => 'under_review',
     ], $overrides);
 }
 
@@ -209,7 +196,7 @@ it('rejects an arbitrary violation type', function () {
 });
 
 it('supports every manual responsibility value', function (string $responsibility) {
-    $manager = violationValidationActor();
+    $manager = violationUser('fleet_manager');
     $violation = TrafficViolation::factory()->create();
     $this->actingAs($manager)->putJson(route('traffic-violations.review', $violation), reviewPayload([
         'responsibility' => $responsibility,
@@ -218,14 +205,13 @@ it('supports every manual responsibility value', function (string $responsibilit
 })->with(array_keys(TrafficViolation::RESPONSIBILITY_LABELS));
 
 it('rejects arbitrary workflow values', function (string $field, string $value) {
-    $manager = violationValidationActor();
+    $manager = violationUser('fleet_manager');
     $violation = TrafficViolation::factory()->create();
     $this->actingAs($manager)->putJson(route('traffic-violations.review', $violation), reviewPayload([$field => $value]))
         ->assertUnprocessable()->assertJsonValidationErrors($field);
 })->with([
     'responsibility' => ['responsibility', 'automatic_driver'],
     'status' => ['status', 'guilty'],
-    'payment' => ['payment_status', 'salary_deducted'],
 ]);
 
 it('accepts null fine and rejects negative fine', function () {
@@ -251,8 +237,8 @@ it('enforces :role :permission as :expected', function (string $role, string $pe
     expect(User::factory()->make(['role' => $role])->hasPermission($permission))->toBe($expected);
 })->with([
     'fm view' => ['fleet_manager', 'traffic_violations.view', true], 'fm create' => ['fleet_manager', 'traffic_violations.create', false],
-    'fm update' => ['fleet_manager', 'traffic_violations.update', false], 'fm review' => ['fleet_manager', 'traffic_violations.review', false],
-    'fm archive' => ['fleet_manager', 'traffic_violations.archive', false], 'fm settle' => ['fleet_manager', 'traffic_violations.settlement', false],
+    'fm update' => ['fleet_manager', 'traffic_violations.update', false], 'fm review' => ['fleet_manager', 'traffic_violations.review', true],
+    'fm archive' => ['fleet_manager', 'traffic_violations.archive', true], 'fm settle' => ['fleet_manager', 'traffic_violations.settlement', false],
     'dispatcher view' => ['dispatcher', 'traffic_violations.view', true], 'dispatcher create' => ['dispatcher', 'traffic_violations.create', true],
     'dispatcher update' => ['dispatcher', 'traffic_violations.update', true], 'dispatcher review' => ['dispatcher', 'traffic_violations.review', false],
     'dispatcher archive' => ['dispatcher', 'traffic_violations.archive', false], 'dispatcher settle' => ['dispatcher', 'traffic_violations.settlement', false],
@@ -307,11 +293,11 @@ it('validates foreign IDs', function (string $field) {
 })->with(['driver_id', 'vehicle_id', 'dispatch_id', 'trip_log_id', 'reservation_id']);
 
 it('records human review metadata and separate change audits', function () {
-    $manager = violationValidationActor();
+    $manager = violationUser('fleet_manager');
     $violation = TrafficViolation::factory()->create();
     expect($violation->reviewed_at)->toBeNull()->and($violation->resolved_at)->toBeNull();
     $this->actingAs($manager)->putJson(route('traffic-violations.review', $violation), reviewPayload([
-        'responsibility' => 'hospital_fleet', 'status' => 'dismissed', 'payment_status' => 'waived',
+        'responsibility' => 'hospital_fleet', 'status' => 'dismissed',
     ]))->assertSuccessful();
     expect($violation->fresh()->reviewed_by)->toBe($manager->id)->and($violation->fresh()->resolved_at)->not->toBeNull();
     expect(AuditLog::where('auditable_id', $violation->id)->where('action', 'Responsibility Changed')->exists())->toBeTrue()
@@ -319,23 +305,27 @@ it('records human review metadata and separate change audits', function () {
 });
 
 it('archives and restores without deleting linked records', function () {
-    $manager = violationValidationActor();
+    $manager = violationUser('fleet_manager');
     $driver = violationDriver();
     $vehicle = violationVehicle();
-    $violation = TrafficViolation::factory()->create(['driver_id' => $driver->id, 'vehicle_id' => $vehicle->id]);
-    $this->actingAs($manager)->postJson(route('traffic-violations.archive', $violation))->assertSuccessful();
+    $violation = TrafficViolation::factory()->create(['driver_id' => $driver->id, 'vehicle_id' => $vehicle->id, 'status' => 'dismissed']);
+    $this->actingAs($manager)->postJson(route('traffic-violations.archive', $violation), ['reason' => 'Review complete.'])->assertSuccessful();
     expect($violation->fresh()->archived_at)->not->toBeNull();
     $this->assertDatabaseHas('drivers', ['id' => $driver->id]);
     $this->assertDatabaseHas('vehicles', ['id' => $vehicle->id]);
-    $this->actingAs($manager)->postJson(route('traffic-violations.restore', $violation->fresh()))->assertSuccessful();
+    $this->postJson(route('traffic-violations.restore', $violation->fresh()), ['reason' => 'Needed for reference.'])->assertSuccessful();
     expect($violation->fresh()->archived_at)->toBeNull();
 });
 
 it('blocks mutation of archived records', function (string $routeName) {
-    $manager = violationValidationActor();
-    $violation = TrafficViolation::factory()->create(['archived_at' => now(), 'archived_by' => $manager->id]);
-    $payload = $routeName === 'traffic-violations.update' ? violationPayload() : reviewPayload();
-    $this->actingAs($manager)->putJson(route($routeName, $violation), $payload)->assertUnprocessable();
+    [$role, $payload] = match ($routeName) {
+        'traffic-violations.update' => ['dispatcher', violationPayload()],
+        'traffic-violations.review' => ['fleet_manager', reviewPayload()],
+        'traffic-violations.settlement' => ['finance', ['payment_status' => 'not_applicable']],
+    };
+    $actor = violationUser($role);
+    $violation = TrafficViolation::factory()->create(['archived_at' => now(), 'archived_by' => $actor->id]);
+    $this->actingAs($actor)->putJson(route($routeName, $violation), $payload)->assertUnprocessable();
 })->with(['traffic-violations.update', 'traffic-violations.review', 'traffic-violations.settlement']);
 
 it('keeps finance settlement-only and department head denied while IT Admin is read-only', function () {

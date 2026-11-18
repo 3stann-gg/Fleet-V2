@@ -4,6 +4,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const formModal = document.getElementById("trafficViolationFormModal");
     const recordForm = document.getElementById("trafficViolationForm");
     const filterForm = document.getElementById("trafficViolationFilterForm");
+    const archiveModal = document.getElementById("trafficViolationArchiveModal");
+    const archiveForm = document.getElementById("trafficViolationArchiveForm");
+    const modalOpeners = new WeakMap();
 
     if (filterForm && filterForm.dataset.autoFilterInitialized !== "true") {
         filterForm.dataset.autoFilterInitialized = "true";
@@ -73,18 +76,24 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function openModal(modal) {
+    function openModal(modal, focusTarget) {
         if (!modal) return;
         const scrollableBody = modal.querySelector(".modal-body");
         if (scrollableBody) scrollableBody.scrollTop = 0;
         modal.classList.add("show");
         document.body.style.overflow = "hidden";
+        if (focusTarget) {
+            modalOpeners.set(modal, document.activeElement);
+            focusTarget.focus();
+        }
     }
 
     function closeModal(modal) {
         if (!modal) return;
         modal.classList.remove("show");
         if (!document.querySelector(".modal-overlay.show")) document.body.style.overflow = "";
+        modalOpeners.get(modal)?.focus();
+        modalOpeners.delete(modal);
     }
 
     document.querySelectorAll("[data-close-modal]").forEach((button) => {
@@ -139,11 +148,6 @@ document.addEventListener("DOMContentLoaded", () => {
             field.value = fieldValue;
         });
         if (prefix) document.getElementById(prefix).value = record.id;
-    }
-
-    async function loadRecord(id) {
-        const data = await request(`${baseUrl}/${id}`);
-        return data.traffic_violation;
     }
 
     function displayError(elementId, error) {
@@ -225,24 +229,19 @@ document.addEventListener("DOMContentLoaded", () => {
             const { action, id } = button.dataset;
             try {
                 if (action === "archive" || action === "restore") {
-                    const isArchive = action === "archive";
-                    const confirmed = await window.showFleetConfirm({
-                        title: `${isArchive ? "Archive" : "Restore"} Traffic Violation?`,
-                        message: `Are you sure you want to ${action} this traffic violation record?`,
-                        confirmLabel: isArchive ? "Archive" : "Restore",
-                        confirmIcon: isArchive ? "ph ph-archive" : "ph ph-arrow-counter-clockwise",
-                        tone: isArchive ? "danger" : "primary",
-                    });
-
-                    if (!confirmed) return;
-
-                    const data = await request(`${baseUrl}/${id}/${action}`, { method: "POST", body: "{}" });
-                    window.showToast?.(data.message, "success");
-                    window.location.reload();
+                    if (!archiveForm || archiveForm.dataset.saving === "true") return;
+                    const label = action === "archive" ? "Archive" : "Restore";
+                    archiveForm.reset();
+                    archiveForm.dataset.action = action;
+                    archiveForm.dataset.recordId = id;
+                    document.getElementById("trafficViolationArchiveTitle").textContent = `${label} Traffic Violation`;
+                    document.getElementById("trafficViolationArchiveSubmit").textContent = label;
+                    clearError("trafficViolationArchiveError");
+                    openModal(archiveModal, document.getElementById("trafficViolationArchiveReason"));
                     return;
                 }
 
-                const record = await loadRecord(id);
+                const { traffic_violation: record, review_statuses: reviewStatuses = [] } = await request(`${baseUrl}/${id}`);
                 if (action === "view") {
                     const details = document.getElementById("trafficViolationDetails");
                     const driverName = record.driver ? `${record.driver.first_name} ${record.driver.last_name}` : "Not identified";
@@ -331,8 +330,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     openModal(formModal);
                 } else if (action === "review") {
                     const form = document.getElementById("reviewTrafficViolationForm");
+                    const status = document.getElementById("reviewStatus");
+                    for (const option of status.options) {
+                        option.disabled = !reviewStatuses.includes(option.value);
+                    }
                     setFormValues(form, record, "reviewViolationId");
-                    openModal(document.getElementById("reviewTrafficViolationModal"));
+                    openModal(document.getElementById("reviewTrafficViolationModal"), document.getElementById("reviewResponsibility"));
                 } else if (action === "settlement") {
                     const form = document.getElementById("settlementTrafficViolationForm");
                     setFormValues(form, record, "settlementViolationId");
@@ -342,6 +345,29 @@ document.addEventListener("DOMContentLoaded", () => {
                 window.showToast?.(error.message, "error");
             }
         });
+    });
+
+    archiveForm?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (archiveForm.dataset.saving === "true") return;
+        const { action, recordId } = archiveForm.dataset;
+        if (!["archive", "restore"].includes(action) || !recordId) return;
+        const submit = document.getElementById("trafficViolationArchiveSubmit");
+        archiveForm.dataset.saving = "true";
+        submit.disabled = true;
+        clearError("trafficViolationArchiveError");
+        try {
+            const data = await request(`${baseUrl}/${recordId}/${action}`, {
+                method: "POST",
+                body: JSON.stringify(formPayload(archiveForm)),
+            });
+            window.showToast?.(data.message, "success");
+            window.location.reload();
+        } catch (error) {
+            displayError("trafficViolationArchiveError", error);
+            delete archiveForm.dataset.saving;
+            submit.disabled = false;
+        }
     });
 
     document.getElementById("reviewTrafficViolationForm")?.addEventListener("submit", async (event) => {

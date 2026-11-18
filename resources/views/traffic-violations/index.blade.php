@@ -8,7 +8,7 @@
     $canReview = auth()->user()->hasPermission('traffic_violations.review');
     $canSettle = auth()->user()->hasPermission('traffic_violations.settlement');
     $canArchive = auth()->user()->hasPermission('traffic_violations.archive');
-    $canViewFinancial = $canReview || $canSettle;
+    $canViewFinancial = $canSettle || ($canReview && auth()->user()->hasPermission('traffic_violations.financial.view'));
 @endphp
 
 @section('content')
@@ -120,7 +120,7 @@
                                     @if($canUpdate && !$violation->archived_at)<button type="button" class="action-btn traffic-action" data-action="edit" data-id="{{ $violation->id }}" title="Edit" aria-label="Edit traffic violation"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>@endif
                                     @if($canReview && !$violation->archived_at)<button type="button" class="action-btn traffic-action" data-action="review" data-id="{{ $violation->id }}" title="Review" aria-label="Review traffic violation"><i class="ph ph-clipboard-text" aria-hidden="true"></i></button>@endif
                                     @if($canSettle && !$violation->archived_at)<button type="button" class="action-btn traffic-action" data-action="settlement" data-id="{{ $violation->id }}" title="Settlement" aria-label="Record traffic violation settlement"><i class="ph ph-receipt" aria-hidden="true"></i></button>@endif
-                                    @if($canArchive)
+                                    @if($canArchive && ($violation->archived_at || $violation->canBeArchived()))
                                         <button type="button" class="action-btn traffic-action" data-action="{{ $violation->archived_at ? 'restore' : 'archive' }}" data-id="{{ $violation->id }}" title="{{ $violation->archived_at ? 'Restore' : 'Archive' }}" aria-label="{{ $violation->archived_at ? 'Restore traffic violation' : 'Archive traffic violation' }}"><i class="ph ph-{{ $violation->archived_at ? 'arrow-counter-clockwise' : 'archive' }}" aria-hidden="true"></i></button>
                                     @endif
                                 </div>
@@ -190,15 +190,8 @@
                 <div class="form-section-heading"><h3>Responsibility &amp; Status</h3><p>Responsibility must be selected by an authorized human reviewer.</p></div>
                 <div class="form-group"><label for="reviewResponsibility">Responsibility <span class="required" aria-hidden="true">*</span></label><select id="reviewResponsibility" name="responsibility" required>@foreach($responsibilityLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
                 <div class="form-group"><label for="reviewStatus">Status <span class="required" aria-hidden="true">*</span></label><select id="reviewStatus" name="status" required>@foreach($statusLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
-                <div class="form-section-heading"><h3>Fine &amp; Payment</h3><p>Review existing financial information without initiating payment.</p></div>
-                <div class="form-group"><label for="reviewFineAmount">Fine Amount</label><input type="number" id="reviewFineAmount" name="fine_amount" min="0" step="0.01"></div>
-                <div class="form-group"><label for="reviewDueDate">Due Date</label><input type="date" id="reviewDueDate" name="due_date"></div>
-                <div class="form-group"><label for="reviewPaymentStatus">Payment Status</label><select id="reviewPaymentStatus" name="payment_status">@foreach($paymentStatusLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
-                <div class="form-group"><label for="reviewPaymentDate">Payment Date</label><input type="date" id="reviewPaymentDate" name="payment_date"></div>
-                <div class="form-group"><label for="reviewPaymentReference">Payment Reference</label><input id="reviewPaymentReference" name="payment_reference" maxlength="150"></div>
                 <div class="form-section-heading"><h3>Review Notes</h3></div>
-                <div class="form-group traffic-span-2"><label for="reviewResponsibilityNotes">Responsibility Notes</label><textarea id="reviewResponsibilityNotes" name="responsibility_notes" rows="3"></textarea></div>
-                <div class="form-group traffic-span-2"><label for="reviewSettlementNotes">Settlement Notes</label><textarea id="reviewSettlementNotes" name="settlement_notes" rows="3"></textarea></div>
+                <div class="form-group traffic-span-2"><label for="reviewResponsibilityNotes">Reason for review <span class="required" aria-hidden="true">*</span></label><textarea id="reviewResponsibilityNotes" name="responsibility_notes" rows="3" maxlength="5000" required></textarea></div>
             </div><div class="form-error" id="reviewTrafficViolationError" hidden></div>
         </div><div class="modal-footer"><button type="button" class="btn-outline" data-close-modal>Cancel</button><button type="submit" class="btn-primary">Save Review</button></div></form>
     </div>
@@ -219,6 +212,30 @@
             <div class="form-section-heading"><h3>Settlement Notes</h3></div>
             <div class="form-group traffic-span-2"><label for="settlementNotes">Settlement Notes</label><textarea id="settlementNotes" name="settlement_notes" rows="3"></textarea></div>
         </div><div class="form-error" id="settlementTrafficViolationError" hidden></div></div><div class="modal-footer"><button type="button" class="btn-outline" data-close-modal>Cancel</button><button type="submit" class="btn-primary">Save Settlement</button></div></form>
+    </div>
+</div>
+@endif
+
+@if($canArchive)
+<div class="modal-overlay" id="trafficViolationArchiveModal" role="dialog" aria-modal="true" aria-labelledby="trafficViolationArchiveTitle">
+    <div class="custom-modal">
+        <div class="modal-header">
+            <h2 id="trafficViolationArchiveTitle">Archive Traffic Violation</h2>
+            <button type="button" class="modal-close" data-close-modal aria-label="Close citation status dialog"><i class="ph ph-x" aria-hidden="true"></i></button>
+        </div>
+        <form id="trafficViolationArchiveForm" class="operational-modal-form">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="trafficViolationArchiveReason">Reason <span class="required" aria-hidden="true">*</span></label>
+                    <textarea id="trafficViolationArchiveReason" name="reason" rows="3" maxlength="5000" required></textarea>
+                </div>
+                <div class="form-error" id="trafficViolationArchiveError" role="alert" hidden></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-outline" data-close-modal>Cancel</button>
+                <button type="submit" class="btn-primary" id="trafficViolationArchiveSubmit">Archive</button>
+            </div>
+        </form>
     </div>
 </div>
 @endif
