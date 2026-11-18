@@ -124,7 +124,7 @@ afterEach(function () {
 it('hands a persisted weekly recurrence schedule to the existing reminder flow', function () {
     $vehicle = r2c3Vehicle();
     $maintenance = r2c3Maintenance($vehicle);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceCount = Maintenance::query()->count();
     $recurrence = $maintenance->only([
         'recurrence_frequency', 'recurrence_interval', 'recurrence_preserve_month_end',
@@ -161,7 +161,7 @@ it('persists a monthly recurrence schedule for later reminder checks without cre
         'recurrence_frequency' => 'monthly',
         'recurrence_preserve_month_end' => true,
     ]);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     r2c3Complete($maintenance, $manager)->assertSuccessful();
 
@@ -188,7 +188,7 @@ it('applies the existing warning-window classification to the calculated schedul
 ) {
     r2c3ConfigureNotifications($warningDays);
     $maintenance = r2c3Maintenance(r2c3Vehicle(), ['completion_date' => $completionDate]);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     r2c3Complete($maintenance, $manager)->assertSuccessful();
     $maintenance->refresh();
@@ -221,7 +221,7 @@ it('formats immediate completion reminders with calendar-day wording', function 
     string $messageFragment,
 ) {
     $maintenance = r2c3Maintenance(r2c3Vehicle(), ['completion_date' => $completionDate]);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     r2c3Complete($maintenance, $manager)->assertSuccessful();
     $maintenance->refresh();
@@ -249,7 +249,7 @@ it('uses the highest id completed maintenance when completion dates tie', functi
         'recurrence_interval' => null,
     ]);
     $current = r2c3Maintenance($vehicle, ['completion_date' => '2026-10-30']);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     r2c3Complete($current, $manager)->assertSuccessful();
     $current->refresh();
@@ -265,7 +265,7 @@ it('uses the highest id completed maintenance when completion dates tie', functi
 
 it('deduplicates repeated reminder checks without reopening read state or rewriting completion', function () {
     $maintenance = r2c3Maintenance(r2c3Vehicle());
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceCount = Maintenance::query()->count();
 
     r2c3Complete($maintenance, $manager)->assertSuccessful();
@@ -292,7 +292,7 @@ it('preserves manual and ineligible maintenance notification behavior', function
     bool $expectsNotification,
 ) {
     $maintenance = r2c3Maintenance(r2c3Vehicle(), $attributes);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceCount = Maintenance::query()->count();
     $recurrence = $maintenance->only([
         'recurrence_frequency', 'recurrence_interval', 'recurrence_preserve_month_end',
@@ -330,7 +330,7 @@ it('preserves manual and ineligible maintenance notification behavior', function
 
 it('keeps lifecycle rollout flags disabled while using legacy keyed notifications', function () {
     $maintenance = r2c3Maintenance(r2c3Vehicle());
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     expect(config('fleet-notifications.occurrences.enabled'))->toBeFalse()
         ->and(config('fleet-notifications.reconciliation.after_commit_enabled'))->toBeFalse()
@@ -354,7 +354,7 @@ it('keeps lifecycle rollout flags disabled while using legacy keyed notification
 it('documents that notification failure happens after the completion transaction commits', function () {
     $vehicle = r2c3Vehicle();
     $maintenance = r2c3Maintenance($vehicle);
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceCount = Maintenance::query()->count();
     $throwOnNotificationCreate = true;
 

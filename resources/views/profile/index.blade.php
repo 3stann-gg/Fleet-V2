@@ -42,7 +42,7 @@
         : '—';
 @endphp
 
-<section class="page-wrapper">
+<section class="page-wrapper fleet-module-workspace" data-fleet-module="profile" data-fleet-phase="2">
     <div
         class="vehicle-page profile-page"
         id="userProfilePage"

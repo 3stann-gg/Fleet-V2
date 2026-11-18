@@ -185,7 +185,7 @@ it('reverses only the recurrence columns in an isolated database', function () {
 
 it('preserves pre-R2B manual creation and manual next scheduling', function () {
     $vehicle = r2bVehicle();
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $nextSchedule = now()->addMonth()->toDateString();
 
     $this->actingAs($manager)
@@ -199,7 +199,7 @@ it('preserves pre-R2B manual creation and manual next scheduling', function () {
 
 it('stores a complete weekly recurrence without calculating a date', function () {
     $vehicle = r2bVehicle();
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $notificationCount = FleetNotification::query()->count();
 
     $response = $this->actingAs($manager)
@@ -221,7 +221,7 @@ it('stores a complete weekly recurrence without calculating a date', function ()
 });
 
 it('stores monthly recurrence with either explicit month-end choice', function (bool $preserveMonthEnd) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), r2bCreatePayload(
@@ -242,7 +242,7 @@ it('stores monthly recurrence with either explicit month-end choice', function (
 ]);
 
 it('rejects malformed enabled recurrence configurations', function (array $configuration, string $field) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), r2bCreatePayload(
@@ -271,7 +271,7 @@ it('rejects malformed enabled recurrence configurations', function (array $confi
 ]);
 
 it('rejects recurrence for ineligible requests and service types', function (array $attributes, string $field) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), r2bCreatePayload(
@@ -288,7 +288,7 @@ it('rejects recurrence for ineligible requests and service types', function (arr
 ]);
 
 it('supports all approved acquisition classifications without automatic enrollment', function (array $vehicleAttributes) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $vehicle = r2bVehicle($vehicleAttributes);
 
     $this->actingAs($manager)
@@ -314,7 +314,7 @@ it('supports all approved acquisition classifications without automatic enrollme
 ]);
 
 it('rejects recurrence with a manual next date', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), r2bCreatePayload(
@@ -328,7 +328,7 @@ it('rejects recurrence with a manual next date', function () {
 });
 
 it('does not let an omitted next date bypass an existing manual date conflict', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'next_schedule' => now()->addMonth()->toDateString(),
     ]);
@@ -346,7 +346,7 @@ it('does not let an omitted next date bypass an existing manual date conflict', 
 });
 
 it('allows an explicit manual-date clear when enabling recurrence', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'next_schedule' => now()->addMonth()->toDateString(),
     ]);
@@ -362,7 +362,7 @@ it('allows an explicit manual-date clear when enabling recurrence', function () 
 });
 
 it('preserves recurrence on unrelated edits and requires explicit disable before changing type', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'weekly',
         'recurrence_interval' => 1,
@@ -388,7 +388,7 @@ it('preserves recurrence on unrelated edits and requires explicit disable before
 });
 
 it('rejects a manual next date when saved recurrence is implicitly preserved', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'weekly',
         'recurrence_interval' => 1,
@@ -408,7 +408,7 @@ it('rejects a manual next date when saved recurrence is implicitly preserved', f
 });
 
 it('normalizes an explicit disable and supports a manual next date', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'monthly',
         'recurrence_interval' => 1,
@@ -435,7 +435,7 @@ it('normalizes an explicit disable and supports a manual next date', function ()
 });
 
 it('allows recurrence changes while Scheduled or In Progress', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $vehicle = r2bVehicle([
         'status' => $status === 'In Progress' ? 'Maintenance' : 'Available',
         'readiness_status' => $status === 'In Progress' ? 'maintenance' : 'ready',
@@ -452,7 +452,7 @@ it('allows recurrence changes while Scheduled or In Progress', function (string 
 })->with(['Scheduled', 'In Progress']);
 
 it('rejects recurrence changes for terminal maintenance without changing history', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
         'completion_date' => $status === 'Completed'
@@ -476,7 +476,7 @@ it('rejects recurrence changes for terminal maintenance without changing history
 })->with(['Completed', 'Cancelled']);
 
 it('rejects a changed terminal next date when unchanged recurrence is submitted', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $storedDate = now()->addMonth()->toDateString();
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
@@ -506,7 +506,7 @@ it('rejects a changed terminal next date when unchanged recurrence is submitted'
 })->with(['Completed', 'Cancelled']);
 
 it('rejects an ineligible terminal type when unchanged recurrence is submitted', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
         'completion_date' => $status === 'Completed'
@@ -537,7 +537,7 @@ it('does not allow omitted recurrence fields to bypass terminal invariants', fun
     string $status,
     string $changedField,
 ) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $storedDate = now()->addMonth()->toDateString();
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
@@ -574,7 +574,7 @@ it('does not allow omitted recurrence fields to bypass terminal invariants', fun
 ]);
 
 it('preserves an unchanged terminal recurrence date during an unrelated correction', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $storedDate = now()->addMonth()->toDateString();
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
@@ -601,7 +601,7 @@ it('preserves an unchanged terminal recurrence date during an unrelated correcti
 })->with(['Completed', 'Cancelled']);
 
 it('preserves terminal manual-mode date editing behavior', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
         'completion_date' => $status === 'Completed'
@@ -623,7 +623,7 @@ it('preserves terminal manual-mode date editing behavior', function (string $sta
 })->with(['Completed', 'Cancelled']);
 
 it('does not restrict unrelated edits on terminal recurring maintenance', function (string $status) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'status' => $status,
         'completion_date' => $status === 'Completed'
@@ -647,7 +647,7 @@ it('does not restrict unrelated edits on terminal recurring maintenance', functi
 })->with(['Completed', 'Cancelled']);
 
 it('rechecks recurrence changes against a newer locked terminal state', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'weekly',
         'recurrence_interval' => 1,
@@ -677,7 +677,7 @@ it('rechecks recurrence changes against a newer locked terminal state', function
 });
 
 it('preserves recurrence through a status-only transition', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'monthly',
         'recurrence_interval' => 1,
@@ -698,7 +698,7 @@ it('preserves recurrence through a status-only transition', function () {
 });
 
 it('preserves recurrence through archive and restore', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'weekly',
         'recurrence_interval' => 1,
@@ -736,7 +736,7 @@ it('enforces existing create and update authorization', function () {
 });
 
 it('includes recurrence values in successful maintenance auditing only', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle());
     $auditCount = AuditLog::query()->count();
 
@@ -769,7 +769,7 @@ it('includes recurrence values in successful maintenance auditing only', functio
 });
 
 it('exposes persisted recurrence values in the authorized view response', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = r2bMaintenance(r2bVehicle(), [
         'recurrence_frequency' => 'monthly',
         'recurrence_interval' => 1,

@@ -52,12 +52,14 @@ it('keeps canonical role keys and uses the approved hierarchy labels', function 
         ->and(config('fleet_rbac.roles.fleet_manager'))->toBe('Fleet Manager (Admin)');
 });
 
-it('grants IT Admin an explicit operational superset without bypassing integrity policies', function () {
+it('grants IT Admin account management and operational reads without bypassing integrity policies', function () {
     $admin = hierarchyUser('it_admin');
-    expect(array_diff(config('fleet_rbac.permissions.fleet_manager'), config('fleet_rbac.permissions.it_admin')))->toBe([]);
-    foreach (['users.create', 'users.update', 'users.assign_role', 'settings.update', 'routes.manage',
-        'vehicles.update', 'driver_qualifications.update', 'hospital_facilities.manage', 'reports.export'] as $permission) {
+    foreach (['users.create', 'users.update', 'users.assign_role', 'settings.view', 'routes.view',
+        'vehicles.view', 'hospital_facilities.view'] as $permission) {
         expect(Gate::forUser($admin)->allows($permission))->toBeTrue();
+    }
+    foreach (['settings.update', 'routes.manage', 'vehicles.update', 'driver_qualifications.update', 'hospital_facilities.manage', 'reports.export'] as $permission) {
+        expect(Gate::forUser($admin)->allows($permission))->toBeFalse();
     }
     Gate::define('hierarchy.denied', fn (User $user): bool => false);
     expect(Gate::forUser($admin)->allows('hierarchy.denied'))->toBeFalse()
@@ -80,7 +82,7 @@ it('retains role specific budget and reassignment authority', function (string $
         ->and($policy->approveReassignment($user, new Dispatch))->toBe($review)
         ->and($policy->rejectReassignment($user, new Dispatch))->toBe($review);
 })->with([
-    ['it_admin', true, true], ['fleet_manager', true, false], ['dispatcher', false, true],
+    ['it_admin', false, false], ['fleet_manager', false, false], ['dispatcher', false, true],
     ['finance', true, false], ['driver', false, false], ['maintenance', false, false], ['department_head', false, false],
 ]);
 
@@ -133,10 +135,11 @@ it('renders role labels and only shows administration links to IT Admin', functi
     } else {
         $response->assertDontSee($link, false);
         $this->get(route('user-management.index'))->assertForbidden();
-        $this->get(route('settings'))->assertForbidden();
+        $settings = $this->get(route('settings'));
+        $role === 'fleet_manager' ? $settings->assertSuccessful() : $settings->assertForbidden();
     }
     $profile = $this->get(route('profile.edit'))->assertSuccessful()->assertSee(config('fleet_rbac.roles.'.$role));
-    $profile->assertViewHas('profilePermissions', fn (array $permissions): bool => $permissions['canAccessSettings'] === ($role === 'it_admin'));
+    $profile->assertViewHas('profilePermissions', fn (array $permissions): bool => $permissions['canAccessSettings'] === in_array($role, ['it_admin', 'fleet_manager'], true));
     if (in_array($role, ['it_admin', 'fleet_manager'], true)) {
         foreach ([new AccountCreatedNotification('synthetic-test-only'), new AccountUpdatedNotification] as $notification) {
             $mail = $notification->toMail($user);
@@ -222,9 +225,9 @@ it('does not let IT Admin bypass self protection through profile deletion', func
     $this->assertAuthenticatedAs($admin);
 })->with(['sole Super Admin' => false, 'multiple Super Admins' => true]);
 
-it('retains domain validation for newly authorized operational endpoints', function (string $routeName) {
+it('denies newly restricted operational endpoints before domain validation', function (string $routeName) {
     $admin = hierarchyUser('it_admin');
-    $this->actingAs($admin)->postJson(route($routeName), [])->assertUnprocessable();
+    $this->actingAs($admin)->postJson(route($routeName), [])->assertForbidden();
     Http::assertNothingSent();
 })->with(['vehicles.store', 'drivers.store', 'maintenance.store', 'fuel.store']);
 

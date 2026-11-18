@@ -13,7 +13,7 @@ use Carbon\Carbon;
 function p52User(): User
 {
     return User::factory()->create([
-        'role' => 'fleet_manager',
+        'role' => 'dispatcher',
         'department' => 'Operations',
     ]);
 }

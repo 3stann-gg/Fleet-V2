@@ -5,12 +5,13 @@
     </button>
 
     <div class="app-identity">
-      <p class="app-identity-title">Fleet &amp; Transportation Management</p>
-      <span class="app-identity-subtitle">Hospital Operations Suite</span>
+      <p class="app-identity-title" title="Fleet &amp; Transportation Management">Fleet &amp; Transportation Management</p>
+      <span class="app-identity-subtitle" title="{{ auth()->user()?->department ?: 'Hospital Operations Suite' }}">{{ auth()->user()?->department ?: 'Hospital Operations Suite' }}</span>
     </div>
   </div>
 
   <div class="navbar-center">
+    <button type="button" class="fleet-search-close" aria-label="Close search"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
     <div class="search-box">
       <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
 
@@ -19,10 +20,15 @@
         placeholder="Search vehicles, drivers, reservations..."
         aria-label="Global search"
       />
+      <kbd class="fleet-search-shortcut" aria-hidden="true">Ctrl K</kbd>
     </div>
   </div>
 
   <div class="navbar-right">
+    <div class="fleet-topbar-clock" data-timezone="{{ config('app.timezone') }}" aria-label="Current date and time ({{ config('app.timezone') }})" aria-live="off">
+      <span data-fleet-clock-date></span><span data-fleet-clock-time></span>
+    </div>
+    <button type="button" class="icon-btn fleet-search-toggle" aria-label="Open search" aria-expanded="false"><i class="ph ph-magnifying-glass" aria-hidden="true"></i></button>
     <button type="button" class="icon-btn" aria-label="Notifications">
       <i class="ph ph-bell" aria-hidden="true"></i>
     </button>

@@ -298,7 +298,7 @@ it('represents N/A efficiency as null in the API contract', function () {
 });
 
 it('keeps Fuel Log creation behavior and returns dynamic efficiency fields', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'maintenance']);
     $vehicle = fuelEfficiencyVehicle(['current_odometer' => 100]);
     $driver = fuelEfficiencyDriver();
     fuelEfficiencyLog($vehicle, 10, 100);
@@ -318,7 +318,7 @@ it('keeps Fuel Log creation behavior and returns dynamic efficiency fields', fun
 });
 
 it('keeps Fuel Log editing behavior and recalculates ordering-sensitive metrics', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'maintenance']);
     $vehicle = fuelEfficiencyVehicle();
     fuelEfficiencyLog($vehicle, 10, 100, ['date' => now()->subDay()->toDateString()]);
     $current = fuelEfficiencyLog($vehicle, 10, 200);
@@ -455,7 +455,7 @@ it('keeps a historical null-time Fuel Log readable without calculation errors', 
 });
 
 it('requires refueling time when creating a new Fuel Log', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'maintenance']);
     $vehicle = fuelEfficiencyVehicle();
     $driver = fuelEfficiencyDriver();
 
@@ -472,7 +472,7 @@ it('requires refueling time when creating a new Fuel Log', function () {
 });
 
 it('accepts a valid refueling time for a new Fuel Log', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'maintenance']);
     $vehicle = fuelEfficiencyVehicle();
     $driver = fuelEfficiencyDriver();
 
@@ -490,7 +490,7 @@ it('accepts a valid refueling time for a new Fuel Log', function () {
 });
 
 it('requires refueling time when editing a Fuel Log', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'maintenance']);
     $fuelLog = fuelEfficiencyLog(fuelEfficiencyVehicle(), 5, 100);
 
     $this->actingAs($user)->putJson(route('fuel.update', $fuelLog), [

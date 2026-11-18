@@ -17,19 +17,18 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 });
 document.addEventListener("DOMContentLoaded", () => {
-    const role = window.FleetRBAC?.getRole?.() || "";
+    const canViewArchived = window.FleetRBAC?.hasPermission?.("reservations", "canViewArchived") === true;
     const showArchived = document.getElementById("showArchivedReservations");
     if (showArchived) {
         showArchived
             .closest("label")
-            ?.classList.toggle("d-none", !["fleet_manager", "it_admin"].includes(role));
+            ?.classList.toggle("d-none", !canViewArchived);
     }
 });
 
 async function loadReservations() {
     try {
-        const role = window.FleetRBAC?.getRole?.() || "";
-        const canViewArchived = ["fleet_manager", "it_admin"].includes(role);
+        const canViewArchived = window.FleetRBAC?.hasPermission?.("reservations", "canViewArchived") === true;
         const showArchived =
             canViewArchived &&
             document.getElementById("showArchivedReservations")?.checked ===

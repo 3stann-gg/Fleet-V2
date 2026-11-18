@@ -1293,6 +1293,7 @@ class DriverController extends Controller
 
     public function createAccount(Driver $driver)
     {
+        $this->authorize('users.create');
         $this->authorize('update', $driver);
 
         if ($driver->user_id) {

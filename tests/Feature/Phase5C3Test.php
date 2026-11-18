@@ -9,17 +9,28 @@ use App\Models\RoutePlan;
 use App\Models\TrafficViolation;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Policies\TrafficViolationPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 
 uses(RefreshDatabase::class);
 
-function p5c3User(string $role = 'fleet_manager', array $attributes = []): User
+function p5c3User(string $role = 'dispatcher', array $attributes = []): User
 {
     return User::factory()->create(array_merge([
         'first_name' => 'Phase', 'last_name' => 'Five C Three', 'name' => 'Phase Five C Three',
         'role' => $role, 'status' => 'active',
     ], $attributes));
+}
+
+/** Exercise retained citation transition rules independently of the final production permission matrix. */
+function p5c3ReviewValidationActor(): User
+{
+    $policy = Mockery::mock(TrafficViolationPolicy::class)->makePartial();
+    $policy->shouldReceive('review')->andReturnTrue();
+    app()->instance(TrafficViolationPolicy::class, $policy);
+
+    return p5c3User('dispatcher');
 }
 
 /** @return array{0: Vehicle, 1: Driver} */
@@ -267,7 +278,7 @@ it('generic violation edits cannot inject review lifecycle fields', function () 
 
 it('permits a valid dedicated human review transition and responsibility decision', function () {
     $violation = TrafficViolation::factory()->create();
-    $this->actingAs(p5c3User())->putJson(route('traffic-violations.review', $violation),
+    $this->actingAs(p5c3ReviewValidationActor())->putJson(route('traffic-violations.review', $violation),
         p5c3ReviewPayload(['responsibility' => 'hospital_fleet', 'status' => 'under_review']))
         ->assertSuccessful();
     expect($violation->fresh()->status)->toBe('under_review')
@@ -277,13 +288,13 @@ it('permits a valid dedicated human review transition and responsibility decisio
 
 it('rejects an invalid traffic violation transition', function () {
     $violation = TrafficViolation::factory()->create(['status' => 'reported']);
-    $this->actingAs(p5c3User())->putJson(route('traffic-violations.review', $violation),
+    $this->actingAs(p5c3ReviewValidationActor())->putJson(route('traffic-violations.review', $violation),
         p5c3ReviewPayload(['status' => 'settled']))->assertUnprocessable()->assertJsonValidationErrors('status');
 });
 
 it('prevents terminal violation state :status from regressing', function (string $status) {
     $violation = TrafficViolation::factory()->create(['status' => $status]);
-    $this->actingAs(p5c3User())->putJson(route('traffic-violations.review', $violation),
+    $this->actingAs(p5c3ReviewValidationActor())->putJson(route('traffic-violations.review', $violation),
         p5c3ReviewPayload(['status' => 'under_review']))->assertUnprocessable()->assertJsonValidationErrors('status');
     expect($violation->fresh()->status)->toBe($status);
 })->with(['settled', 'dismissed', 'closed']);

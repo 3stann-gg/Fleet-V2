@@ -209,7 +209,7 @@ it('returns an unrestricted completed-trip vehicle from in-use to ready', functi
 });
 
 it('sets cleaning for pending and in-progress sanitation records', function (string $status) {
-    $user = priority3User('fleet_manager');
+    $user = priority3User('maintenance');
     $vehicle = priority3Vehicle();
 
     $response = $this->actingAs($user)->postJson(route('sanitation.store'), [
@@ -229,7 +229,7 @@ it('sets cleaning for pending and in-progress sanitation records', function (str
 })->with(['pending', 'in_progress']);
 
 it('completes sanitation only when no active or higher restriction remains', function () {
-    $user = priority3User('fleet_manager');
+    $user = priority3User('maintenance');
     $vehicle = priority3Vehicle(['readiness_status' => 'cleaning']);
     $first = SanitationLog::query()->create([
         'vehicle_id' => $vehicle->id,
@@ -256,7 +256,7 @@ it('completes sanitation only when no active or higher restriction remains', fun
 });
 
 it('returns a cleaned available vehicle to ready after its final sanitation record completes', function () {
-    $user = priority3User('fleet_manager');
+    $user = priority3User('maintenance');
     $vehicle = priority3Vehicle(['readiness_status' => 'cleaning']);
     $sanitation = SanitationLog::query()->create([
         'vehicle_id' => $vehicle->id,

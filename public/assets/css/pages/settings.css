@@ -96,6 +96,10 @@
   padding-bottom: 96px;
 }
 
+.settings-permission-fields {
+  display: contents;
+}
+
 .settings-card {
   margin: 0;
   scroll-margin-top: var(--space-4);

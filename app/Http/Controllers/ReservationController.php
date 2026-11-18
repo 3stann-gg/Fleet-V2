@@ -275,7 +275,7 @@ class ReservationController extends Controller
         ]);
 
         if (
-            $user->hasPermission('reservations.archive') &&
+            $user->hasPermission('reservations.archived.view') &&
             $request->boolean('show_archived')
         ) {
             $query->whereNotNull('archived_at');
@@ -418,10 +418,11 @@ class ReservationController extends Controller
                 Reservation::class
             ),
             'canUpdate' => $user->hasPermission('reservations.update'),
+            'canViewArchived' => $user->hasPermission('reservations.archived.view'),
             'canArchive' => $user->hasPermission('reservations.archive'),
             'canBulkArchive' => $user->hasPermission('reservations.archive'),
-            'canApprove' => $user->hasPermission('reservations.manage_all'),
-            'canReject' => $user->hasPermission('reservations.manage_all'),
+            'canApprove' => $user->hasPermission('reservations.approve'),
+            'canReject' => $user->hasPermission('reservations.reject'),
         ];
 
         return view(

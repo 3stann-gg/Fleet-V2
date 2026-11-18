@@ -36,7 +36,7 @@ it('denies roles without reports export permission', function (string $role) {
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload())
         ->assertForbidden();
-})->with(['driver', 'department_head']);
+})->with(['driver', 'department_head', 'it_admin', 'fleet_manager']);
 
 it('allows finalized authorized roles to confirm permitted exports', function (string $role, string $reportType) {
     $user = User::factory()->create(['role' => $role]);
@@ -51,15 +51,15 @@ it('allows finalized authorized roles to confirm permitted exports', function (s
 
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 })->with([
-    ['fleet_manager', 'overview'],
-    ['it_admin', 'overview'],
+    ['dispatcher', 'overview'],
+    ['finance', 'overview'],
     ['dispatcher', 'trips'],
     ['maintenance', 'maintenance'],
     ['finance', 'fuel'],
 ]);
 
 it('rejects an incorrect current password without an audit record', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
@@ -73,11 +73,11 @@ it('rejects an incorrect current password without an audit record', function () 
 
 it('does not accept another users password or a manipulated user id', function () {
     $user = User::factory()->create([
-        'role' => 'fleet_manager',
+        'role' => 'dispatcher',
         'password' => Hash::make('own-password'),
     ]);
     $other = User::factory()->create([
-        'role' => 'fleet_manager',
+        'role' => 'dispatcher',
         'password' => Hash::make('other-password'),
     ]);
 
@@ -90,7 +90,7 @@ it('does not accept another users password or a manipulated user id', function (
 });
 
 it('denies inactive accounts', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager', 'status' => 'inactive']);
+    $user = User::factory()->create(['role' => 'dispatcher', 'status' => 'inactive']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload())
@@ -98,7 +98,7 @@ it('denies inactive accounts', function () {
 });
 
 it('requires a current password when no recent confirmation exists', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload(['current_password' => null]))
@@ -107,7 +107,7 @@ it('requires a current password when no recent confirmation exists', function ()
 });
 
 it('reuses confirmation for five minutes and rejects an expired timestamp', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload())
@@ -122,7 +122,7 @@ it('reuses confirmation for five minutes and rejects an expired timestamp', func
 });
 
 it('rate limits repeated failed password confirmation attempts', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     foreach (range(1, 5) as $attempt) {
         secureExportClient($this)->actingAs($user)
@@ -157,7 +157,7 @@ it('preserves stricter module access for non reports exports', function () {
 });
 
 it('rejects file-password mismatch before export', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
@@ -170,7 +170,7 @@ it('rejects file-password mismatch before export', function () {
 });
 
 it('honestly rejects protected csv when encrypted zip is unavailable', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
@@ -187,7 +187,7 @@ it('honestly rejects protected csv when encrypted zip is unavailable', function 
 });
 
 it('authorizes native jsPDF protection with a separate file password', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     $response = secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
@@ -207,7 +207,7 @@ it('authorizes native jsPDF protection with a separate file password', function 
 });
 
 it('logs successful authorization without account or export passwords', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
@@ -233,7 +233,7 @@ it('logs successful authorization without account or export passwords', function
 });
 
 it('does not support password-bearing get requests', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->getJson(route('reports.export.authorize', ['current_password' => 'password']))
@@ -241,7 +241,7 @@ it('does not support password-bearing get requests', function () {
 });
 
 it('requires confirmation before a direct csv download', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.csv'), secureExportPayload([
@@ -252,7 +252,7 @@ it('requires confirmation before a direct csv download', function () {
 });
 
 it('downloads a scoped filtered csv and logs its record count', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
     $now = now();
     $selectedId = DB::table('vehicles')->insertGetId([
         'plate_number' => 'SAFE-101', 'vehicle_type' => 'Ambulance',

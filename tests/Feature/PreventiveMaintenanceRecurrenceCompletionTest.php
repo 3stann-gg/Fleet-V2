@@ -85,7 +85,7 @@ function r2c2AssertRejectedWithoutMutation(
     $maintenanceCount = Maintenance::query()->count();
     $auditCount = AuditLog::query()->count();
 
-    test()->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    test()->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -135,7 +135,7 @@ it('completes weekly recurrence through the lifecycle route and audits persisted
         ->where('auditable_id', $maintenance->id)
         ->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -195,7 +195,7 @@ it('persists ordinary and no-overflow monthly recurrence dates', function (
         'recurrence_frequency' => 'monthly',
     ]);
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -221,7 +221,7 @@ it('persists approved monthly month-end behavior through completion', function (
         'recurrence_preserve_month_end' => $preserveMonthEnd,
     ]);
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -244,7 +244,7 @@ it('uses and preserves a stored completion date instead of maintenance or server
         'completion_date' => '2026-10-20',
     ]);
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -270,7 +270,7 @@ it('uses the configured-timezone server date when completion date is missing', f
             'maintenance_date' => '2026-10-01',
         ]);
 
-        $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+        $this->actingAs(User::factory()->create(['role' => 'maintenance']))
             ->postJson(route('maintenance.transition', $maintenance), [
                 'status' => 'Completed',
             ])
@@ -290,7 +290,7 @@ it('does not allow the transition request to supply a completion date', function
     $maintenance = r2c2Maintenance(r2c2Vehicle());
     $auditCount = AuditLog::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
             'completion_date' => '2027-01-01',
@@ -311,7 +311,7 @@ it('accepts an existing calculated next schedule and preserves it', function () 
     ]);
     $auditCount = AuditLog::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -383,7 +383,7 @@ it('preserves manual and legacy completion behavior without calculating a date',
     ], $maintenanceAttributes));
     $maintenanceCount = Maintenance::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])
@@ -410,7 +410,7 @@ it('does not calculate recurrence when in-progress maintenance is cancelled', fu
     $maintenance = r2c2Maintenance($vehicle);
     $auditCount = AuditLog::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Cancelled',
         ])
@@ -440,7 +440,7 @@ it('does not calculate recurrence when in-progress maintenance is cancelled', fu
 
 it('rejects repeated completion without changing the calculated date or duplicating its audit', function () {
     $maintenance = r2c2Maintenance(r2c2Vehicle());
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.transition', $maintenance), [
@@ -480,7 +480,7 @@ it('keeps completion behind the dedicated authorized lifecycle transition', func
     $protectedVehicle = $vehicle->fresh()->getAttributes();
     $auditCount = AuditLog::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->putJson(route('maintenance.update', $maintenance), r2c2UpdatePayload(
             $maintenance,
             ['status' => 'Completed'],
@@ -511,7 +511,7 @@ it('rejects invalid scheduled-to-completed lifecycle transitions without calcula
     $maintenance = r2c2Maintenance($vehicle, ['status' => 'Scheduled']);
     $auditCount = AuditLog::query()->count();
 
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
         ->postJson(route('maintenance.transition', $maintenance), [
             'status' => 'Completed',
         ])

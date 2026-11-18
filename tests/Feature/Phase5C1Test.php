@@ -8,6 +8,7 @@ use App\Models\Reservation;
 use App\Models\User;
 use App\Models\Vehicle;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Gate;
 
 function phase5C1FleetManager(): User
 {
@@ -202,6 +203,8 @@ it('saves a manual vehicle default and preserves unrelated settings', function (
         'general' => ['organizationName' => 'Hospital Fleet'],
     ];
 
+    // Exercise retained settings validation behind an explicit test-only authorization double.
+    Gate::define('settings.update', fn () => true);
     $this->actingAs(User::factory()->create(['role' => 'it_admin']))
         ->putJson(route('settings.update'), ['settings' => $settings])
         ->assertSuccessful()
@@ -210,6 +213,8 @@ it('saves a manual vehicle default and preserves unrelated settings', function (
 });
 
 it('rejects workflow-owned vehicle defaults', function (string $status) {
+    // Exercise retained settings validation behind an explicit test-only authorization double.
+    Gate::define('settings.update', fn () => true);
     $this->actingAs(User::factory()->create(['role' => 'it_admin']))
         ->putJson(route('settings.update'), ['settings' => ['vehicles' => ['defaultStatus' => $status]]])
         ->assertUnprocessable()
@@ -219,7 +224,7 @@ it('rejects workflow-owned vehicle defaults', function (string $status) {
 })->with(['On Trip', 'Maintenance']);
 
 it('keeps normal reservation creation on the configured initial status', function () {
-    $response = $this->actingAs(phase5C1FleetManager())->postJson(
+    $response = $this->actingAs(User::factory()->create(['role' => 'dispatcher']))->postJson(
         route('reservation.store'),
         phase5C1ReservationPayload(['status' => 'Approved'])
     );
@@ -228,7 +233,7 @@ it('keeps normal reservation creation on the configured initial status', functio
 });
 
 it('rejects protected reservation statuses on generic create', function (string $status) {
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->postJson(route('reservation.store'), phase5C1ReservationPayload(['status' => $status]))
         ->assertUnprocessable()
         ->assertJsonValidationErrors('status');
@@ -237,7 +242,7 @@ it('rejects protected reservation statuses on generic create', function (string 
 it('does not let generic edit force approval', function () {
     $reservation = phase5C1Reservation();
 
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->putJson(route('reservation.update', $reservation), phase5C1ReservationPayload([
             'reservation_number' => $reservation->reservation_number,
             'status' => 'Approved',
@@ -250,7 +255,7 @@ it('does not let generic edit force approval', function () {
 it('rejects protected reservation statuses on generic edit', function (string $status) {
     $reservation = phase5C1Reservation();
 
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->putJson(route('reservation.update', $reservation), phase5C1ReservationPayload([
             'reservation_number' => $reservation->reservation_number,
             'status' => $status,
@@ -264,7 +269,7 @@ it('rejects protected reservation statuses on generic edit', function (string $s
 it('preserves terminal reservation status during generic edit', function () {
     $reservation = phase5C1Reservation(['status' => 'Completed']);
 
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->putJson(route('reservation.update', $reservation), phase5C1ReservationPayload([
             'reservation_number' => $reservation->reservation_number,
             'status' => 'Pending',
@@ -278,7 +283,7 @@ it('keeps dedicated reservation approval and rejection authoritative', function 
     [$vehicle, $driver] = phase5C1Assignment();
     $reservation = phase5C1Reservation(['vehicle_id' => $vehicle->id, 'driver_id' => $driver->id]);
 
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->postJson(route("reservation.{$action}", $reservation))
         ->assertSuccessful();
 
@@ -289,7 +294,7 @@ it('keeps dedicated reservation approval and rejection authoritative', function 
 ]);
 
 it('preserves emergency creation automation', function () {
-    $response = $this->actingAs(phase5C1FleetManager())->postJson(
+    $response = $this->actingAs(User::factory()->create(['role' => 'dispatcher']))->postJson(
         route('reservation.store'),
         phase5C1ReservationPayload([
             'request_type' => 'emergency_response',
@@ -312,7 +317,7 @@ it('preserves emergency creation automation', function () {
 it('preserves emergency edit conversion automation', function () {
     $reservation = phase5C1Reservation();
 
-    $this->actingAs(phase5C1FleetManager())
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))
         ->putJson(route('reservation.update', $reservation), phase5C1ReservationPayload([
             'reservation_number' => $reservation->reservation_number,
             'request_type' => 'Emergency Transfer',

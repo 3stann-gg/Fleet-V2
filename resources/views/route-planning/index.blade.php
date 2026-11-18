@@ -4,7 +4,7 @@
 
 @section('content')
 
-        <section class="page-wrapper">
+        <section class="page-wrapper fleet-module-workspace" data-fleet-module="route-planning" data-fleet-phase="2">
           <div class="vehicle-page route-planning-page" id="routePlanningPage" data-planned-departure-enabled="{{ config('services.tomtom.planned_departure_enabled', false) === true ? 'true' : 'false' }}">
             <div class="page-header">
               <div>

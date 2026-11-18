@@ -4,6 +4,8 @@
 .env.backup
 .env.production
 .env.mysql-concurrency
+.claude/settings.local.json
+/references/
 .phpactor.json
 .phpunit.result.cache
 /.codex

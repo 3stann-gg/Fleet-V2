@@ -1962,8 +1962,11 @@ async function initSettingsPage() {
     settingsWriteThemeToForm(settingsGetThemePreference());
     captureSettingsBaseline();
     initSettingsSectionNav();
-    initSettingsDataActions();
     const form = document.getElementById("fleetSettingsForm");
+    if (form?.dataset.canUpdate !== "true") {
+        return;
+    }
+    initSettingsDataActions();
     form?.addEventListener("input", () => {
         markSettingsDirty();
     });

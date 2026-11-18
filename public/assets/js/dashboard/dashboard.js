@@ -536,6 +536,52 @@ function formatDashboardActivityAge(timestamp) {
     return `${days}d ago`;
 }
 
+function renderDashboardWeeklyActivity(activity, maximum) {
+    const weekly = Array.isArray(activity) ? activity : [];
+    const weeklyMax = Math.max(1, Number(maximum) || 1);
+    const hasActivity = weekly.some((item) => Number(item.total) > 0);
+    const chart = document.getElementById("dashboardWeeklyChart");
+    const legend = document.getElementById("dashboardWeeklyLegend");
+
+    if (chart) {
+        const shell = chart.closest(".dashboard-chart-shell");
+        if (shell) {
+            shell.dataset.empty = String(!hasActivity);
+            shell.querySelectorAll("[data-dashboard-axis]").forEach((label) => {
+                const middle = label.dataset.dashboardAxis === "mid";
+                label.textContent = middle ? weeklyMax / 2 : weeklyMax;
+                label.hidden = middle && weeklyMax <= 1;
+            });
+        }
+        chart.setAttribute("aria-label", hasActivity
+            ? "Weekly fleet dispatch activity"
+            : "No fleet activity recorded for this period.");
+        chart.innerHTML = hasActivity
+            ? weekly.map((item) => {
+                const total = Number(item.total || 0);
+                const height = total > 0
+                    ? Math.max(8, Math.round((total / weeklyMax) * 100))
+                    : 0;
+                const label = escapeDashboardMapHtml(
+                    String(item.day) + ": " + total + " dispatches",
+                );
+
+                return '<div class="bar" style="--bar-h: ' + height + '%"'
+                    + ' title="' + label + '" data-label="' + label + '"'
+                    + ' tabindex="0" role="img" aria-label="' + label + '">'
+                    + '<span class="dashboard-bar-value" aria-hidden="true">'
+                    + (total > 0 ? total : "") + '</span></div>';
+            }).join("")
+            : '<div class="dashboard-chart-empty"><i class="ph ph-chart-bar" aria-hidden="true"></i>'
+                + '<p>No fleet activity recorded for this period.</p></div>';
+    }
+    if (legend) {
+        legend.innerHTML = weekly.map((item) =>
+            '<span>' + escapeDashboardMapHtml(item.day) + '</span>',
+        ).join("");
+    }
+}
+
 async function applyDashboardLiveData(data) {
     /*
     |--------------------------------------------------------------------------
@@ -658,46 +704,7 @@ async function applyDashboardLiveData(data) {
     | Weekly Activity
     |--------------------------------------------------------------------------
     */
-    const weekly = Array.isArray(data.weekly_activity)
-        ? data.weekly_activity
-        : [];
-    const weeklyMax = Math.max(1, Number(data.weekly_activity_max || 1));
-    const chart = document.getElementById("dashboardWeeklyChart");
-    const legend = document.getElementById("dashboardWeeklyLegend");
-    if (chart) {
-        chart.innerHTML = weekly
-            .map((activity) => {
-                const total = Number(activity.total || 0);
-
-                const height =
-                    total > 0
-                        ? Math.max(8, Math.round((total / weeklyMax) * 100))
-                        : 3;
-
-                return `
-                        <div
-                            class="bar"
-                            style="--bar-h: ${height}%"
-                            title="${escapeDashboardMapHtml(
-                                activity.day,
-                            )}: ${total} dispatches"
-                        ></div>
-                    `;
-            })
-            .join("");
-    }
-
-    if (legend) {
-        legend.innerHTML = weekly
-            .map(
-                (activity) => `
-                        <span>
-                            ${escapeDashboardMapHtml(activity.day)}
-                        </span>
-                    `,
-            )
-            .join("");
-    }
+    renderDashboardWeeklyActivity(data.weekly_activity, data.weekly_activity_max);
     /*
     |--------------------------------------------------------------------------
     | Dispatch Queue
@@ -1008,7 +1015,7 @@ function renderDashboardMaintenanceAlerts(alerts) {
                         </div>
 
                         <div class="maintenance-body">
-                            <div class="dispatch-row">
+                            <div class="maintenance-heading">
                                 <strong>
                                     ${escapeDashboardMapHtml(
                                         maintenance.maintenance_type,
@@ -1027,7 +1034,7 @@ function renderDashboardMaintenanceAlerts(alerts) {
                                     maintenance.vehicle || "Vehicle",
                                 )}
 
-                                ${dateLabel ? ` · ${dateLabel}` : ""}
+                                ${dateLabel ? `<span class="maintenance-date">· ${dateLabel}</span>` : ""}
                             </small>
                         </div>
                     </div>

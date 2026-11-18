@@ -315,6 +315,15 @@ function rpiPlannedPayload(TestCase $test, RoutePlan $route, string $target = 'D
 it('issues and consumes a revision bound planned proof with repeated stop occurrences and durable audit', function (string $role): void {
     $this->actingAs(User::factory()->create(['role' => $role]));
     rpiEnablePlanned();
+    if ($role !== 'dispatcher') {
+        $before = rpiState();
+        $this->postJson(route('route-planning.traffic-route'), ['departure_mode' => 'planned'])->assertForbidden();
+        $this->postJson(route('route-planning.transition', $this->route), ['departure_mode' => 'planned'])->assertForbidden();
+        expect(rpiState())->toBe($before);
+        Http::assertNothingSent();
+
+        return;
+    }
     $payload = rpiPlannedPayload($this, $this->route);
     Http::assertSentCount(1);
     Http::recorded()->each(fn ($pair) => expect($pair[0]['departAt'])->toBe('2026-11-20T09:00:00+08:00'));

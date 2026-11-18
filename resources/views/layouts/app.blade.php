@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="{{ asset('assets/css/style.css') }}">
 </head>
 
-<body>
+<body class="fleet-shell">
 
     <div class="app">
 

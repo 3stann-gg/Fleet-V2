@@ -1159,3 +1159,138 @@ button.profile-menu-item {
     transform: none;
   }
 }
+
+/* Dashboard & Sidebar V1: component-local hospital palette. */
+.sidebar.sidebar-v1 {
+  --shell-bg: #ffffff;
+  --shell-ink: #29483b;
+  --shell-muted: #536f5f;
+  --shell-line: #e1ebe5;
+  --shell-hover: #f0f7f2;
+  --shell-active: #e5f4eb;
+  --shell-accent: #13794b;
+  color: var(--shell-ink);
+}
+html[data-theme="dark"] .sidebar.sidebar-v1 {
+  --shell-bg: #131f1a;
+  --shell-ink: #dcece2;
+  --shell-muted: #acc4b6;
+  --shell-line: #2d4236;
+  --shell-hover: #20352a;
+  --shell-active: #244633;
+  --shell-accent: #73d3a1;
+}
+.sidebar-v1 .sidebar-panel {
+  background: var(--shell-bg);
+  border-right: 1px solid var(--shell-line);
+  box-shadow: 4px 0 28px rgb(27 69 45 / 3%);
+}
+.sidebar-v1 .sidebar-header {
+  padding: 23px 20px;
+  border-bottom: 1px solid var(--shell-line);
+}
+.sidebar-v1 .logo-icon {
+  background: #13794b;
+  color: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 5px 12px rgb(19 121 75 / 14%);
+}
+.sidebar-v1 .logo-text h2 {
+  color: var(--shell-ink);
+  font-size: 19px;
+  letter-spacing: -.6px;
+}
+.sidebar-v1 .brand-tagline,
+.sidebar-v1 .brand-suite {
+  color: var(--shell-muted);
+}
+.sidebar-v1 .brand-suite { font-size: 11px; letter-spacing: .02em; }
+.sidebar-v1 .sidebar-nav { padding: 20px 13px; scrollbar-color: var(--shell-line) transparent; }
+.sidebar-v1 .sidebar-workspace-label {
+  margin: 0 12px 12px;
+  color: var(--shell-muted);
+  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .15em;
+}
+.sidebar-v1 .sidebar-group { margin-top: 14px; }
+.sidebar-v1 .sidebar-group-toggle {
+  color: var(--shell-muted);
+  font-size: 12px;
+  letter-spacing: .045em;
+  padding: 9px 12px;
+  min-height: 42px;
+}
+.sidebar-v1 .sidebar-group-toggle:hover,
+.sidebar-v1 .sidebar-group.is-open > .sidebar-group-toggle {
+  background: var(--shell-hover);
+  color: var(--shell-ink);
+}
+.sidebar-v1 .sidebar-group-list {
+  margin-left: 12px;
+  border-left: 1px solid var(--shell-line);
+  padding-left: 9px !important;
+}
+.sidebar-v1 .sidebar-nav .nav-link {
+  color: var(--shell-ink);
+  padding: 11px 12px;
+  gap: 11px;
+  border-radius: 10px;
+  font-size: 14px;
+  min-height: 44px;
+  box-shadow: none;
+}
+.sidebar-v1 .sidebar-nav .nav-link i { color: var(--shell-muted); font-size: 19px; }
+.sidebar-v1 .sidebar-nav .nav-link:hover {
+  background: var(--shell-hover);
+  color: var(--shell-accent);
+  transform: none;
+  box-shadow: none;
+}
+.sidebar-v1 .sidebar-nav .nav-link.active,
+.sidebar-v1 .sidebar-nav .nav-link.active:hover {
+  background: var(--shell-active);
+  color: var(--shell-accent);
+  font-weight: 650;
+  box-shadow: none;
+}
+.sidebar-v1 .sidebar-nav .nav-link.active i { color: var(--shell-accent); }
+.sidebar-v1 .sidebar-nav .nav-link.active::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sidebar-v1 .sidebar-footer,
+html[data-theme="light"] .sidebar-v1 .sidebar-footer,
+html[data-theme="dark"] .sidebar-v1 .sidebar-footer {
+  padding: 12px;
+  background: var(--shell-bg);
+  border-top: 1px solid var(--shell-line);
+}
+.sidebar-v1 .sidebar-profile { color: var(--shell-ink); }
+.sidebar-v1 .sidebar-profile:hover,
+.sidebar-v1 .sidebar-profile-wrap.is-open .sidebar-profile { background: var(--shell-hover); }
+.sidebar-v1 .profile-name { color: var(--shell-ink); font-size: 13px; }
+.sidebar-v1 .profile-role { color: var(--shell-muted); font-size: 12px; }
+.sidebar-v1 .profile-chevron { color: var(--shell-muted); }
+.sidebar-v1 .profile-avatar { background: var(--shell-active); color: var(--shell-accent); }
+.sidebar-v1 .sidebar-profile-menu { background: var(--shell-bg); border-color: var(--shell-line); }
+.sidebar-v1 :is(a, button):focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 3px;
+}
+@media (min-width: 992px) {
+  body.sidebar-collapsed .sidebar-v1 .sidebar-workspace-label { display: none; }
+  body.sidebar-collapsed .sidebar-v1 .sidebar-group-list { margin-left: 0; border-left: 0; }
+  body.sidebar-collapsed .sidebar-v1 .sidebar-group.is-active > .sidebar-group-toggle {
+    color: var(--shell-accent);
+    background: var(--shell-active);
+    box-shadow: none;
+  }
+  body.sidebar-collapsed .sidebar-v1 .nav-link.active::after { display: none; }
+}

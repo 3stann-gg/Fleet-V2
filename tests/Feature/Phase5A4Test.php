@@ -134,7 +134,7 @@ describe('optimization mode selector', function (): void {
         if ($gate !== 'missing') {
             config(['services.tomtom.planned_departure_enabled' => $gate]);
         }
-        $response = $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->get(route('route-planning'))
+        $response = $this->actingAs(User::factory()->create(['role' => 'dispatcher']))->get(route('route-planning'))
             ->assertSuccessful()->assertSee('for="routeOptimizationMode"', false)
             ->assertSee('id="routeOptimizationMode" aria-describedby="routeOptimizationModeHelp"', false)
             ->assertSee('<option value="legacy" selected>Standard Optimization</option>', false)
@@ -387,7 +387,7 @@ it('renders the strict server departure gate without enabling planned controls',
         config(['services.tomtom.planned_departure_enabled' => $gate]);
     }
     $expected = $gate === true ? 'true' : 'false';
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->get(route('route-planning'))
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))->get(route('route-planning'))
         ->assertSuccessful()->assertSee('data-planned-departure-enabled="'.$expected.'"', false)
         ->assertSee('id="routeDepartureContext"', false)
         ->assertSee('Calculation departure assumptions were not recorded for this saved route.');
@@ -1465,7 +1465,7 @@ JS);
 });
 
 it('exposes a default-off temporary comparison control and accessible estimate panel', function () {
-    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->get(route('route-planning'))
+    $this->actingAs(User::factory()->create(['role' => 'dispatcher']))->get(route('route-planning'))
         ->assertSuccessful()
         ->assertSee('id="routeComparisonEnabled"', false)
         ->assertSee('id="routeComparisonSummary"', false)
@@ -1477,7 +1477,7 @@ it('exposes a default-off temporary comparison control and accessible estimate p
 });
 
 it('renders the route planning workflow and accessible section navigation', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     $response = $this->actingAs($user)->get(route('route-planning'));
 
@@ -1503,7 +1503,7 @@ it('renders the route planning workflow and accessible section navigation', func
 });
 
 it('keeps reservation priority readonly and exposes emergency and optimization states', function () {
-    $user = User::factory()->create(['role' => 'fleet_manager']);
+    $user = User::factory()->create(['role' => 'dispatcher']);
 
     $response = $this->actingAs($user)->get(route('route-planning'));
 

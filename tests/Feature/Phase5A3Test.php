@@ -511,9 +511,9 @@ it('calculates preview-only planned routes with one authoritative context and un
     $expected = [$payload['coordinates'][0], ...array_map(fn (int $index): array => $payload['coordinates'][$index + 1], $order), $payload['coordinates'][4]];
     expect($response->json('calculation.points'))->toEqual($expected);
 })->with([
-    ['fleet_manager', false, [0, 1, 2]],
+    ['dispatcher', false, [0, 1, 2]],
     ['dispatcher', false, [2, 0, 1]],
-    ['fleet_manager', true, [0, 1, 2]],
+    ['dispatcher', true, [0, 1, 2]],
     ['dispatcher', true, [2, 0, 1]],
 ]);
 
@@ -798,7 +798,7 @@ it('charges comparison requests to both buckets without resetting on request var
     $this->travel(61)->seconds();
     $this->postJson(route('route-planning.traffic-route'), $payload)->assertSuccessful();
     Http::assertSentCount(28);
-})->with(['fleet_manager', 'dispatcher']);
+})->with(['dispatcher']);
 
 it('counts admitted invalid routing requests and leaves other route endpoints unthrottled', function () {
     $this->freezeTime();
@@ -1171,7 +1171,7 @@ beforeEach(function () {
 
 function p53User(): User
 {
-    return User::factory()->create(['role' => 'fleet_manager']);
+    return User::factory()->create(['role' => 'dispatcher']);
 }
 
 /** @return array{0: Vehicle, 1: Driver} */

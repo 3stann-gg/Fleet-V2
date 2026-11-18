@@ -15,9 +15,17 @@
     <link rel="stylesheet" href="{{ asset('assets/css/style.css') }}">
   </head>
 
-  <body data-page="login" class="login-body">
+  <body data-page="login" class="login-body fleet-auth">
     <main class="login-page">
+      <svg class="fleet-auth-pulse" viewBox="0 0 1200 160" preserveAspectRatio="none" aria-hidden="true"><path d="M0 88H300L324 68L346 108L372 24L400 140L426 88H720L742 70L764 104L790 42L818 126L842 88H1200" /></svg>
       <div class="login-shell">
+        <aside class="fleet-auth-story" aria-label="HIMS Fleet">
+          <div class="fleet-auth-wordmark"><img src="{{ asset('assets/images/brand/hims-fleet-mark.svg') }}" alt="" width="38" height="38"><span>HIMS Fleet<small>HOSPITAL OPERATIONS SUITE</small></span></div>
+          <div class="fleet-auth-message"><span class="fleet-auth-eyebrow">CONNECTED CARE. COORDINATED TRANSPORT.</span><h2>Every journey supports better care.</h2><p>One workspace for your fleet, transport teams and hospital operations.</p></div>
+          <svg class="fleet-auth-hospital" viewBox="0 0 400 260" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M34 242V106H130V36H270V106H366V242ZM130 106V242M270 106V242M18 242H382M179 242V190H221V242"/><path d="M192 57H208V69H220V85H208V97H192V85H180V69H192Z"/><path d="M57 132H106M57 160H106M57 188H106M294 132H343M294 160H343M294 188H343M153 123H177M190 123H214M227 123H251M153 152H177M190 152H214M227 152H251"/></g></svg>
+          <p class="fleet-auth-assurance"><i class="ph ph-shield-check" aria-hidden="true"></i> Secure access for authorized staff</p>
+        </aside>
+        <div class="fleet-auth-form-panel">
         <div class="login-brand">
           <div class="login-brand-mark" aria-hidden="true">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
@@ -34,12 +42,12 @@
           </div>
           <div>
             <h1>HIMS Fleet</h1>
-            <p>Tala Hospital · Fleet &amp; Transportation Management</p>
+            <p>Fleet &amp; Transportation Management</p>
           </div>
         </div>
 
         <section class="login-card card" aria-labelledby="loginHeading">
-          <h2 id="loginHeading">Sign in</h2>
+          <div class="fleet-auth-heading"><h2 id="loginHeading">Staff Sign In</h2><span>Secured Access</span></div>
           <p class="login-lead">
               Sign in with your HIMS Fleet account to continue.
           </p>
@@ -59,7 +67,7 @@
                     Email
                 </label>
 
-                <input
+                <div class="fleet-auth-input"><i class="ph ph-envelope-simple" aria-hidden="true"></i><input
                     type="email"
                     id="loginEmail"
                     name="email"
@@ -72,7 +80,7 @@
                     @class([
                         'is-invalid' => $errors->has('email'),
                     ])
-                />
+                /></div>
 
                 <p
                     class="login-field-error"
@@ -91,6 +99,7 @@
                 </label>
 
                 <div class="login-password-wrapper">
+                    <i class="ph ph-lock-key fleet-auth-leading" aria-hidden="true"></i>
                     <input
                         type="password"
                         id="loginPassword"
@@ -150,6 +159,7 @@
         <footer class="login-footer">
             <p>Hospital Operations Suite · Fleet &amp; Transportation Management</p>
         </footer>
+        </div>
       </div>
     </main>
 

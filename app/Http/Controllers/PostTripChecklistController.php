@@ -18,6 +18,7 @@ class PostTripChecklistController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('posttrip.complete');
         $validator = Validator::make($request->all(), [
             'dispatch_id' => ['required', 'integer', Rule::exists((new Dispatch)->getTable(), 'id')],
             'final_odometer' => ['nullable', 'numeric', 'min:0'],
@@ -48,14 +49,14 @@ class PostTripChecklistController extends Controller
 
         $this->authorize('completePostTrip', $dispatch);
 
-        if (!$dispatch->reservation) {
+        if (! $dispatch->reservation) {
             return response()->json([
                 'success' => false,
                 'message' => 'This dispatch does not have a reservation.',
             ], 422);
         }
 
-        if (!$dispatch->reservation->vehicle) {
+        if (! $dispatch->reservation->vehicle) {
             return response()->json([
                 'success' => false,
                 'message' => 'Assign a vehicle to the reservation before completing the post-trip checklist.',

@@ -360,7 +360,7 @@ it('keeps generated v2 tokens compatible with the protected existing validator w
         $token = $service->issue($context, $calculation);
         $data = plannedProofDecode($encrypter, $token);
         $user = new User;
-        $user->setRawAttributes(['id' => $context['user_id'], 'role' => 'fleet_manager'], true);
+        $user->setRawAttributes(['id' => $context['user_id'], 'role' => 'dispatcher'], true);
         $reservation = new Reservation;
         $reservation->setRawAttributes(['id' => 8, 'schedule_date' => $context['schedule_date'], 'schedule_time' => $context['schedule_time']], true);
         $route = new RoutePlan;

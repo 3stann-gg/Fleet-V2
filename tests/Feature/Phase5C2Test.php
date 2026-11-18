@@ -253,7 +253,7 @@ it('runs dispatch cancellation through its dedicated action', function (string $
 })->with(['Pending', 'Assigned', 'En Route']);
 
 it('creates maintenance with its server-owned initial state', function (string $requestType, string $expectedStatus) {
-    $response = $this->actingAs(p5c2User('fleet_manager'))
+    $response = $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('maintenance.store'), p5c2MaintenanceCreatePayload(p5c2Vehicle(), [
             'request_type' => $requestType,
             'priority' => $requestType === 'Emergency' ? 'Emergency' : 'Normal',
@@ -262,7 +262,7 @@ it('creates maintenance with its server-owned initial state', function (string $
 })->with(['normal' => ['Normal', 'Scheduled'], 'emergency' => ['Emergency', 'In Progress']]);
 
 it('rejects crafted maintenance status on create', function (string $status) {
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('maintenance.store'), p5c2MaintenanceCreatePayload(
             p5c2Vehicle(),
             ['status' => $status],
@@ -271,7 +271,7 @@ it('rejects crafted maintenance status on create', function (string $status) {
 
 it('rejects maintenance lifecycle mutation through generic edit', function (string $target) {
     $maintenance = p5c2Maintenance(p5c2Vehicle());
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->putJson(route('maintenance.update', $maintenance), p5c2MaintenancePayload(
             $maintenance,
             ['status' => $target],
@@ -280,7 +280,7 @@ it('rejects maintenance lifecycle mutation through generic edit', function (stri
 
 it('allows maintenance non-lifecycle edits', function () {
     $maintenance = p5c2Maintenance(p5c2Vehicle());
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->putJson(route('maintenance.update', $maintenance), p5c2MaintenancePayload(
             $maintenance,
             ['notes' => 'Updated safely'],
@@ -292,7 +292,7 @@ it('allows maintenance non-lifecycle edits', function () {
 it('runs dedicated maintenance start and completion with vehicle synchronization', function () {
     $vehicle = p5c2Vehicle();
     $maintenance = p5c2Maintenance($vehicle);
-    $manager = p5c2User('fleet_manager');
+    $manager = p5c2User('maintenance');
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.transition', $maintenance), ['status' => 'In Progress'])
@@ -312,7 +312,7 @@ it('runs dedicated maintenance cancellation', function (string $status) {
         'readiness_status' => $status === 'In Progress' ? 'maintenance' : 'ready',
     ]);
     $maintenance = p5c2Maintenance($vehicle, $status);
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('maintenance.transition', $maintenance), ['status' => 'Cancelled'])
         ->assertSuccessful();
     expect($maintenance->fresh()->status)->toBe('Cancelled')
@@ -321,7 +321,7 @@ it('runs dedicated maintenance cancellation', function (string $status) {
 
 it('rejects invalid and terminal maintenance transitions', function (string $current, string $target) {
     $maintenance = p5c2Maintenance(p5c2Vehicle(), $current);
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('maintenance.transition', $maintenance), ['status' => $target])
         ->assertUnprocessable();
     expect($maintenance->fresh()->status)->toBe($current);
@@ -335,7 +335,7 @@ it('retains cleaning when maintenance completes with active sanitation', functio
     $vehicle = p5c2Vehicle(['status' => 'Maintenance', 'readiness_status' => 'maintenance']);
     $maintenance = p5c2Maintenance($vehicle, 'In Progress');
     p5c2Sanitation($vehicle, 'pending');
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('maintenance.transition', $maintenance), ['status' => 'Completed'])
         ->assertSuccessful();
     expect($vehicle->fresh()->status)->toBe('Available')
@@ -344,7 +344,7 @@ it('retains cleaning when maintenance completes with active sanitation', functio
 
 it('creates sanitation as pending and marks the vehicle cleaning', function () {
     $vehicle = p5c2Vehicle();
-    $response = $this->actingAs(p5c2User('fleet_manager'))->postJson(route('sanitation.store'), [
+    $response = $this->actingAs(p5c2User('maintenance'))->postJson(route('sanitation.store'), [
         'vehicle_id' => $vehicle->id,
         'reason' => 'routine_end_of_trip',
         'cleaning_type' => 'routine_cleaning',
@@ -354,7 +354,7 @@ it('creates sanitation as pending and marks the vehicle cleaning', function () {
 });
 
 it('rejects crafted sanitation status on create', function (string $status) {
-    $this->actingAs(p5c2User('fleet_manager'))->postJson(route('sanitation.store'), [
+    $this->actingAs(p5c2User('maintenance'))->postJson(route('sanitation.store'), [
         'vehicle_id' => p5c2Vehicle()->id,
         'reason' => 'routine_end_of_trip',
         'cleaning_type' => 'routine_cleaning',
@@ -364,7 +364,7 @@ it('rejects crafted sanitation status on create', function (string $status) {
 
 it('rejects sanitation lifecycle mutation through generic update', function (string $status) {
     $sanitation = p5c2Sanitation(p5c2Vehicle(['readiness_status' => 'cleaning']), 'pending');
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->putJson(route('sanitation.update', $sanitation), ['status' => $status])
         ->assertUnprocessable()->assertJsonValidationErrors('status');
 })->with(['in_progress', 'completed']);
@@ -372,7 +372,7 @@ it('rejects sanitation lifecycle mutation through generic update', function (str
 it('runs dedicated sanitation start and completion', function () {
     $vehicle = p5c2Vehicle(['readiness_status' => 'cleaning']);
     $sanitation = p5c2Sanitation($vehicle, 'pending');
-    $manager = p5c2User('fleet_manager');
+    $manager = p5c2User('maintenance');
     $this->actingAs($manager)
         ->postJson(route('sanitation.transition', $sanitation), ['status' => 'in_progress'])
         ->assertSuccessful();
@@ -385,7 +385,7 @@ it('runs dedicated sanitation start and completion', function () {
 
 it('does not regress completed sanitation', function () {
     $sanitation = p5c2Sanitation(p5c2Vehicle(), 'completed');
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('sanitation.transition', $sanitation), ['status' => 'in_progress'])
         ->assertUnprocessable();
     expect($sanitation->fresh()->status)->toBe('completed');
@@ -394,7 +394,7 @@ it('does not regress completed sanitation', function () {
 it('does not let sanitation completion override higher restrictions', function (string $vehicleStatus, string $readiness) {
     $vehicle = p5c2Vehicle(['status' => $vehicleStatus, 'readiness_status' => $readiness]);
     $sanitation = p5c2Sanitation($vehicle, 'in_progress');
-    $this->actingAs(p5c2User('fleet_manager'))
+    $this->actingAs(p5c2User('maintenance'))
         ->postJson(route('sanitation.transition', $sanitation), ['status' => 'completed'])
         ->assertSuccessful();
     expect($vehicle->fresh()->readiness_status)->toBe($readiness);

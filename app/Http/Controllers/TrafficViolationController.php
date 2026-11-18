@@ -77,6 +77,7 @@ class TrafficViolationController extends Controller
         $trafficViolation->load($this->relations());
 
         if (! $request->user()->hasPermission('traffic_violations.settlement')
+            && ! $request->user()->hasPermission('traffic_violations.financial.view')
             && ! $request->user()->hasPermission('traffic_violations.review')) {
             $trafficViolation->makeHidden([
                 'fine_amount', 'due_date', 'payment_status', 'payment_status_label',

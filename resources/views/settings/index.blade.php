@@ -4,7 +4,7 @@
 
 @section('content')
 
-        <section class="page-wrapper">
+        <section class="page-wrapper fleet-module-workspace" data-fleet-module="settings" data-fleet-phase="2">
           <div class="vehicle-page settings-page" id="settingsPage">
             <div class="page-header">
               <div>
@@ -16,6 +16,9 @@
                 <p class="settings-last-updated" id="settingsLastSaved">
                   Last saved: —
                 </p>
+                @cannot('settings.update')
+                  <p class="settings-note">Read-only access. System settings cannot be changed from this account.</p>
+                @endcannot
               </div>
             </div>
 
@@ -77,14 +80,17 @@
                   <i class="ph ph-palette" aria-hidden="true"></i>
                   Appearance
                 </button>
+                @can('settings.update')
                 <span class="settings-nav-label">Data management</span>
                 <button type="button" data-settings-section="settingsData">
                   <i class="ph ph-database" aria-hidden="true"></i>
                   Data
                 </button>
+                @endcan
               </nav>
 
-              <form class="settings-main" id="fleetSettingsForm">
+              <form class="settings-main" id="fleetSettingsForm" data-can-update="{{ auth()->user()->can('settings.update') ? 'true' : 'false' }}">
+                <fieldset class="settings-permission-fields" @disabled(! auth()->user()->can('settings.update'))>
                 <!-- General -->
                 <section class="card settings-card" id="settingsGeneral">
                   <div class="card-header">
@@ -771,6 +777,7 @@
                 </section>
 
                 <!-- Data -->
+                @can('settings.update')
                 <section class="card settings-card" id="settingsData">
                   <div class="card-header">
                     <div>
@@ -849,6 +856,8 @@
                     </button>
                   </div>
                 </div>
+                @endcan
+                </fieldset>
               </form>
             </div>
           </div>

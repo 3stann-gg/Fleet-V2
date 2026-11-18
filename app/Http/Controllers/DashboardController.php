@@ -7,6 +7,7 @@ use App\Models\Driver;
 use App\Models\Dispatch;
 use App\Models\Maintenance;
 use App\Models\FleetNotification;
+use App\Models\FleetSetting;
 use App\Models\Reservation;
 use App\Models\SanitationLog;
 use App\Services\VehicleOperationalHealthService;
@@ -851,9 +852,16 @@ class DashboardController extends Controller
 
     public function index(Request $request)
     {
+        $data = $this->buildDashboardData($request);
+        $settings = FleetSetting::query()->latest('id')->first()?->settings;
+        foreach (['dashboardOrganizationName' => 'general.organizationName', 'dashboardFleetUnitName' => 'general.fleetUnitName'] as $key => $setting) {
+            $value = data_get($settings, $setting);
+            $data[$key] = is_string($value) && trim($value) !== '' ? trim($value) : null;
+        }
+
         return view(
             'dashboard.index',
-            $this->buildDashboardData($request)
+            $data
         );
     }
 

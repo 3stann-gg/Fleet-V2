@@ -1125,6 +1125,7 @@ function initNavbarInteractions() {
     initNavbarSearch();
     initNavbarNotifications();
     initNavbarMessages();
+    initFleetShellControls(navbar);
     /*
     |--------------------------------------------------------------------------
     | Global events only once
@@ -1145,9 +1146,76 @@ function initNavbarInteractions() {
     });
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
+            const openPanel = document.querySelector(".navbar-panel.is-open");
+            const trigger = openPanel
+                ? document.querySelector('[aria-controls="' + openPanel.id + '"]')
+                : null;
             closeAllNavbarPanels();
+            trigger?.focus();
         }
     });
+}
+
+function initFleetShellControls(navbar) {
+    if (navbar.dataset.fleetShellInit === "true") {
+        return;
+    }
+    navbar.dataset.fleetShellInit = "true";
+    const input = navbar.querySelector('.search-box input');
+    const toggle = navbar.querySelector('.fleet-search-toggle');
+    function showSearch() {
+        navbar.classList.add('fleet-search-open');
+        toggle?.setAttribute('aria-expanded', 'true');
+        input?.focus();
+    }
+    function hideSearch() {
+        navbar.classList.remove('fleet-search-open');
+        toggle?.setAttribute('aria-expanded', 'false');
+        closeAllNavbarPanels();
+        toggle?.focus();
+    }
+    toggle?.addEventListener('click', showSearch);
+    navbar.querySelector('.fleet-search-close')?.addEventListener('click', hideSearch);
+    document.addEventListener('keydown', (event) => {
+        const editing = event.target instanceof Element
+            && event.target.closest('input, textarea, select, [contenteditable="true"]');
+        if (!event.isComposing && !editing && (event.ctrlKey || event.metaKey)
+            && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+            event.preventDefault();
+            showSearch();
+        }
+        if (event.key === 'Escape' && navbar.classList.contains('fleet-search-open')) {
+            hideSearch();
+        }
+        const trigger = event.target.closest?.('.navbar-right .icon-btn');
+        if (event.key === 'ArrowDown' && trigger?.getAttribute('aria-expanded') === 'true') {
+            const panel = document.getElementById(trigger.getAttribute('aria-controls'));
+            const firstAction = panel?.querySelector('.navbar-panel-item:not(:disabled), a[href], [tabindex="0"]');
+            if (panel) {
+                event.preventDefault();
+                panel.setAttribute('tabindex', '-1');
+                (firstAction || panel).focus();
+            }
+        }
+    });
+    const clock = navbar.querySelector('.fleet-topbar-clock');
+    if (clock) {
+        const options = { timeZone: clock.dataset.timezone };
+        const date = new Intl.DateTimeFormat('en-PH', { ...options, month: 'short', day: '2-digit', year: 'numeric' });
+        const time = new Intl.DateTimeFormat('en-PH', { ...options, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        function renderClock() {
+            const now = new Date();
+            const dateLabel = clock.querySelector('[data-fleet-clock-date]');
+            const timeLabel = clock.querySelector('[data-fleet-clock-time]');
+            const day = date.format(now);
+            if (dateLabel.textContent !== day) {
+                dateLabel.textContent = day;
+            }
+            timeLabel.textContent = time.format(now);
+        }
+        renderClock();
+        window.setInterval(renderClock, 1000);
+    }
 }
 
 /* ==========================================

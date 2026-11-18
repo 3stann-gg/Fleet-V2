@@ -18,6 +18,7 @@ class PreTripChecklistController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('pretrip.complete');
         $validator = Validator::make($request->all(), [
             'dispatch_id' => ['required', 'integer', Rule::exists((new Dispatch)->getTable(), 'id')],
             'result' => ['required', Rule::in(['passed', 'passed_with_remarks', 'failed'])],
@@ -49,14 +50,14 @@ class PreTripChecklistController extends Controller
 
         $this->authorize('completePreTrip', $dispatch);
 
-        if (!$dispatch->reservation) {
+        if (! $dispatch->reservation) {
             return response()->json([
                 'success' => false,
                 'message' => 'This dispatch does not have a reservation.',
             ], 422);
         }
 
-        if (!$dispatch->reservation->vehicle) {
+        if (! $dispatch->reservation->vehicle) {
             return response()->json([
                 'success' => false,
                 'message' => 'Assign a vehicle to the reservation before completing the pre-trip checklist.',

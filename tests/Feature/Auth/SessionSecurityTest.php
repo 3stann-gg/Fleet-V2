@@ -23,6 +23,7 @@ function sessionSecurityLoginCode(User $user): string
 }
 
 test('completed two factor login initializes a non-secret generation and survives first module navigation', function () {
+    $this->freezeTime();
     $user = User::factory()->create(['role' => 'fleet_manager']);
     $code = sessionSecurityLoginCode($user);
     expect(session('fleet_login_id'))->toBeNull();

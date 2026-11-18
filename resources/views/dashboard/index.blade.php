@@ -4,8 +4,8 @@
 
 @section('content')
 
-        <section class="page-wrapper">
-          <div class="dashboard dashboard-page">
+        <section class="page-wrapper dashboard-workspace">
+          <div class="dashboard dashboard-page dashboard-v1">
             <!-- Executive header -->
             <header class="dashboard-header">
               <div class="dashboard-header-main">
@@ -13,76 +13,45 @@
                 <h1>Fleet Dashboard</h1>
                 <p class="dashboard-lead">
                   Current overview of vehicle availability, active dispatches, and
-                  maintenance status for Tala Hospital fleet operations.
+                  maintenance across your hospital fleet.
                 </p>
               </div>
               <div class="dashboard-header-aside">
-                <p class="dashboard-date" id="dashboardDateLabel">
-                  Monday, July 13, 2026
+                <p class="dashboard-date" id="dashboardDateLabel" hidden>
+                  {{ now()->timezone(config('app.timezone'))->format('l, F j, Y') }}
                 </p>
-                <p class="dashboard-identity">Tala Hospital · HIMS Fleet</p>
+                <span class="dashboard-identity-label">Organization</span>
+                <p class="dashboard-identity">{{ $dashboardOrganizationName ?? 'Hospital operations' }}</p>
+                <p class="dashboard-identity-unit">{{ $dashboardFleetUnitName ?? 'Fleet & Transportation' }}</p>
               </div>
             </header>
 
             <!-- Overview banner -->
             <section class="dashboard-banner dashboard-overview-banner" aria-label="Hospital fleet overview">
+              <div class="dashboard-welcome">
+                <p class="dashboard-welcome-eyebrow">Today's operational snapshot</p>
+                <h2>Smarter fleet decisions, better patient support.</h2>
+                <p>Monitor readiness, coordinate transport, and keep hospital operations moving.</p>
+              </div>
               <div class="dashboard-banner-item">
-                <span class="dashboard-banner-label">Facility</span>
-                <strong>Tala Hospital</strong>
+                <span class="dashboard-banner-label">Organization</span>
+                <strong>{{ $dashboardOrganizationName ?? 'Not configured' }}</strong>
               </div>
               <div class="dashboard-banner-item">
                 <span class="dashboard-banner-label">Unit</span>
-                <strong>Fleet &amp; Transportation</strong>
+                <strong>{{ $dashboardFleetUnitName ?? 'Fleet & Transportation' }}</strong>
               </div>
               <div class="dashboard-banner-item">
                 <span class="dashboard-banner-label">Shift focus</span>
                 <strong>Operations monitoring</strong>
               </div>
               <div class="dashboard-banner-item">
-                <span class="dashboard-banner-label">Status</span>
-                <strong class="dashboard-banner-status">Operational</strong>
+                <span class="dashboard-banner-label">Workspace</span>
+                <strong class="dashboard-banner-status">Fleet overview</strong>
               </div>
             </section>
 
-            <!-- Primary KPIs -->
-            <section class="dashboard-banner dashboard-alert-grid" aria-label="Operational checklist alerts">
-              <div class="dashboard-banner-item dashboard-alert-item {{ $failedPreTripChecks > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Failed pre-trip checks</span>
-                <strong id="dashboardFailedPreTripChecks">{{ $failedPreTripChecks }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $activeSanitationRecords > 0 ? 'dashboard-alert-item--info' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Active sanitation</span>
-                <strong id="dashboardActiveSanitationRecords">{{ $activeSanitationRecords }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $maintenanceRequiredPostTripChecks > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Maintenance follow-up</span>
-                <strong id="dashboardMaintenancePostTripChecks">{{ $maintenanceRequiredPostTripChecks }}</strong>
-              </div>
-            </section>
-
-            <section class="dashboard-banner dashboard-alert-grid dashboard-alert-grid--five" aria-label="Compliance and operational health alerts">
-              <div class="dashboard-banner-item dashboard-alert-item {{ $expiredComplianceItems > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Expired compliance</span>
-                <strong id="dashboardExpiredCompliance">{{ $expiredComplianceItems }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $expiringWithinThirtyDays > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Expiring within 30 days</span>
-                <strong id="dashboardExpiringCompliance">{{ $expiringWithinThirtyDays }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $maintenanceDueOrOverdue > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Maintenance due / overdue</span>
-                <strong id="dashboardMaintenanceDue">{{ $maintenanceDueOrOverdue }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $batteryHealthReviewNeeded > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Battery health review</span>
-                <strong id="dashboardBatteryHealthReview">{{ $batteryHealthReviewNeeded }}</strong>
-              </div>
-              <div class="dashboard-banner-item dashboard-alert-item {{ $vehiclesWithOperationalWarnings > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
-                <span class="dashboard-banner-label">Operational warnings</span>
-                <strong id="dashboardOperationalWarnings">{{ $vehiclesWithOperationalWarnings }}</strong>
-              </div>
-            </section>
-
+            <!-- Primary indicators -->
             <section class="dashboard-section" aria-labelledby="kpiSectionTitle">
               <div class="dashboard-section-header">
                 <div>
@@ -113,7 +82,7 @@
                             {{ number_format($readyVehicles) }}
                         </h2>
                         <div class="kpi-meta">
-                            <span class="kpi-trend kpi-trend--steady">Stable</span>
+                            <span class="kpi-trend kpi-trend--steady">Assignment ready</span>
                             <span class="kpi-support">Ready for assignment</span>
                         </div>
                     </div>
@@ -278,7 +247,7 @@
                 </div>
               </div>
 
-              <div class="dashboard-grid">
+              <div class="dashboard-grid dashboard-analytics-grid">
                 <div class="card dashboard-chart analytics-card">
                   <div class="card-header">
                     <div>
@@ -290,12 +259,22 @@
                       <i class="ph ph-caret-down" aria-hidden="true"></i>
                     </button>
                   </div>
+                  @php
+                      $hasWeeklyActivity = $weeklyActivity->contains(fn ($activity) => $activity['total'] > 0);
+                  @endphp
+                  <div class="dashboard-chart-shell" data-empty="{{ $hasWeeklyActivity ? 'false' : 'true' }}">
+                  <div class="dashboard-chart-axis" aria-hidden="true">
+                    <span data-dashboard-axis="max">{{ $weeklyActivityMax }}</span>
+                      <span data-dashboard-axis="mid" @if($weeklyActivityMax <= 1) hidden @endif>{{ $weeklyActivityMax / 2 }}</span>
+                    <span>0</span>
+                  </div>
                   <div
                       class="chart-placeholder"
                       id="dashboardWeeklyChart"
                       role="img"
-                      aria-label="Weekly fleet dispatch activity"
+                      aria-label="{{ $hasWeeklyActivity ? 'Weekly fleet dispatch activity' : 'No fleet activity recorded for this period.' }}"
                   >
+                      @if($hasWeeklyActivity)
                       @foreach ($weeklyActivity as $activity)
 
                           @php
@@ -309,14 +288,25 @@
                                           ) * 100
                                       )
                                   )
-                                  : 3;
+                                  : 0;
                           @endphp
                           <div
                               class="bar"
                               style="--bar-h: {{ $height }}%"
                               title="{{ $activity['day'] }}: {{ $activity['total'] }} dispatches"
-                          ></div>
+                              data-label="{{ $activity['day'] }}: {{ $activity['total'] }} dispatches"
+                              tabindex="0"
+                              role="img"
+                              aria-label="{{ $activity['day'] }}: {{ $activity['total'] }} dispatches"
+                          ><span class="dashboard-bar-value" aria-hidden="true">{{ $activity['total'] > 0 ? $activity['total'] : '' }}</span></div>
                       @endforeach
+                      @else
+                          <div class="dashboard-chart-empty">
+                            <i class="ph ph-chart-bar" aria-hidden="true"></i>
+                            <p>No fleet activity recorded for this period.</p>
+                          </div>
+                      @endif
+                  </div>
                   </div>
 
                   <div class="chart-legend" id="dashboardWeeklyLegend" aria-hidden="true">
@@ -417,6 +407,46 @@
               </div>
             </section>
 
+            <!-- Safety and compliance overview -->
+            <section class="dashboard-banner dashboard-alert-grid" aria-label="Operational checklist alerts">
+              <div class="dashboard-banner-item dashboard-alert-item {{ $failedPreTripChecks > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Failed pre-trip checks</span>
+                <strong id="dashboardFailedPreTripChecks">{{ $failedPreTripChecks }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $activeSanitationRecords > 0 ? 'dashboard-alert-item--info' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Active sanitation</span>
+                <strong id="dashboardActiveSanitationRecords">{{ $activeSanitationRecords }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $maintenanceRequiredPostTripChecks > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Maintenance follow-up</span>
+                <strong id="dashboardMaintenancePostTripChecks">{{ $maintenanceRequiredPostTripChecks }}</strong>
+              </div>
+            </section>
+
+            <section class="dashboard-banner dashboard-alert-grid dashboard-alert-grid--five" aria-label="Compliance and operational health alerts">
+              <div class="dashboard-banner-item dashboard-alert-item {{ $expiredComplianceItems > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Expired compliance</span>
+                <strong id="dashboardExpiredCompliance">{{ $expiredComplianceItems }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $expiringWithinThirtyDays > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Expiring within 30 days</span>
+                <strong id="dashboardExpiringCompliance">{{ $expiringWithinThirtyDays }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $maintenanceDueOrOverdue > 0 ? 'dashboard-alert-item--danger' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Maintenance due / overdue</span>
+                <strong id="dashboardMaintenanceDue">{{ $maintenanceDueOrOverdue }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $batteryHealthReviewNeeded > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Battery health review</span>
+                <strong id="dashboardBatteryHealthReview">{{ $batteryHealthReviewNeeded }}</strong>
+              </div>
+              <div class="dashboard-banner-item dashboard-alert-item {{ $vehiclesWithOperationalWarnings > 0 ? 'dashboard-alert-item--warning' : 'dashboard-alert-item--neutral' }}">
+                <span class="dashboard-banner-label">Operational warnings</span>
+                <strong id="dashboardOperationalWarnings">{{ $vehiclesWithOperationalWarnings }}</strong>
+              </div>
+            </section>
+
+
             <!-- Fleet status -->
             <section class="dashboard-section" aria-labelledby="statusSectionTitle">
               <div class="dashboard-section-header">
@@ -429,7 +459,7 @@
                   </p>
                 </div>
               </div>
-              <div class="dashboard-grid">
+              <div class="dashboard-grid dashboard-status-grid">
                 @if($dashboardPermissions['canSeeFleetStatus'] ?? false)
                 <div class="card analytics-card">
                   <div class="card-header">
@@ -562,7 +592,7 @@
                       <p class="card-subtitle">Service items requiring attention</p>
                     </div>
                   </div>
-                 <div class="maintenance-list" id="dashboardMaintenanceList">
+                 <div class="maintenance-list" id="dashboardMaintenanceList" role="region" aria-label="Maintenance alerts" tabindex="0">
                       @forelse ($maintenanceAlerts as $maintenance)
                           @php
                               $maintenanceDate = $maintenance->maintenance_date;
@@ -639,7 +669,7 @@
                                   <i class="ph-fill {{ $icon }}"></i>
                               </div>
                               <div class="maintenance-body">
-                                  <div class="dispatch-row">
+                                  <div class="maintenance-heading">
                                       <strong>
                                           {{ $maintenance->maintenance_type }}
                                       </strong>
@@ -652,7 +682,7 @@
                                   <small>
                                       {{ $vehicleName }}
                                       @if ($maintenanceDate)
-                                          · {{ $maintenanceDate->format('M d, Y') }}
+                                          <span class="maintenance-date">· {{ $maintenanceDate->format('M d, Y') }}</span>
                                       @endif
                                   </small>
                               </div>
@@ -677,7 +707,7 @@
                     Coverage &amp; activity
                   </h2>
                   <p class="dashboard-section-desc">
-                    Operations map placeholder and recent system activity.
+                    Dispatch coverage, reported GPS positions, and recent system activity.
                   </p>
                 </div>
               </div>

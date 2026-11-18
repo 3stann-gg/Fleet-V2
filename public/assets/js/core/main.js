@@ -365,6 +365,33 @@ function initSidebarCollapsedTooltips() {
 const HIMS_FLEET_THEME_KEY = "himsFleetTheme";
 let systemThemeMediaQuery = null;
 let systemThemeListenerBound = false;
+let themeTransitionTimer = null;
+
+function applyResolvedTheme(resolved, animate = true) {
+    const root = document.documentElement;
+    const previous = root.getAttribute("data-theme");
+    if (previous === resolved) return;
+
+    if (themeTransitionTimer !== null) {
+        clearTimeout(themeTransitionTimer);
+        themeTransitionTimer = null;
+    }
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const shouldAnimate = animate && document.body &&
+        (previous === "light" || previous === "dark") && !reducedMotion;
+
+    root.classList.toggle("fleet-theme-transition", Boolean(shouldAnimate));
+    if (shouldAnimate) {
+        // Register the transition before changing the inherited color tokens.
+        void root.offsetWidth;
+        themeTransitionTimer = setTimeout(() => {
+            root.classList.remove("fleet-theme-transition");
+            themeTransitionTimer = null;
+        }, 350);
+    }
+    root.setAttribute("data-theme", resolved);
+}
 
 function getSystemTheme() {
     try {
@@ -429,7 +456,7 @@ function applyTheme(theme, options = {}) {
     }
 
     const resolved = getResolvedTheme(preference);
-    document.documentElement.setAttribute("data-theme", resolved);
+    applyResolvedTheme(resolved, options.animate !== false);
 
     if (persist) {
         try {
@@ -473,7 +500,7 @@ function initSystemThemeListener() {
     systemThemeMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
         if (getThemePreference() !== "system") return;
-        document.documentElement.setAttribute("data-theme", getSystemTheme());
+        applyResolvedTheme(getSystemTheme());
         syncThemeMenuState();
     };
 
@@ -487,7 +514,7 @@ function initSystemThemeListener() {
 }
 
 function applyEarlyTheme() {
-    applyTheme(getThemePreference(), { persist: false });
+    applyTheme(getThemePreference(), { persist: false, animate: false });
 }
 
 function initThemeControls() {

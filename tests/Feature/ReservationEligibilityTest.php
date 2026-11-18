@@ -11,7 +11,7 @@ use Carbon\Carbon;
 
 function eligibilityUser(): User
 {
-    return User::factory()->create(['role' => 'fleet_manager', 'department' => 'Operations']);
+    return User::factory()->create(['role' => 'dispatcher', 'department' => 'Operations']);
 }
 
 /** @return array{0: Vehicle, 1: Driver} */

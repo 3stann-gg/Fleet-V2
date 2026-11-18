@@ -22,7 +22,7 @@ class ReservationPolicy
         |--------------------------------------------------------------------------
         */
         if (
-            !$user->hasRole('driver', 'department_head')
+            ! $user->hasRole('driver', 'department_head')
             && $user->hasPermission('reservations.view')
         ) {
             return true;
@@ -47,8 +47,8 @@ class ReservationPolicy
         */
         if ($user->hasRole('department_head')) {
             return
-                !empty($user->department) &&
-                !empty($reservation->department) &&
+                ! empty($user->department) &&
+                ! empty($reservation->department) &&
                 $reservation->department === $user->department;
         }
 
@@ -66,6 +66,7 @@ class ReservationPolicy
     {
         return $user->hasPermission('reservations.create');
     }
+
     /*
     |--------------------------------------------------------------------------
     | Update
@@ -93,7 +94,7 @@ class ReservationPolicy
             return
                 $reservation->archived_at === null &&
                 $reservation->status === 'Pending' &&
-                !empty($user->department) &&
+                ! empty($user->department) &&
                 $reservation->department === $user->department;
         }
 
@@ -144,7 +145,7 @@ class ReservationPolicy
         User $user,
         Reservation $reservation
     ): bool {
-        return $user->hasPermission('reservations.manage_all');
+        return $user->hasPermission('reservations.approve');
     }
 
     /*
@@ -158,6 +159,6 @@ class ReservationPolicy
         User $user,
         Reservation $reservation
     ): bool {
-        return $user->hasPermission('reservations.manage_all');
+        return $user->hasPermission('reservations.reject');
     }
 }

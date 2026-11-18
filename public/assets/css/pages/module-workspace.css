@@ -1,0 +1,112 @@
+/* Independently written Fleet module surfaces. The shell and other pages keep their existing presentation. */
+.fleet-module-workspace,
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay {
+  --color-text: var(--fleet-ink);
+  --color-text-primary: var(--fleet-ink);
+  --color-text-secondary: var(--fleet-muted);
+  --color-text-muted: var(--fleet-muted);
+  --color-surface: var(--fleet-surface);
+  --color-surface-muted: var(--fleet-paper);
+  --color-surface-secondary: var(--fleet-paper);
+  --color-surface-hover: var(--fleet-paper);
+  --color-border: var(--fleet-line);
+  --color-primary: var(--fleet-green);
+  --input-bg: var(--fleet-surface);
+  --input-border: var(--fleet-line);
+  --input-text: var(--fleet-ink);
+  --modal-bg: var(--fleet-surface);
+  --card-bg: var(--fleet-surface);
+  --table-header-bg: var(--fleet-paper);
+  --table-row-hover: var(--fleet-paper);
+  font-family: var(--fleet-body);
+  color: var(--fleet-ink);
+}
+.fleet-module-workspace { background: var(--fleet-paper); padding: 24px; }
+.fleet-module-workspace > .vehicle-page { max-width: 1600px; margin: 0 auto; }
+.fleet-module-workspace .page-header { gap: 16px; margin-bottom: 24px; }
+.fleet-module-workspace .page-header h1 { font: 700 28px/1.25 var(--fleet-body); letter-spacing: -.6px; }
+.fleet-module-workspace .page-header p { font-size: 13px; margin-top: 6px; color: var(--fleet-muted); }
+.fleet-module-workspace .stats-grid { margin: 0 0 24px; gap: 16px; }
+.fleet-module-workspace .stat-card { position: relative; min-height: 118px; padding: 18px; border: 1px solid var(--fleet-line); border-radius: 12px; background: var(--fleet-surface); box-shadow: 0 2px 6px #173b2a08; align-items: flex-start; }
+.fleet-module-workspace .stat-card .stat-icon { position: absolute; right: 16px; top: 16px; width: 36px; height: 36px; min-width: 36px; min-height: 36px; border-radius: 50%; font-size: 20px; }
+.fleet-module-workspace .stat-content { display: flex; flex-direction: column; gap: 9px; min-width: 0; width: 100%; }
+.fleet-module-workspace .stat-content p { order: -1; margin: 0; padding-right: 40px; text-transform: uppercase; letter-spacing: .04em; color: var(--fleet-muted); font-size: 12px; font-weight: 600; }
+.fleet-module-workspace .stat-content h3 { font-size: 28px; font-weight: 700; color: var(--fleet-ink); margin: 0; }
+.fleet-module-workspace .toolbar { padding: 14px 16px; margin-bottom: 16px; background: var(--fleet-surface); border: 1px solid var(--fleet-line); border-radius: 12px; gap: 12px; }
+.fleet-module-workspace .toolbar-left { flex: 1 1 600px; min-width: 0; flex-wrap: wrap; gap: 10px; }
+.fleet-module-workspace .toolbar-right { flex: 0 1 auto; width: auto; gap: 8px; }
+.fleet-module-workspace .search-box { flex: 1 1 230px; min-width: 180px; max-width: 380px; height: 38px; min-height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--fleet-line); background: var(--fleet-paper); }
+.fleet-module-workspace .search-box input { width: 100%; min-width: 0; font: 13px var(--fleet-body); color: var(--fleet-ink); background: transparent; }
+.fleet-module-workspace .filter-select { min-height: 38px; height: 38px; padding: 7px 28px 7px 10px; border: 1px solid var(--fleet-line); border-radius: 8px; background-color: var(--fleet-surface); color: var(--fleet-ink); font: 12px var(--fleet-body); max-width: 100%; }
+.fleet-module-workspace .card { padding: 0; border: 1px solid var(--fleet-line); border-radius: 12px; background: var(--fleet-surface); box-shadow: 0 4px 18px #173b2a08; overflow: hidden; }
+.fleet-module-workspace .card-header { padding: 16px 18px; margin: 0; border-bottom: 1px solid var(--fleet-line); background: var(--fleet-surface); gap: 12px; flex-wrap: wrap; }
+.fleet-module-workspace .card-header h3 { font-size: 16px; color: var(--fleet-ink); }
+.fleet-module-workspace .card-subtitle { font-size: 12px; color: var(--fleet-muted); }
+.fleet-module-workspace .table-responsive { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.fleet-module-workspace table { color: var(--fleet-ink); background: var(--fleet-surface); font-size: 13px; margin: 0; }
+.fleet-module-workspace table th { padding: 12px 16px; font: 600 12px/1.4 var(--fleet-body); text-transform: uppercase; letter-spacing: .05em; background: var(--fleet-paper); color: var(--fleet-muted); border-color: var(--fleet-line); }
+.fleet-module-workspace table td { padding: 13px 16px; border-color: var(--fleet-line); color: var(--fleet-ink); vertical-align: middle; }
+.fleet-module-workspace table tr:hover td { background: var(--fleet-paper); }
+.fleet-module-workspace :is(.vehicle-avatar, .driver-avatar) { width: 36px; height: 36px; border-radius: 9px; font-size: 18px; }
+.fleet-module-workspace :is(.vehicle-name, .driver-name, .reservation-number) { font-size: 13px; font-weight: 600; }
+.fleet-module-workspace :is(.status-badge, .priority-badge, .status) { border-radius: 20px; padding: 4px 9px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.fleet-module-workspace .action-buttons { gap: 6px; }
+.fleet-module-workspace .action-btn { width: 32px; height: 32px; min-width: 32px; border-radius: 7px; font-size: 16px; }
+.fleet-module-workspace :is(.btn-primary, .btn-outline, .btn-danger) { min-height: 36px; padding: 8px 12px; border-radius: 8px; font: 600 12px var(--fleet-body); }
+.fleet-module-workspace .btn-primary { background: #15803d; border-color: #15803d; color: #fff; }
+.fleet-module-workspace .btn-outline { background: var(--fleet-surface); border-color: var(--fleet-line); color: var(--fleet-ink); }
+.fleet-module-workspace .table-footer { padding: 13px 18px; font-size: 12px; color: var(--fleet-muted); border-top: 1px solid var(--fleet-line); gap: 12px; flex-wrap: wrap; }
+.fleet-module-workspace .pagination button { border-color: var(--fleet-line); border-radius: 6px; background: var(--fleet-surface); color: var(--fleet-ink); }
+.fleet-module-workspace .pagination button.active { background: #15803d; color: #fff; }
+.fleet-module-workspace .export-menu { background: var(--fleet-surface); color: var(--fleet-ink); border-color: var(--fleet-line); border-radius: 9px; }
+.fleet-module-workspace .export-menu-item { color: var(--fleet-ink); }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay .custom-modal { border-radius: 14px; border-color: var(--fleet-line); background: var(--fleet-surface); box-shadow: 0 24px 64px #0005; }
+.fleet-shell:has(.fleet-module-workspace) .modal-header { padding: 18px 24px; background: var(--fleet-surface); border-color: var(--fleet-line); }
+.fleet-shell:has(.fleet-module-workspace) .modal-header h2 { font: 700 20px var(--fleet-body); }
+.fleet-shell:has(.fleet-module-workspace) .modal-header p { font-size: 13px; margin-top: 5px; }
+.fleet-shell:has(.fleet-module-workspace) .modal-body { padding: 22px 24px; background: var(--fleet-surface); }
+.fleet-shell:has(.fleet-module-workspace) .modal-footer { padding: 14px 24px; border-color: var(--fleet-line); background: var(--fleet-paper); gap: 10px; flex-wrap: wrap; }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { border: 1px solid var(--fleet-line); border-radius: 8px; background-color: var(--fleet-surface); color: var(--fleet-ink); font-family: var(--fleet-body); font-size: 13px; }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay :is(label, .form-label) { font-size: 12px; font-weight: 600; color: var(--fleet-ink); }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay :is(.form-section-heading, .vehicle-form-section-title) { border-color: var(--fleet-line); }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay :is(.btn-primary, .btn-outline, .btn-danger) { border-radius: 8px; font: 600 13px var(--fleet-body); }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay .btn-primary { background: #15803d; border-color: #15803d; color: #fff; }
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay .btn-outline { background: var(--fleet-surface); border-color: var(--fleet-line); color: var(--fleet-ink); }
+.fleet-module-workspace :is(button, a, input, select):focus-visible,
+.fleet-shell:has(.fleet-module-workspace) .modal-overlay :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--fleet-green); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .fleet-module-workspace { padding: 18px 12px; }
+  .fleet-module-workspace .page-header h1 { font-size: 24px; }
+  .fleet-module-workspace .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .fleet-module-workspace .stat-card { padding: 14px; min-height: 114px; }
+  .fleet-module-workspace .toolbar { padding: 12px; }
+  .fleet-module-workspace .toolbar :is(.toolbar-left, .toolbar-right, .search-box, .filter-select) { width: 100%; max-width: none; flex-basis: auto; }
+  .fleet-module-workspace .toolbar :is(button, select, input) { min-height: 44px; }
+  .fleet-module-workspace .action-btn { min-width: 40px; width: 40px; height: 40px; }
+  .fleet-shell:has(.fleet-module-workspace) .modal-overlay { padding: 12px; }
+  .fleet-shell:has(.fleet-module-workspace) .modal-overlay .custom-modal { max-height: calc(100dvh - 24px); }
+  .fleet-shell:has(.fleet-module-workspace) :is(.modal-header, .modal-body, .modal-footer) { padding: 16px; }
+}
+@media (max-width: 359px) { .fleet-module-workspace .stats-grid { grid-template-columns: minmax(0, 1fr); } }
+@media print { .fleet-module-workspace { padding: 0; background: #fff; } .fleet-module-workspace .card { box-shadow: none; } }
+
+/* Phase 2 specialized workspaces keep their visibility and chart sizing contracts. */
+.fleet-module-workspace[data-fleet-phase="2"] :is(.report-chart-card, .cost-chart-card, .settings-card, .profile-card, .audit-filter-panel, .reports-control-panel, .cost-filter-panel, .fuel-comparison-card, .user-management-directory) { border: 1px solid var(--fleet-line); border-radius: 12px; background: var(--fleet-surface); color: var(--fleet-ink); box-shadow: 0 4px 18px #173b2a08; }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.report-chart-card, .cost-chart-card, .settings-card, .profile-card, .audit-filter-panel, .reports-control-panel, .cost-filter-panel) { padding: 18px; }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.report-chart-title, .cost-chart-title) { font-size: 16px; font-weight: 600; color: var(--fleet-ink); }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.tab-btn, .tab-button, .fuel-tab, .settings-nav-button, [role="tab"]) { border-radius: 8px; font-family: var(--fleet-body); font-size: 13px; }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.tab-btn.active, .tab-button.active, [role="tab"][aria-selected="true"]) { color: var(--fleet-green); border-color: var(--fleet-green); background: var(--fleet-paper); }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.settings-section-nav, .profile-summary, .view-summary, .audit-details) { background: var(--fleet-surface); border-color: var(--fleet-line); color: var(--fleet-ink); border-radius: 12px; }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.settings-section-nav button, .profile-section-title, .settings-section-title) { color: var(--fleet-ink); font-family: var(--fleet-body); }
+.fleet-module-workspace[data-fleet-phase="2"] .settings-section-nav button.is-active { color: var(--fleet-green); background: var(--fleet-paper); }
+.fleet-module-workspace[data-fleet-phase="2"] :is(.form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .form-group select, .form-group textarea, .settings-field input:not([type="checkbox"]), .settings-field select) { border-color: var(--fleet-line); background-color: var(--fleet-surface); color: var(--fleet-ink); border-radius: 8px; font-family: var(--fleet-body); }
+.fleet-module-workspace[data-fleet-phase="2"] .card:has(.report-charts-grid) { overflow: visible; }
+.fleet-module-workspace[data-fleet-phase="2"] .card:has(> .form-grid), .fleet-module-workspace[data-fleet-phase="2"] .card:has(> form) { padding: 20px; }
+.fleet-module-workspace[data-fleet-phase="2"] .card:has(.map-container) { overflow: visible; }
+.fleet-module-workspace[data-fleet-phase="2"] .profile-overview-card { padding: 24px; }
+@media (max-width: 767px) {
+  .fleet-shell .fleet-module-workspace[data-fleet-phase="2"] .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fleet-module-workspace[data-fleet-phase="2"] :is(.reports-control-panel, .cost-filter-panel, .audit-filter-panel) { padding: 14px; }
+  .fleet-module-workspace[data-fleet-phase="2"] :is(.settings-layout, .profile-layout) { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 359px) { .fleet-shell .fleet-module-workspace[data-fleet-phase="2"] .stats-grid { grid-template-columns: minmax(0, 1fr); } }

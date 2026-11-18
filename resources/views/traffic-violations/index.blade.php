@@ -12,7 +12,7 @@
 @endphp
 
 @section('content')
-<section class="page-wrapper">
+<section class="page-wrapper fleet-module-workspace" data-fleet-module="traffic-violations" data-fleet-phase="2">
     <div class="vehicle-page traffic-violations-page">
         <div class="page-header">
             <div>

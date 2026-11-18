@@ -15,6 +15,7 @@ use App\Models\RoutePlan;
 use App\Models\TrafficViolation;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Policies\TrafficViolationPolicy;
 use App\Services\DispatchAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -255,7 +256,7 @@ it('still permits a normal non-lifecycle dispatch edit', function () {
 });
 
 it('keeps a newer maintenance transition authoritative over a stale generic edit', function () {
-    $fleetManager = p5c4User();
+    $fleetManager = p5c4User('maintenance');
     $vehicle = p5c4Vehicle();
     $maintenance = p5c4Maintenance($vehicle);
     Maintenance::query()->whereKey($maintenance->id)->update(['status' => 'In Progress']);
@@ -282,7 +283,7 @@ it('still permits a normal non-lifecycle maintenance edit', function () {
     $vehicle = p5c4Vehicle();
     $maintenance = p5c4Maintenance($vehicle);
 
-    $this->actingAs(p5c4User())
+    $this->actingAs(p5c4User('maintenance'))
         ->putJson(route('maintenance.update', $maintenance), p5c4MaintenancePayload($maintenance, [
             'notes' => 'Normal maintenance edit',
         ]))->assertSuccessful();
@@ -336,7 +337,7 @@ it('does not let a stale vehicle edit overwrite workflow-owned readiness', funct
 });
 
 it('does not let a stale reservation edit revert a newer Approved state', function () {
-    $fleetManager = p5c4User();
+    $fleetManager = p5c4User('dispatcher');
     $reservation = p5c4Reservation();
     Reservation::query()->whereKey($reservation->id)->update(['status' => 'Approved']);
 
@@ -354,7 +355,7 @@ it('does not let a stale reservation edit revert a newer Approved state', functi
 });
 
 it('does not let a stale reservation edit reopen a terminal state', function (string $status) {
-    $fleetManager = p5c4User();
+    $fleetManager = p5c4User('dispatcher');
     $reservation = p5c4Reservation();
     Reservation::query()->whereKey($reservation->id)->update(['status' => $status]);
 
@@ -414,6 +415,10 @@ it('does not let a stale traffic violation edit overwrite terminal resolution', 
 });
 
 it('still permits a valid traffic violation review transition', function () {
+    /** Test the retained transition validator independently of the final read-only administrator policy. */
+    $policy = Mockery::mock(TrafficViolationPolicy::class)->makePartial();
+    $policy->shouldReceive('review')->andReturnTrue();
+    app()->instance(TrafficViolationPolicy::class, $policy);
     $trafficViolation = TrafficViolation::factory()->create(['status' => 'reported']);
 
     $this->actingAs(p5c4User())

@@ -126,10 +126,12 @@
         Close
       </button>
 
+      @can('reservations.update')
       <button type="button" class="btn-primary" id="editReservationFromViewBtn">
         <i class="ph ph-pencil-simple" aria-hidden="true"></i>
         Edit Reservation
       </button>
+      @endcan
     </div>
   </div>
 </div>

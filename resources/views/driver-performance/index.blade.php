@@ -3,7 +3,7 @@
 @section('title', 'Driver Performance | HIMS Fleet')
 
 @section('content')
-    <section class="page-wrapper">
+    <section class="page-wrapper fleet-module-workspace" data-fleet-module="driver-performance" data-fleet-phase="2">
         <div
             class="vehicle-page driver-performance-page"
             id="driverPerformancePage"

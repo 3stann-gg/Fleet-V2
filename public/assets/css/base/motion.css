@@ -4,6 +4,68 @@
 
 /* ----- Global interactive defaults ----- */
 
+/* Applied only for a runtime theme change; first paint uses theme-boot.js. */
+@media (prefers-reduced-motion: no-preference) {
+html.fleet-theme-transition,
+html.fleet-theme-transition :is(.fleet-shell, .fleet-auth),
+html.fleet-theme-transition :is(.fleet-shell, .fleet-auth) :is(
+  .app, .main-content, .page-wrapper, .sidebar, .sidebar-panel, .sidebar-header,
+  .sidebar-profile-wrap, .sidebar-profile-menu, .sidebar-profile, .sidebar-profile-toggle,
+  .navbar, .navbar-custom, .search-box, .dashboard-v1, .dashboard-workspace,
+  .dashboard-header-aside, .dashboard-identity, .maintenance-item,
+  .dashboard-panel, .dashboard-kpi, .dashboard-chart-axis, .chart-placeholder,
+  .analytics-card, .card, .card-header, .card-body, .stat-card,
+  .fleet-module-workspace, .toolbar, .table-container, .table-wrapper,
+  .table-footer, .pagination, .export-menu, .dropdown-menu,
+  .navbar-panel, .navbar-panel-header, .navbar-panel-item, .navbar-search-results,
+  .custom-modal, .modal-header, .modal-body, .modal-footer, .login-card,
+  .settings-card, .settings-section-nav, .profile-card, .profile-action-bar, .form-section,
+  table, thead, tbody, tr, th, td, button, a, input, select, textarea,
+  h1, h2, h3, h4, p, span, label, small, strong, i
+) {
+  transition:
+    background-color 300ms ease-in-out,
+    color 300ms ease-in-out,
+    border-color 300ms ease-in-out,
+    box-shadow var(--transition-fast),
+    opacity var(--transition-fast),
+    transform var(--transition-fast) !important;
+}
+
+/* Keep the shell's existing collapse and focused-search geometry transitions. */
+html.fleet-theme-transition .fleet-shell :is(.sidebar, .main-content, .nav-link, .sidebar-profile-toggle, .navbar-center, .navbar-center .search-box) {
+  transition:
+    background-color 300ms ease-in-out,
+    color 300ms ease-in-out,
+    border-color 300ms ease-in-out,
+    width var(--sidebar-transition-duration) var(--sidebar-transition-easing),
+    margin-left var(--sidebar-transition-duration) var(--sidebar-transition-easing),
+    padding var(--sidebar-transition-duration) var(--sidebar-transition-easing),
+    gap var(--sidebar-transition-duration) var(--sidebar-transition-easing),
+    max-width 220ms ease-out,
+    flex-basis 220ms ease-out,
+    transform var(--transition-fast) !important;
+}
+
+/* SVG chart colors may transition; chart coordinates and canvas data do not. */
+html.fleet-theme-transition .fleet-shell :is(.chart-container, .dashboard-chart, .dashboard-weekly-chart) :is(svg, text, line, path, rect, circle) {
+  transition: fill 300ms ease-in-out, stroke 300ms ease-in-out !important;
+}
+}
+
+.fleet-shell :is(.dashboard-kpi, .card, .analytics-card, .stat-card, table tbody td) {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+
+.fleet-shell :is(.navbar-panel-item, .navbar-search-item, .dropdown-item) {
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.fleet-shell :is(.nav-link, .export-menu-item, .dropdown-item, .modal-footer button):focus-visible {
+  outline: var(--focus-outline-width) solid var(--color-primary);
+  outline-offset: var(--focus-outline-offset);
+}
+
 button,
 a,
 input,

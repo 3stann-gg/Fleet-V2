@@ -32,21 +32,21 @@ it('enforces the final permission matrix for :role and :permission', function (
     'fleet manager archives vehicles' => ['fleet_manager', 'vehicles.archive', true],
     'fleet manager creates drivers' => ['fleet_manager', 'drivers.create', true],
     'fleet manager updates drivers' => ['fleet_manager', 'drivers.update', true],
-    'fleet manager manages reservations' => ['fleet_manager', 'reservations.manage_all', true],
-    'fleet manager creates dispatches' => ['fleet_manager', 'dispatch.create', true],
+    'fleet manager cannot generically manage reservations' => ['fleet_manager', 'reservations.manage_all', false],
+    'fleet manager cannot create dispatches' => ['fleet_manager', 'dispatch.create', false],
     'fleet manager compares candidates' => ['fleet_manager', 'dispatch.candidate_comparison.view', true],
-    'fleet manager manages maintenance' => ['fleet_manager', 'maintenance.update', true],
+    'fleet manager cannot manage maintenance' => ['fleet_manager', 'maintenance.update', false],
     'fleet manager views reports' => ['fleet_manager', 'reports.view', true],
     'fleet manager cannot manage users' => ['fleet_manager', 'users.create', false],
     'fleet manager cannot update settings' => ['fleet_manager', 'settings.update', false],
     'it admin views users' => ['it_admin', 'users.view', true],
     'it admin creates users' => ['it_admin', 'users.create', true],
     'it admin assigns roles' => ['it_admin', 'users.assign_role', true],
-    'it admin updates settings' => ['it_admin', 'settings.update', true],
+    'it admin cannot update settings' => ['it_admin', 'settings.update', false],
     'it admin views audit logs' => ['it_admin', 'audit_logs.view', true],
-    'IT Admin creates dispatches' => ['it_admin', 'dispatch.create', true],
-    'IT Admin creates maintenance' => ['it_admin', 'maintenance.create', true],
-    'IT Admin creates fuel records' => ['it_admin', 'fuel.create', true],
+    'IT Admin cannot create dispatches' => ['it_admin', 'dispatch.create', false],
+    'IT Admin cannot create maintenance' => ['it_admin', 'maintenance.create', false],
+    'IT Admin cannot create fuel records' => ['it_admin', 'fuel.create', false],
     'dispatcher views vehicles' => ['dispatcher', 'vehicles.view', true],
     'dispatcher views drivers' => ['dispatcher', 'drivers.view', true],
     'dispatcher manages reservations' => ['dispatcher', 'reservations.manage_all', true],
@@ -154,7 +154,7 @@ it('denies dispatcher access to user administration and role assignment', functi
 it('denies fleet manager settings and account administration', function () {
     $fleetManager = User::factory()->create(['role' => 'fleet_manager']);
 
-    expect(Gate::forUser($fleetManager)->allows('settings.view'))->toBeFalse()
+    expect(Gate::forUser($fleetManager)->allows('settings.view'))->toBeTrue()
         ->and(Gate::forUser($fleetManager)->allows('users.view'))->toBeFalse();
 });
 
@@ -326,10 +326,10 @@ it('denies finance direct access to candidate comparison', function () {
         ->assertForbidden();
 });
 
-it('validates IT Admin operational mutations instead of treating the role as read only', function () {
+it('rejects IT Admin operational mutations before validating their payload', function () {
     $itAdmin = User::factory()->create(['role' => 'it_admin']);
 
     $this->actingAs($itAdmin)
         ->postJson(route('vehicles.store'), [])
-        ->assertUnprocessable();
+        ->assertForbidden();
 });

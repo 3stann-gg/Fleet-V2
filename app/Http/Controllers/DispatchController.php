@@ -2280,6 +2280,7 @@ class DispatchController extends Controller
         DispatchReassignment $reassignment,
         DispatchAssignmentService $assignmentService,
     ) {
+        $this->authorize('approveReassignment', $reassignment->dispatch);
         $request->validate([
             'new_vehicle_id' => [
                 'required',

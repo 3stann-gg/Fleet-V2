@@ -4,7 +4,7 @@
 
 @section('content')
 
-        <section class="page-wrapper">
+        <section class="page-wrapper fleet-module-workspace" data-fleet-module="reports" data-fleet-phase="2">
           <div class="vehicle-page reports-page" id="reportsPage">
             <div class="page-header">
               <div>

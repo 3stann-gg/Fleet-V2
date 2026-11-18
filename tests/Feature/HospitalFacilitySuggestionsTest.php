@@ -4,7 +4,7 @@ use App\Models\HospitalFacility;
 use App\Models\Reservation;
 use App\Models\User;
 
-function facilitySuggestionUser(string $role = 'fleet_manager'): User
+function facilitySuggestionUser(string $role = 'dispatcher'): User
 {
     return User::factory()->create([
         'role' => $role,

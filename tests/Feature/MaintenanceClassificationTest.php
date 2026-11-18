@@ -80,7 +80,7 @@ beforeEach(function () {
 
 it('creates and classifies scheduled Preventive Maintenance', function () {
     $vehicle = maintenanceClassificationVehicle();
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), maintenanceClassificationPayload($vehicle))
@@ -138,7 +138,7 @@ it('consistently represents services without a defined category mapping', functi
 ]);
 
 it('rejects an unconfigured maintenance service type', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
 
     $this->actingAs($manager)
         ->postJson(route('maintenance.store'), maintenanceClassificationPayload(
@@ -150,7 +150,7 @@ it('rejects an unconfigured maintenance service type', function () {
 });
 
 it('rejects a new next service due date that does not follow the current maintenance date', function (int $dayOffset) {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceDate = now()->addDays(7)->startOfDay();
 
     $this->actingAs($manager)
@@ -169,7 +169,7 @@ it('rejects a new next service due date that does not follow the current mainten
 ]);
 
 it('accepts an optional next service due date after the current maintenance date', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceDate = now()->addDays(7)->startOfDay();
     $nextSchedule = $maintenanceDate->copy()->addMonth();
 
@@ -186,7 +186,7 @@ it('accepts an optional next service due date after the current maintenance date
 });
 
 it('requires a newly supplied next service due date to follow the recorded completion date', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceDate = now()->addDays(3)->startOfDay();
     $completionDate = $maintenanceDate->copy()->addDay();
 
@@ -204,7 +204,7 @@ it('requires a newly supplied next service due date to follow the recorded compl
 });
 
 it('rejects an invalid changed next service date without modifying the record', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle(), [
         'maintenance_date' => now()->addDays(5)->toDateString(),
         'next_schedule' => now()->addDays(20)->toDateString(),
@@ -227,7 +227,7 @@ it('rejects an invalid changed next service date without modifying the record', 
 });
 
 it('allows an unchanged legacy next service date during an unrelated edit', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle(), [
         'maintenance_date' => now()->addDays(5)->toDateString(),
         'next_schedule' => now()->addDays(4)->toDateString(),
@@ -250,7 +250,7 @@ it('allows an unchanged legacy next service date during an unrelated edit', func
 });
 
 it('keeps next service scheduling optional when an existing date is cleared', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle(), [
         'maintenance_date' => now()->addDays(5)->toDateString(),
         'next_schedule' => now()->addDays(20)->toDateString(),
@@ -270,7 +270,7 @@ it('keeps next service scheduling optional when an existing date is cleared', fu
 });
 
 it('does not apply new chronology validation to a status-only lifecycle transition', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $vehicle = maintenanceClassificationVehicle();
     $maintenance = maintenanceClassificationRecord($vehicle, [
         'maintenance_date' => now()->toDateString(),
@@ -289,7 +289,7 @@ it('does not apply new chronology validation to a status-only lifecycle transiti
 });
 
 it('requires a changed completed-record next service date to follow its completion date', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenanceDate = now()->addDay()->startOfDay();
     $completionDate = $maintenanceDate->copy()->addDay();
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle(), [
@@ -313,7 +313,7 @@ it('requires a changed completed-record next service date to follow its completi
 });
 
 it('does not allow classification data to bypass lifecycle transitions', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle());
 
     $this->actingAs($manager)
@@ -494,7 +494,7 @@ it('safely represents an incomplete completed history record', function () {
 });
 
 it('exposes category due basis and neutral age context through the Maintenance API', function () {
-    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $manager = User::factory()->create(['role' => 'maintenance']);
     $maintenance = maintenanceClassificationRecord(maintenanceClassificationVehicle([
         'purchase_date' => now()->subYears(10)->toDateString(),
         'current_odometer' => 150000,

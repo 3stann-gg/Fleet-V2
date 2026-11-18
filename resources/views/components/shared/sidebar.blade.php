@@ -169,7 +169,7 @@
 
 <aside
     id="sidebar"
-    class="sidebar"
+    class="sidebar sidebar-v1"
 >
     <div class="sidebar-panel">
 
@@ -230,7 +230,8 @@
         {{-- ==========================================
              NAVIGATION
         ========================================== --}}
-        <nav class="sidebar-nav">
+        <nav class="sidebar-nav" aria-label="Main navigation">
+            <p class="sidebar-workspace-label">Workspace</p>
 
             {{-- MAIN MENU --}}
             @if($canDashboard)
