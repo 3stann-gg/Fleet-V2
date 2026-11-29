@@ -25,6 +25,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('supplier-pickups', fn (): Limit => Limit::perMinute(60)->by('hims-supplier-pickups'));
+
         RateLimiter::for('route-traffic', function (Request $request): array {
             abort_unless($request->user(), 401);
 

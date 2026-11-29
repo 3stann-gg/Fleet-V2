@@ -28,3 +28,7 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+# Ignore private environment configurations
+.env.*
+!.env.example
+!.env.mysql-concurrency.example

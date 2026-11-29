@@ -1,8 +1,16 @@
 <?php
 
+use App\Services\SupplierPickupPoller;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Schedule::command('log2:supplier-pickups:poll')
+    ->cron(config('services.log2.supplier_pickups.poll_interval_seconds') === 120 ? '1-59/2 * * * *' : '* * * * *')
+    ->timezone('UTC')
+    ->when(SupplierPickupPoller::due(...))
+    ->onOneServer();

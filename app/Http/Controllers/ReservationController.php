@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\Driver;
 use App\Models\FleetNotification;
-use App\Models\FleetSetting;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
 use App\Models\Shipment;
@@ -13,6 +12,8 @@ use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
 use App\Services\ReservationAssignmentEligibilityService;
+use App\Services\ReservationNumberAllocator;
+use App\Services\ReservationSettings;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,41 +27,13 @@ class ReservationController extends Controller
 
     public function __construct(
         private ReservationAssignmentEligibilityService $assignmentEligibility,
+        private ReservationNumberAllocator $reservationNumbers,
+        private ReservationSettings $reservationSettings,
     ) {}
 
     private function getReservationSettings(): array
     {
-        $record = FleetSetting::query()
-            ->latest('id')
-            ->first();
-        $settings = $record?->settings ?? [];
-        $reservationSettings =
-            $settings['reservations'] ?? [];
-
-        return [
-            'requireApproval' => $reservationSettings['requireApproval'] ?? true,
-            'allowSameDay' => $reservationSettings['allowSameDay'] ?? true,
-            'maxAdvanceDays' => max(
-                1,
-                min(
-                    365,
-                    (int) (
-                        $reservationSettings['maxAdvanceDays']
-                        ?? 30
-                    )
-                )
-            ),
-            'defaultDurationHours' => max(
-                1,
-                min(
-                    72,
-                    (int) (
-                        $reservationSettings['defaultDurationHours']
-                        ?? 2
-                    )
-                )
-            ),
-        ];
+        return $this->reservationSettings->current();
     }
 
     /** @return array{priority: string, schedule_date: string, schedule_time: string, status: string} */
@@ -438,6 +411,13 @@ class ReservationController extends Controller
     {
         $this->authorize('create', Reservation::class);
 
+        if (! $this->reservationNumbers->storageReady()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Reservation creation is temporarily unavailable. Please try again later.',
+            ], 503);
+        }
+
         $reservationSettings =
             $this->getReservationSettings();
         $isEmergencyRequest = Reservation::isEmergencyRequestType(
@@ -449,20 +429,8 @@ class ReservationController extends Controller
         if ($isEmergencyRequest) {
             $request->merge($emergencyValues);
         }
-        $minimumDate =
-            $isEmergencyRequest
-            ? now()->toDateString()
-            : (
-                $reservationSettings['allowSameDay']
-                    ? now()->toDateString()
-                    : now()->addDay()->toDateString()
-            );
-        $maximumDate =
-            now()
-                ->addDays(
-                    $reservationSettings['maxAdvanceDays']
-                )
-                ->toDateString();
+        ['minimum' => $minimumDate, 'maximum' => $maximumDate] =
+            $this->reservationSettings->scheduleDateRange($reservationSettings, $isEmergencyRequest);
 
         $validator = Validator::make(
             $request->all(),
@@ -745,14 +713,12 @@ class ReservationController extends Controller
                         ? 'Pending'
                         : 'Approved';
             }
-            $validated['reservation_number'] =
-                $validated['reservation_number']
-                    ?? $this->generateReservationNumber();
-
             $reservation = DB::transaction(function () use (
                 $validated,
                 $reservationSettings,
             ): Reservation {
+                $validated['reservation_number'] = $this->reservationNumbers->allocate($validated['reservation_number'] ?? null);
+
                 $this->validateVehicleAndDriverAvailability(
                     $validated['vehicle_id'] ?? null,
                     $validated['driver_id'] ?? null,
@@ -771,7 +737,7 @@ class ReservationController extends Controller
                 );
 
                 return $reservation;
-            });
+            }, 3);
 
             $reservation->load([
                 'vehicle',
@@ -2238,45 +2204,13 @@ class ReservationController extends Controller
         );
     }
 
-    private function generateReservationNumber(): string
-    {
-        $year = now()->format('Y');
-        $month = now()->format('m');
-        $prefix = "RES-{$year}-{$month}";
-        $latestReservation = Reservation::query()
-            ->where(
-                'reservation_number',
-                'like',
-                $prefix.'%'
-            )
-            ->orderByDesc('id')
-            ->first();
-
-        if (! $latestReservation) {
-            $nextSequence = 1;
-        } else {
-            $lastSequence = (int) substr(
-                $latestReservation->reservation_number,
-                -3
-            );
-            $nextSequence = $lastSequence + 1;
-        }
-
-        return $prefix.str_pad(
-            $nextSequence,
-            3,
-            '0',
-            STR_PAD_LEFT
-        );
-    }
-
     public function nextNumber()
     {
         $this->authorize('create', Reservation::class);
 
         return response()->json([
             'success' => true,
-            'reservation_number' => $this->generateReservationNumber(),
+            'reservation_number' => $this->reservationNumbers->preview(),
         ]);
     }
 
