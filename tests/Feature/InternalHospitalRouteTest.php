@@ -337,9 +337,12 @@ it('requires real human input, rejects stale revisions and rolls back on audit f
         ->assertUnprocessable()->assertJsonValidationErrors(['estimated_distance', 'measurement_method', 'verification_notes', 'same_campus_confirmed']);
     $this->postJson($url, [...$payload, 'expected_estimate_revision' => 5])->assertConflict();
     AuditLog::creating(fn (AuditLog $log) => $log->action === 'Attested Internal Estimate' ? false : null);
-    $this->postJson($url, $payload)->assertUnprocessable();
-    expect($route->refresh()->estimate_revision)->toBe(0)->and($route->estimated_distance)->toBeNull();
+    $this->postJson($url, $payload)->assertInternalServerError()
+        ->assertJsonPath('message', 'The manual estimate could not be saved.');
+    expect($route->refresh()->estimate_revision)->toBe(0)
+        ->and($route->estimated_distance)->toBeNull()->and($route->estimated_time)->toBeNull();
     $this->assertDatabaseCount('route_estimate_provenances', 0)->assertDatabaseCount('internal_route_estimate_attestations', 0);
+    $this->assertDatabaseMissing('audit_logs', ['action' => 'Attested Internal Estimate', 'auditable_id' => $route->id]);
 });
 
 it('invalidates a manual attestation when saved stop evidence changes', function () {

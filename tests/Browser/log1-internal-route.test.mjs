@@ -184,7 +184,7 @@ function assertNoLocationRequests(requests, origin) {
     assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
 }
 
-test("Chrome protects internal routes across failed refresh and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
+test("Chrome protects internal routes, submits an attestation, and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
     const parent = await realpath(path.join(project, "storage/framework/testing"));
     const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
     let chromeProcess;
@@ -272,6 +272,33 @@ test("Chrome protects internal routes across failed refresh and dispatches a pat
         routeListUnavailable = false;
         console.log(devtools.version + " | Internal Optimize disabled and an internal route save survived a failed list refresh with zero public location requests");
 
+        await dispatcher.click(row + " .edit-route");
+        await dispatcher.wait('document.querySelector("#routeFormModal.show") && !document.querySelector("#internalRouteEstimate").hidden',
+            "attestation form on a Planned route");
+        const revision = await dispatcher.evaluate("routeObservedEstimateRevision");
+        await dispatcher.fill("#internalRouteDistance", "1e-1");
+        await dispatcher.fill("#internalRouteMinutes", "7");
+        await dispatcher.fill("#internalRouteMethod", "on_site_measurement");
+        await dispatcher.fill("#internalRouteNotes", "Synthetic measured distance along the internal corridor.");
+        await dispatcher.click("#internalRouteSameCampus");
+        const routeWrites = dispatcher.requests.length;
+        await dispatcher.click("#saveRouteBtn");
+        await dispatcher.wait('document.querySelector("#internalRouteEstimateFeedback").textContent.includes("Use Save and attest estimate")',
+            "measurement save guidance");
+        assert.equal(await dispatcher.evaluate('document.querySelector("#internalRouteDistance").value'), "1e-1");
+        assert.equal(dispatcher.requests.slice(routeWrites).filter(request => request.method !== "GET" &&
+            request.url.pathname.startsWith("/route-planning/")).length, 0);
+
+        await dispatcher.click("#saveInternalRouteEstimate");
+        const attested = await waitFor(() => dispatcher.requests.slice(routeWrites).find(request => request.method === "POST" &&
+            request.url.pathname === "/route-planning/" + routes.OPTIMIZE.route + "/internal-estimate" && request.status !== null), "attestation response");
+        assert.equal(attested.status, 200);
+        await dispatcher.wait('document.querySelector("#internalRouteEstimateFeedback").textContent.includes("saved and attested")',
+            "attestation success feedback");
+        assert.equal(await dispatcher.evaluate("routeObservedEstimateRevision"), revision + 1);
+        assertNoLocationRequests(dispatcher.requests.slice(routeWrites), origin);
+        console.log("Save and attest estimate HTTP 200 | Planned route kept its status and advanced its estimate revision");
+
         await dispatcher.navigate("/dispatch");
         assert.equal(await dispatcher.dispatch(routes.INVALID.reservation), 422);
         await dispatcher.click("#createDispatchBtn");
@@ -290,7 +317,12 @@ test("Chrome protects internal routes across failed refresh and dispatches a pat
         const manager = await devtools.newPage(origin);
         await login(manager, accounts.fleet_manager, mailLog);
         assert.equal(await manager.dispatch(routes.DISPATCH.reservation), 403);
-        assert.deepEqual(await php("verify"), { dispatches: [{ reservation_id: routes.DISPATCH.reservation, trip_status: "Pending" }], patientName: null });
+        assert.deepEqual(await php("verify"), {
+            dispatches: [{ reservation_id: routes.DISPATCH.reservation, trip_status: "Pending" }],
+            patientName: null,
+            measurement: { status: "Planned", distance: "0.10", minutes: 7, revision: revision + 1,
+                provenanceLinked: true, attestations: 1, audits: 1 },
+        });
         console.log("Save Dispatch HTTP 201 | Invalid current evidence HTTP 422 | Unauthorized HTTP 403 | Exactly one Pending row and no patient name");
     } finally {
         devtools.socket?.close();

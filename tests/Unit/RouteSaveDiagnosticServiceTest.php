@@ -55,6 +55,17 @@ it('correlates retry recovery and terminal failure without trusting client heade
         ->and(json_encode($events))->not->toContain('private', 'HTTP_', 'exception');
 });
 
+it('identifies attestation failures without logging the measurement or exception', function (): void {
+    Log::spy();
+    RouteSaveDiagnosticService::failed('internal_attestation', new RuntimeException('Synthetic private measurement'));
+    Log::shouldHaveReceived('log')->once()->withArgs(function (string $level, string $event, array $context): bool {
+        expect($context)->toMatchArray(['operation' => 'internal_attestation', 'category' => 'operation_failure'])
+            ->and(json_encode($context))->not->toContain('private measurement');
+
+        return $level === 'warning' && $event === 'fleet.route_save.failed';
+    });
+});
+
 it('contains log transport failures without throwing or reporting raw exceptions', function (): void {
     Log::shouldReceive('log')->times(3)->andThrow(new RuntimeException('private transport credentials'));
     RouteSaveDiagnosticService::retryScheduled(1);

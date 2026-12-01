@@ -16,7 +16,7 @@ final class RouteSaveDiagnosticService
     public static function failed(string $operation, Throwable $exception): void
     {
         self::write('warning', 'fleet.route_save.failed', [
-            'operation' => in_array($operation, ['create', 'update', 'transition', 'archive', 'restore', 'duplicate'], true) ? $operation : 'unknown',
+            'operation' => in_array($operation, ['create', 'update', 'transition', 'archive', 'restore', 'duplicate', 'internal_attestation'], true) ? $operation : 'unknown',
             'outcome' => 'failed',
         ], $exception);
     }

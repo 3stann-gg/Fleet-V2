@@ -94,9 +94,25 @@ if (PHP_SAPI === 'cli-server') {
 }
 
 if (($argv[1] ?? '') === 'verify') {
+    $estimated = RoutePlan::where('route_number', 'SYN-BROWSER-OPTIMIZE')->firstOrFail();
+    $attestations = DB::table('internal_route_estimate_attestations')->where('route_plan_id', $estimated->id)->get();
+    $provenance = DB::table('route_estimate_provenances')->where('route_plan_id', $estimated->id)->where('current_marker', 1)->first();
     echo json_encode([
         'dispatches' => DB::table('dispatch')->get(['reservation_id', 'trip_status']),
         'patientName' => Reservation::where('reservation_number', 'SYN-BROWSER-DISPATCH')->value('patient_name'),
+        'measurement' => [
+            'status' => $estimated->status,
+            'distance' => $estimated->estimated_distance,
+            'minutes' => $estimated->estimated_time,
+            'revision' => $estimated->estimate_revision,
+            'provenanceLinked' => $provenance?->calculation_mode === 'manual'
+                && (int) $provenance->saved_route_revision === $estimated->estimate_revision
+                && (int) $attestations->first()?->route_estimate_provenance_id === (int) $provenance->id
+                && (int) $attestations->first()?->estimate_revision === $estimated->estimate_revision,
+            'attestations' => $attestations->count(),
+            'audits' => DB::table('audit_logs')->where('auditable_type', RoutePlan::class)
+                ->where('auditable_id', $estimated->id)->where('action', 'Attested Internal Estimate')->count(),
+        ],
     ], JSON_THROW_ON_ERROR);
 
     return;

@@ -341,9 +341,16 @@ async function saveInternalRouteEstimate() {
     const button = document.getElementById("saveInternalRouteEstimate");
     const feedback = document.getElementById("internalRouteEstimateFeedback");
     const field = id => document.getElementById(id);
-    if (!button || button.disabled || !feedback || routeSaveOperation || !canUpdateRoute()
-        || !routeEditingId || routeInternalContext?.attestation_available !== true
-        || !Number.isSafeInteger(routeObservedEstimateRevision)) return;
+    if (!button || button.disabled || !feedback) return;
+    if (routeSaveOperation) {
+        feedback.textContent = "Wait for the current route save before attesting.";
+        return;
+    }
+    if (!canUpdateRoute() || !routeEditingId || routeInternalContext?.attestation_available !== true
+        || !Number.isSafeInteger(routeObservedEstimateRevision) || !routeInternalContext.review_snapshot) {
+        feedback.textContent = "Reopen an eligible route from a Dispatcher account before attesting.";
+        return;
+    }
 
     const distance = field("internalRouteDistance");
     const time = field("internalRouteMinutes");
@@ -363,19 +370,41 @@ async function saveInternalRouteEstimate() {
         const route = await attestInternalRouteEstimateApi(routeEditingId, {
             expected_estimate_revision: routeObservedEstimateRevision,
             review_snapshot: routeInternalContext.review_snapshot,
-            estimated_distance: distance.value,
-            estimated_time: time.value,
+            estimated_distance: distance.valueAsNumber.toFixed(2),
+            estimated_time: time.valueAsNumber,
             measurement_method: method,
             verification_notes: notes,
             same_campus_confirmed: sameCampus,
         });
         if (generation !== routeFormGeneration) return;
         await openRouteFormModal("edit", route);
-        window.showToast?.("Internal route estimate saved and attested.", "success");
+        if (routeFormGeneration === generation + 1 && routeEditingId === route.id) {
+            feedback.textContent = "Internal route estimate saved and attested.";
+            window.showToast?.(feedback.textContent, "success");
+        }
     } catch (error) {
-        if (generation === routeFormGeneration) feedback.textContent = error.message || "Could not attest the estimate.";
+        if (generation === routeFormGeneration) {
+            feedback.textContent = internalEstimateErrorMessage(error);
+        }
     } finally {
         if (generation === routeFormGeneration) button.disabled = false;
+    }
+}
+
+function internalEstimateErrorMessage(error) {
+    switch (error.status) {
+        case 403:
+            return "Only an authorized Dispatcher can attest this estimate.";
+        case 409:
+            return "The reviewed route changed. Reopen it and review the route before attesting again.";
+        case 422:
+            return Object.values(error.errors ?? {}).flat().find(message => typeof message === "string" && message.trim())
+                || "Check the manual estimate fields and try again.";
+        case 401:
+        case 419:
+            return "Your session needs refreshing. Sign in again before attesting.";
+        default:
+            return "Could not confirm the estimate was saved. Reopen the route to check before retrying.";
     }
 }
 
@@ -2508,6 +2537,14 @@ function closeDeleteRouteModal() {
 }
 */ 
 async function saveRouteFromForm() {
+    const estimateForm = document.getElementById("internalRouteEstimateForm");
+    if (routeInternalContext?.attestation_available === true && Array.from(estimateForm?.elements ?? []).some(field =>
+        field.tagName !== "BUTTON" && (field.type === "checkbox" ? field.checked : field.value?.trim() || field.validity?.badInput))) {
+        const message = "Use Save and attest estimate to save the entered measurement. Clear those fields to save route changes first.";
+        document.getElementById("internalRouteEstimateFeedback").textContent = message;
+        window.showToast?.(message, "warning");
+        return;
+    }
     if (routeOptimizationModeNeedsCalculation && !internalRouteOptimizationBlocker()) {
         window.showToast?.("Optimization mode changed. Run Optimize before saving.", "warning");
         return;
