@@ -2,15 +2,20 @@
 
 use App\Http\Middleware\FleetModuleAccess;
 use App\Http\Middleware\FleetModuleAction;
+use App\Http\Middleware\FleetSessionSecurity;
 use App\Http\Middleware\PreventBackHistory;
+use App\Support\Log1IntegrationResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
@@ -37,12 +42,36 @@ return Application::configure(basePath: dirname(__DIR__))
             'fleet.module' => FleetModuleAccess::class,
             'fleet.action' => FleetModuleAction::class,
             'prevent.back.history' => PreventBackHistory::class,
-            'session.security' => \App\Http\Middleware\FleetSessionSecurity::class,
+            'session.security' => FleetSessionSecurity::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->report(function (Throwable $failure): ?bool {
+            if (! app()->bound('request') || ! request()->routeIs('integrations.log1.transport-status')) {
+                return null;
+            }
+
+            Log::error('LOG 1 integration request failed', [
+                'request_id' => Log1IntegrationResponse::requestId(request()),
+                'exception_type' => $failure::class,
+            ]);
+
+            return false;
+        });
+
+        $exceptions->render(function (Throwable $failure, Request $request): ?Response {
+            if (! $request->routeIs('integrations.log1.transport-status')) {
+                return null;
+            }
+
+            return Log1IntegrationResponse::prepare(
+                Log1IntegrationResponse::error($request, 503, 'SERVICE_UNAVAILABLE', 'Integration is temporarily unavailable.'),
+                Log1IntegrationResponse::requestId($request),
+            );
+        });
     })
     ->create();

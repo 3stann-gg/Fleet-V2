@@ -4,6 +4,9 @@
 
 @section('content')
 
+        @php($canPreviewLog1Deliveries = config('services.log1.enabled') && Gate::allows('reservations.log1_deliveries.view'))
+        @php($canPreviewSupplierPickups = config('services.log2.supplier_pickups.enabled') && Gate::allows('reservations.supplier_pickups.view'))
+
         <section class="page-wrapper fleet-module-workspace" data-fleet-module="reservations">
           <div class="vehicle-page reservation-page">
             <!-- Header -->
@@ -17,17 +20,37 @@
                 </p>
               </div>
 
-              @if($reservationPermissions['canCreate'] ?? false)
-                  <button
-                      type="button"
-                      id="addReservationBtn"
-                      class="btn-primary"
-                  >
-                      <i class="ph ph-plus" aria-hidden="true"></i>
-                      Request Reservation
-                  </button>
+              @if(($reservationPermissions['canCreate'] ?? false) || $canPreviewLog1Deliveries || $canPreviewSupplierPickups)
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  @if($canPreviewLog1Deliveries)
+                    <a href="{{ route('reservation.log1-deliveries.index') }}" class="btn-outline text-decoration-none" data-log1-navigation>
+                        <i class="ph ph-package" aria-hidden="true"></i>
+                        LOG 1 Delivery Preview
+                    </a>
+                  @endif
+                  @if($canPreviewSupplierPickups)
+                    <a href="{{ route('reservation.supplier-pickups.index', absolute: false) }}" class="btn-outline text-decoration-none">
+                        <i class="ph ph-truck" aria-hidden="true"></i>
+                        Supplier Pickup Preview
+                    </a>
+                  @endif
+                  @if($reservationPermissions['canCreate'] ?? false)
+                    <button
+                        type="button"
+                        id="addReservationBtn"
+                        class="btn-primary"
+                    >
+                        <i class="ph ph-plus" aria-hidden="true"></i>
+                        Request Reservation
+                    </button>
+                  @endif
+                </div>
               @endif
             </div>
+
+            @if($canPreviewLog1Deliveries)
+              <div role="status" data-log1-loading></div>
+            @endif
 
             <!-- Reservation Statistics -->
             <div class="stats-grid">
@@ -382,6 +405,10 @@
 
     <!-- Main JS -->
     @push('scripts')
+
+    @if($canPreviewLog1Deliveries)
+      <script src="{{ asset('assets/js/reservation/log1-delivery-preview.js') }}"></script>
+    @endif
   
     <script src="{{ asset('assets/js/components/dropdown.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-modal.js') }}"></script>

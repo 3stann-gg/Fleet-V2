@@ -229,6 +229,11 @@ function initViewReservationModal() {
             closeReservationModal(modal);
         }
     });
+
+    const linkedReservationId = new URLSearchParams(window.location.search).get("view_reservation");
+    if (linkedReservationId && /^[1-9][0-9]*$/.test(linkedReservationId)) {
+        openViewReservation(linkedReservationId);
+    }
 }
 
 document.addEventListener("DOMContentLoaded", () => {

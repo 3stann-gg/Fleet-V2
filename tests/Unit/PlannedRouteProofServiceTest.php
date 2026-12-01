@@ -148,6 +148,12 @@ it('loads strict disabled gate defaults and documents only disabled example valu
     expect(app(PlannedRouteProofService::class)->capabilities())->toBe([
         'calculation' => false, 'issuance' => false, 'apply' => false, 'save' => false,
     ])->and(app('db')->getConnections())->toBe([]);
+    expect(config('services.route_estimates.provenance_recording_enabled'))->toBeFalse()
+        ->and(config('services.log1.enabled'))->toBeFalse()
+        ->and(config('database.default'))->toBe('sqlite')
+        ->and(config('database.connections.sqlite.database'))->toBe(':memory:')
+        ->and(app()->configurationIsCached())->toBeFalse()
+        ->and(app()->routesAreCached())->toBeFalse();
 });
 
 it('rejects altered protected proof metadata and refuses legacy proofs', function (string $field, mixed $value): void {

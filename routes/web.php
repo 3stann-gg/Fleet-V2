@@ -31,6 +31,8 @@ use App\Http\Controllers\PostTripChecklistController;
 use App\Http\Controllers\SanitationLogController;
 use App\Http\Controllers\SecureReportExportController;
 use App\Http\Controllers\TrafficViolationController;
+use App\Http\Controllers\Log1DeliveryPreviewController;
+use App\Http\Controllers\SupplierPickupPreviewController;
 
 /*
 |--------------------------------------------------------------------------
@@ -273,6 +275,25 @@ Route::middleware([
     |--------------------------------------------------------------------------
     */
     Route::middleware('fleet.module:reservations')->group(function () {
+
+        Route::get('/reservation/supplier-pickups', SupplierPickupPreviewController::class)
+            ->middleware(['can:reservations.supplier_pickups.view', 'throttle:supplier-pickups'])
+            ->name('reservation.supplier-pickups.index');
+
+        Route::get('/reservation/supplier-pickups/{asn}', [SupplierPickupPreviewController::class, 'show'])
+            ->middleware(['can:reservations.supplier_pickups.view', 'throttle:supplier-pickups'])
+            ->name('reservation.supplier-pickups.show');
+
+        Route::prefix('reservation/log1-deliveries')
+            ->name('reservation.log1-deliveries.')
+            ->middleware('can:reservations.log1_deliveries.view')
+            ->group(function () {
+                Route::get('/', [Log1DeliveryPreviewController::class, 'index'])->name('index');
+                Route::get('/{deliveryId}', [Log1DeliveryPreviewController::class, 'show'])->name('show');
+                Route::post('/{deliveryId}/reservation', [Log1DeliveryPreviewController::class, 'book'])
+                    ->middleware('can:reservations.log1_deliveries.book')
+                    ->name('book');
+            });
 
         Route::get(
             '/reservation/stats',

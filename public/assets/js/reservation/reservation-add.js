@@ -636,9 +636,6 @@ async function initReservationAdd() {
 
         const role = getReservationRole();
         const formData = {
-            reservation_number: document
-                .getElementById("reservationNumber")
-                .value.trim(),
             patient_name: document
                 .getElementById("reservationPatient")
                 .value.trim(),

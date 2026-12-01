@@ -227,6 +227,13 @@ function renderReservationTable(reservations) {
             reservation.schedule_date,
             reservation.schedule_time
         );
+        const escapeLocation = (value) => String(value ?? "")
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;");
+        const pickup = escapeLocation(reservation.pickup_location);
+        const destination = escapeLocation(reservation.destination);
 
         html += `
             <tr
@@ -237,8 +244,8 @@ function renderReservationTable(reservations) {
                 data-shipment-id="${reservation.shipment_id ?? ""}"
                 data-vehicle-id="${reservation.vehicle_id ?? ""}"
                 data-driver-id="${reservation.driver_id ?? ""}"
-                data-pickup-location="${reservation.pickup_location ?? ""}"
-                data-destination="${reservation.destination ?? ""}"
+                data-pickup-location="${pickup}"
+                data-destination="${destination}"
                 data-schedule-date="${reservation.schedule_date ?? ""}"
                 data-schedule-time="${reservation.schedule_time ?? ""}"
                 data-priority="${reservation.priority ?? ""}"
@@ -298,13 +305,13 @@ function renderReservationTable(reservations) {
 
                 <td>
                     <span class="reservation-pickup">
-                        ${reservation.pickup_location ?? ""}
+                        ${pickup}
                     </span>
                 </td>
 
                 <td>
                     <span class="reservation-destination">
-                        ${reservation.destination ?? ""}
+                        ${destination}
                     </span>
                 </td>
 

@@ -60,6 +60,31 @@ return [
         'key' => env('GOOGLE_MAPS_API_KEY'),
     ],
 
+    'log1' => [
+        'enabled' => env('LOG1_INTEGRATION_ENABLED', false) === true,
+        'delivery_booking_enabled' => env('LOG1_DELIVERY_BOOKING_ENABLED', false) === true,
+        'delivery_poll_interval_seconds' => (int) env('LOG1_DELIVERY_POLL_INTERVAL_SECONDS', 120),
+        'outbound' => [
+            'base_url' => env('LOG1_API_BASE_URL'),
+            'key' => env('LOG1_OUTBOUND_API_KEY'),
+        ],
+        'inbound' => [
+            'keys' => json_decode((string) env('LOG1_INBOUND_KEYS', '{}'), true),
+            'shipment_links' => json_decode((string) env('LOG1_INBOUND_SHIPMENT_LINKS', '{}'), true),
+            'trusted_proxies' => array_map('trim', explode(',', (string) env('LOG1_INBOUND_TRUSTED_PROXIES', ''))),
+        ],
+    ],
+
+    'log2' => [
+        'supplier_pickups' => [
+            'enabled' => env('LOG2_SUPPLIER_PICKUPS_ENABLED', false) === true,
+            'polling_enabled' => env('LOG2_SUPPLIER_PICKUP_POLLING_ENABLED', false) === true,
+            'poll_interval_seconds' => (int) env('LOG2_SUPPLIER_PICKUP_POLL_INTERVAL_SECONDS', 120),
+            'poll_page_size' => (int) env('LOG2_SUPPLIER_PICKUP_POLL_PAGE_SIZE', 25),
+            'poll_max_pages' => (int) env('LOG2_SUPPLIER_PICKUP_POLL_MAX_PAGES', 5),
+        ],
+    ],
+
     'admin_seed' => [
         'password' => env('ADMIN_SEED_PASSWORD'),
     ],
