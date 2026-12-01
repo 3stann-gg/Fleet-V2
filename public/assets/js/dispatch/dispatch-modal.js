@@ -32,7 +32,7 @@ function validateDispatchForm(form) {
         {
             id: "dispatchPatient",
             validate: (value) => value.trim() !== "" || (
-                reservation?.request_type === "administrative_trip" &&
+                ["administrative_trip", "medical_supply_delivery", "Supply Delivery"].includes(reservation?.request_type) &&
                 reservation.status === "Approved" &&
                 String(reservation.patient_name ?? "").trim() === ""
             ),

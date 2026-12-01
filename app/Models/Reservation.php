@@ -53,6 +53,8 @@ class Reservation extends Model
         'is_emergency',
     ];
 
+    protected $hidden = ['log1_delivery_identity'];
+
     protected $fillable = [
         'reservation_number',
         'requested_by',

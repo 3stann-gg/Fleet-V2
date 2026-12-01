@@ -1700,9 +1700,37 @@ async function renderRoutePlanningOverview() {
  * Order:
  * Origin → Stop 1 → Stop 2 → ... → Destination
  */
+function trustedInternalRoutePoints(record) {
+    if (record?.internalRouteOnly !== true) return null;
+    const context = record.internalRoute;
+    const points = context?.provider_coordinates;
+    if (context?.origin !== record.origin || context?.destination !== record.destination
+        || record.stops?.length || !Array.isArray(points) || points.length !== 2
+        || points.some(point => !Number.isFinite(point?.latitude) || Math.abs(point.latitude) > 90
+            || !Number.isFinite(point?.longitude) || Math.abs(point.longitude) > 180)) {
+        return null;
+    }
+    return points;
+}
+
+function mayUsePublicRouteProviders(record) {
+    return record?.internalRouteOnly === false && !record.internalRoute;
+}
+
 async function geocodeRouteRecord(record, options = {}) {
     if (!record || !record.origin || !record.destination) {
         throw new Error("Origin and destination are required.");
+    }
+    if (!mayUsePublicRouteProviders(record)) {
+        const points = trustedInternalRoutePoints(record);
+        if (!points) {
+            throw new Error("Approved facility coordinates or route privacy classification are unavailable.");
+        }
+        return {
+            origin: { lat: points[0].latitude, lng: points[0].longitude, displayName: record.origin },
+            stops: [],
+            destination: { lat: points[1].latitude, lng: points[1].longitude, displayName: record.destination },
+        };
     }
     const savedCoordinate = (latitude, longitude, displayName) => {
         const values = [latitude, longitude];
@@ -2174,6 +2202,7 @@ function drawRouteOnMapTarget({
  * can calculate a route without drawing it.
  */
 async function calculateRouteWithOsrm(record, options = {}) {
+    if (!mayUsePublicRouteProviders(record)) return null;
     const map = await initRouteLeafletMap();
     if (options.draw !== false && !map) {
         return null;
@@ -2274,6 +2303,10 @@ function orderRouteWaypoints(stops, waypoints = []) {
  * Existing OSRM
  */
 async function calculateRouteWithTraffic(record, options = {}) {
+    if (!mayUsePublicRouteProviders(record) &&
+        (record?.calculationMode !== "planned" || !trustedInternalRoutePoints(record))) {
+        throw new Error("Use planned routing with approved facility coordinates. Public geocoding is unavailable for this route.");
+    }
     const cooldown = typeof getRouteTrafficRateLimitError === "function"
         ? getRouteTrafficRateLimitError(record?.includeComparison === true) : null;
     if (cooldown) throw cooldown;
@@ -2507,6 +2540,14 @@ async function updateRouteMapPanel(record) {
                   ? " · Assessment: " + record.optimizationScore + "/100"
                   : "")
             : "—";
+    }
+    if (!mayUsePublicRouteProviders(record)) {
+        clearRouteLeafletMap();
+        if (stateElement) {
+            stateElement.textContent = record.internalRouteOnly || record.internalRoute
+                ? "Internal Hospital Route" : "Route privacy classification unavailable";
+        }
+        return;
     }
     /*
     |--------------------------------------------------------------------------

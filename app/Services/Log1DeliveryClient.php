@@ -125,7 +125,7 @@ final class Log1DeliveryClient
         return $payload->from === $offset + 1 && $payload->to === $offset + $recordCount;
     }
 
-    public function validDeliveryId(mixed $deliveryId): bool
+    public static function validDeliveryId(mixed $deliveryId): bool
     {
         return is_string($deliveryId)
             && preg_match('/\A[A-Za-z0-9._~-]{1,255}\z/', $deliveryId) === 1

@@ -63,6 +63,7 @@ return [
     'log1' => [
         'enabled' => env('LOG1_INTEGRATION_ENABLED', false) === true,
         'delivery_booking_enabled' => env('LOG1_DELIVERY_BOOKING_ENABLED', false) === true,
+        'internal_route_facilities' => json_decode((string) env('LOG1_INTERNAL_ROUTE_FACILITIES', '[]'), true),
         'delivery_poll_interval_seconds' => (int) env('LOG1_DELIVERY_POLL_INTERVAL_SECONDS', 120),
         'outbound' => [
             'base_url' => env('LOG1_API_BASE_URL'),

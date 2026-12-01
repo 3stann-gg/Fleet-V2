@@ -10,6 +10,7 @@ use App\Models\RoutePlan;
 use App\Models\RouteStop;
 use App\Services\AuditLogService;
 use App\Services\DispatchAssignmentService;
+use App\Services\InternalRouteEstimateAttestationService;
 use App\Services\PlannedRouteProofService;
 use App\Services\RouteComparisonService;
 use App\Services\RouteDepartureContextService;
@@ -17,16 +18,19 @@ use App\Services\RouteEstimateProvenanceReadinessService;
 use App\Services\RouteEstimateProvenanceService;
 use App\Services\RouteSaveDiagnosticService;
 use App\Services\TomTomRoutingService;
+use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class RoutePlanController extends Controller
 {
@@ -35,6 +39,7 @@ class RoutePlanController extends Controller
     public function __construct(
         private DispatchAssignmentService $dispatchAssignmentService,
         private RouteEstimateProvenanceService $provenanceService,
+        private InternalRouteEstimateAttestationService $internalEstimate,
     ) {}
 
     /**
@@ -175,7 +180,7 @@ class RoutePlanController extends Controller
 
         if ($request->expectsJson()) {
             return response()->json([
-                'routePlans' => $routePlans,
+                'routePlans' => $routePlans->map(fn (RoutePlan $route): array => $this->routeResponse($route)),
             ]);
         }
 
@@ -197,6 +202,18 @@ class RoutePlanController extends Controller
         );
     }
 
+    private function routeResponse(RoutePlan $route): array
+    {
+        $data = $route->toArray();
+        $route->loadMissing('reservation');
+
+        return [
+            ...$data,
+            'internal_route_only' => $route->reservation === null
+                ? null : Log1ReservationIdentity::requiresInternalRouting($route->reservation),
+        ];
+    }
+
     /**
      * Get approved reservations that are still available for route planning.
      */
@@ -216,7 +233,11 @@ class RoutePlanController extends Controller
             ->orderBy('schedule_time', 'asc')
             ->get();
 
+        $reservations = $reservations->reject(fn (Reservation $reservation): bool => Log1ReservationIdentity::requiresInternalRouting($reservation) && $this->internalEstimate->routeDefaults($reservation) === null
+        )->values();
         $reservations->each(function ($reservation) {
+            $reservation->internal_route_only = Log1ReservationIdentity::requiresInternalRouting($reservation);
+            $reservation->internal_route_defaults = $this->internalEstimate->routeDefaults($reservation);
             $pickupFacility = $reservation->pickupHospital;
             $destinationFacility = $reservation->destinationHospital;
 
@@ -301,7 +322,7 @@ class RoutePlanController extends Controller
                     'exists:reservations,id',
                 ],
                 'department' => [
-                    'required',
+                    'nullable',
                     'string',
                     'max:100',
                 ],
@@ -431,6 +452,13 @@ class RoutePlanController extends Controller
                 $destinationLocation =
                     $reservation->destinationHospital?->name
                     ?: $reservation->destination;
+                $internal = $this->internalEstimate->requireRouteDefaults($reservation);
+                if ($internal !== null) {
+                    $validated = $this->internalEstimate->withApprovedCoordinates($reservation, $validated);
+                }
+                if ($internal === null && ! isset($validated['department'])) {
+                    throw ValidationException::withMessages(['department' => 'The department field is required.']);
+                }
                 /*
                 |--------------------------------------------------------------------------
                 | Reservation must be Approved
@@ -486,14 +514,14 @@ class RoutePlanController extends Controller
                 $routePlan = RoutePlan::create([
                     'route_number' => $routeNumber,
                     'reservation_id' => $reservation->id,
-                    'origin' => $originLocation,
+                    'origin' => $internal['origin'] ?? $originLocation,
                     'origin_latitude' => $validated['origin_latitude'] ?? null,
                     'origin_longitude' => $validated['origin_longitude'] ?? null,
-                    'destination' => $destinationLocation,
+                    'destination' => $internal['destination'] ?? $destinationLocation,
                     'destination_latitude' => $validated['destination_latitude'] ?? null,
                     'destination_longitude' => $validated['destination_longitude'] ?? null,
                     'priority' => Reservation::canonicalPriority($reservation->priority),
-                    'department' => $validated['department'],
+                    'department' => $internal['department'] ?? $validated['department'],
                     'status' => 'Draft',
                     'departure_date' => $reservation->schedule_date,
                     'departure_time' => $reservation->schedule_time,
@@ -542,10 +570,10 @@ class RoutePlanController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Route plan created successfully.',
-                'routePlan' => $routePlan,
+                'routePlan' => $this->routeResponse($routePlan),
             ], 201);
 
-        } catch (HttpResponseException|AuthorizationException $e) {
+        } catch (HttpResponseException|AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (QueryException $e) {
             RouteSaveDiagnosticService::failed('create', $e);
@@ -564,7 +592,7 @@ class RoutePlanController extends Controller
     /**
      * Display a specific route plan.
      */
-    public function show(RoutePlan $routePlan)
+    public function show(Request $request, RoutePlan $routePlan): JsonResponse
     {
         $this->authorize('view', $routePlan);
 
@@ -577,9 +605,37 @@ class RoutePlanController extends Controller
         ]);
 
         return response()->json([
-            'routePlan' => $routePlan,
+            'routePlan' => $this->routeResponse($routePlan),
             'estimateProvenance' => $this->provenanceService->persistedSummary($routePlan),
+            'internalRoute' => $this->internalEstimate->presentation($routePlan, $request->user()),
         ]);
+    }
+
+    public function attestInternalEstimate(Request $request, RoutePlan $routePlan): JsonResponse
+    {
+        $this->authorize('update', $routePlan);
+        abort_unless($request->user()->hasRole('dispatcher'), 403);
+        $validated = $request->validate(['expected_estimate_revision' => ['required', 'integer', 'min:0']]);
+
+        try {
+            $this->internalEstimate->submitManualEstimate($routePlan, $request->user(), (int) $validated['expected_estimate_revision'], $request->all());
+        } catch (\InvalidArgumentException $exception) {
+            if ($exception->getMessage() === 'Stale route estimate revision.') {
+                return response()->json(['message' => 'The route estimate changed. Reopen the route and review it again.'], 409);
+            }
+
+            RouteSaveDiagnosticService::failed('internal_attestation', $exception);
+
+            return response()->json(['message' => 'The manual estimate could not be saved.'], 422);
+        } catch (AuthorizationException|ValidationException|HttpResponseException $exception) {
+            throw $exception;
+        } catch (\RuntimeException $exception) {
+            RouteSaveDiagnosticService::failed('internal_attestation', $exception);
+
+            return response()->json(['message' => 'The manual estimate could not be saved.'], 422);
+        }
+
+        return $this->show($request, $routePlan->refresh());
     }
 
     /**
@@ -836,8 +892,8 @@ class RoutePlanController extends Controller
                         $newStatus === 'Ready For Dispatch'
                     ) {
                         if (
-                            $validated['estimated_distance'] === null ||
-                            $validated['estimated_time'] === null
+                            ($validated['estimated_distance'] ?? null) === null ||
+                            ($validated['estimated_time'] ?? null) === null
                         ) {
                             throw new \Exception(
                                 'Estimated distance and travel time are required before marking the route Ready For Dispatch.'
@@ -852,6 +908,10 @@ class RoutePlanController extends Controller
                     $destinationLocation =
                         $routePlan->reservation?->destinationHospital?->name
                         ?: $validated['destination'];
+                    $internal = $this->internalEstimate->requireRouteDefaults($reservation);
+                    if ($internal !== null) {
+                        $validated = $this->internalEstimate->withApprovedCoordinates($reservation, $validated);
+                    }
 
                     /*
                     |--------------------------------------------------------------------------
@@ -860,16 +920,16 @@ class RoutePlanController extends Controller
                     */
 
                     $this->saveRouteAndStops($routePlan, [
-                        'origin' => $originLocation,
+                        'origin' => $internal['origin'] ?? $originLocation,
                         'origin_latitude' => $validated['origin_latitude'] ?? null,
                         'origin_longitude' => $validated['origin_longitude'] ?? null,
-                        'destination' => $destinationLocation,
+                        'destination' => $internal['destination'] ?? $destinationLocation,
                         'destination_latitude' => $validated['destination_latitude'] ?? null,
                         'destination_longitude' => $validated['destination_longitude'] ?? null,
                         'priority' => Reservation::canonicalPriority(
                             $routePlan->reservation->priority
                         ),
-                        'department' => $validated['department'],
+                        'department' => $internal['department'] ?? $validated['department'],
                         'status' => $newStatus,
                         'departure_date' => $routePlan->reservation->schedule_date,
                         'departure_time' => $routePlan->reservation->schedule_time,
@@ -880,8 +940,18 @@ class RoutePlanController extends Controller
                         'purpose' => $validated['purpose'] ?? null,
                         'notes' => $validated['notes'] ?? null,
                     ], $validated['stops'] ?? []);
+
                 },
-                fn (Connection $connection, RoutePlan $before, RoutePlan $after, array $context): ?AuditLog => $this->auditRouteOperation($connection, $before, $after, $context),
+                function (Connection $connection, RoutePlan $before, RoutePlan $after, array $context): ?AuditLog {
+                    if ($after->status === 'Ready For Dispatch') {
+                        $evidence = $this->internalEstimate->assertReady($after);
+                        if ($evidence !== null) {
+                            $context['internal_route_evidence'] = $evidence;
+                        }
+                    }
+
+                    return $this->auditRouteOperation($connection, $before, $after, $context);
+                },
                 app(PlannedRouteProofService::class)->capabilities()['save']
                     ? $this->plannedSubmission($request, $validator->validated(), $routePlan->status) : null,
             );
@@ -889,11 +959,11 @@ class RoutePlanController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Route plan updated successfully.',
-                'routePlan' => $result['route'],
+                'routePlan' => $this->routeResponse($result['route']),
                 'estimateProvenance' => $result['summary'],
             ]);
 
-        } catch (HttpResponseException|AuthorizationException $e) {
+        } catch (HttpResponseException|AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (QueryException $e) {
             RouteSaveDiagnosticService::failed($isLifecycleTransition ? 'transition' : 'update', $e);
@@ -959,7 +1029,7 @@ class RoutePlanController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => $restore ? 'Route plan restored successfully.' : 'Route plan archived successfully.',
-                'routePlan' => $result['route'], 'estimateProvenance' => $result['summary'],
+                'routePlan' => $this->routeResponse($result['route']), 'estimateProvenance' => $result['summary'],
             ]);
         } catch (HttpResponseException|AuthorizationException $exception) {
             throw $exception;
@@ -1020,9 +1090,8 @@ class RoutePlanController extends Controller
                 | Load Original Route
                 |--------------------------------------------------------------------------
                 */
-                $routePlan->load([
-                    'stops',
-                ]);
+                $routePlan = RoutePlan::lockForUpdate()->findOrFail($routePlan->id);
+                $sourceReservation = Reservation::lockForUpdate()->find($routePlan->reservation_id);
                 /*
                 |--------------------------------------------------------------------------
                 | Find And Lock Target Reservation
@@ -1093,6 +1162,10 @@ class RoutePlanController extends Controller
                 $destinationLocation =
                     $reservation->destinationHospital?->name
                     ?: $reservation->destination;
+                $internal = $this->internalEstimate->requireRouteDefaults($reservation);
+                $copyPlanningDetails = $internal === null && $sourceReservation !== null
+                    && ! Log1ReservationIdentity::requiresInternalRouting($sourceReservation);
+                $copyNotes = $internal !== null || $copyPlanningDetails;
                 /*
                 |--------------------------------------------------------------------------
                 | Create New Draft Route Plan
@@ -1104,30 +1177,30 @@ class RoutePlanController extends Controller
                 $copy = RoutePlan::create([
                     'route_number' => $this->generateRouteNumber(),
                     'reservation_id' => $reservation->id,
-                    'origin' => $originLocation,
+                    'origin' => $internal['origin'] ?? $originLocation,
                     'origin_latitude' => null,
                     'origin_longitude' => null,
-                    'destination' => $destinationLocation,
+                    'destination' => $internal['destination'] ?? $destinationLocation,
                     'destination_latitude' => null,
                     'destination_longitude' => null,
                     'priority' => Reservation::canonicalPriority($reservation->priority),
-                    'department' => $routePlan->department,
+                    'department' => $internal['department'] ?? $routePlan->department,
                     'status' => 'Draft',
                     'departure_date' => $reservation->schedule_date,
                     'departure_time' => $reservation->schedule_time,
                     'estimated_distance' => null,
                     'estimated_time' => null,
-                    'optimization_strategy' => $routePlan->optimization_strategy,
+                    'optimization_strategy' => $copyPlanningDetails ? $routePlan->optimization_strategy : null,
                     'optimization_score' => null,
-                    'purpose' => $routePlan->purpose,
-                    'notes' => $routePlan->notes,
+                    'purpose' => $copyNotes ? $routePlan->purpose : null,
+                    'notes' => $copyNotes ? $routePlan->notes : null,
                 ]);
                 /*
                 |--------------------------------------------------------------------------
                 | Copy Stops
                 |--------------------------------------------------------------------------
                 */
-                foreach ($routePlan->stops as $stop) {
+                foreach ($copyPlanningDetails ? $routePlan->stops : [] as $stop) {
                     $copy->stops()->create([
                         'stop_order' => $stop->stop_order,
                         'location' => $stop->location,
@@ -1157,7 +1230,7 @@ class RoutePlanController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Route plan duplicated successfully.',
-                'routePlan' => $newRoutePlan,
+                'routePlan' => $this->routeResponse($newRoutePlan),
             ], 201);
 
         } catch (HttpResponseException|AuthorizationException $e) {
@@ -1252,7 +1325,11 @@ class RoutePlanController extends Controller
         $proofContext = null;
         if ($includeComparison || $isPlanned) {
             $this->authorize('create', RoutePlan::class);
-            $reservation = Reservation::with('routePlan.reservation')->findOrFail($validated['reservation_id']);
+        }
+        $reservation = isset($validated['reservation_id'])
+            ? Reservation::with('routePlan.reservation')->findOrFail($validated['reservation_id']) : null;
+        $internal = $reservation !== null && Log1ReservationIdentity::requiresInternalRouting($reservation);
+        if ($includeComparison || $isPlanned) {
             $this->authorize('view', $reservation);
             if ($reservation->routePlan) {
                 $this->authorize('view', $reservation->routePlan);
@@ -1274,6 +1351,16 @@ class RoutePlanController extends Controller
         }
 
         $proofs = app(PlannedRouteProofService::class);
+        if ($internal) {
+            $this->authorize('create', RoutePlan::class);
+            if (! $isPlanned || ! $proofs->capabilities()['issuance']) {
+                $message = Reservation::isEmergencyPriority($reservation->priority)
+                    ? 'Emergency LOG 1 routes require planned routing with approved facility coordinates.'
+                    : 'Use approved facility coordinates with planned routing or attest an internal manual estimate.';
+                $this->plannedProofFailure('ROUTE_INTERNAL_COORDINATES_UNTRUSTED', $message);
+            }
+            $validated['coordinates'] = $this->internalEstimate->requireProviderCoordinates($reservation, $validated['coordinates']);
+        }
         if ($isPlanned && $proofs->capabilities()['issuance']) {
             $input = Validator::make($request->all(), [
                 'route_id' => ['required', 'integer', 'min:1'],

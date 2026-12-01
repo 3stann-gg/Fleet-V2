@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Reservation;
 use App\Models\User;
+use App\Support\Log1ReservationIdentity;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -33,7 +34,8 @@ class Log1DeliveryBooking
 
     public function canCreate(): bool
     {
-        return $this->storageReady() && $this->numbers->storageReady();
+        return $this->storageReady() && $this->numbers->storageReady()
+            && Schema::hasColumn('reservations', 'log1_delivery_identity');
     }
 
     public function linkedReservation(string $source, string $deliveryId): ?Reservation
@@ -117,7 +119,7 @@ class Log1DeliveryBooking
                 return $this->existing($existing->reservation_id, $existing->intent_digest, $intentDigest);
             }
 
-            $reservation = Reservation::create([
+            $reservation = new Reservation([
                 'reservation_number' => $this->numbers->allocate(),
                 'request_type' => 'medical_supply_delivery',
                 'requested_by' => $dispatcher->id,
@@ -129,6 +131,9 @@ class Log1DeliveryBooking
                 'schedule_time' => $input['schedule_time'],
                 'status' => $requireApproval ? 'Pending' : 'Approved',
             ]);
+            if (! $reservation->forceFill(['log1_delivery_identity' => Log1ReservationIdentity::digest($source, $deliveryId)])->save()) {
+                throw new \RuntimeException('Could not save the LOG 1 reservation identity.');
+            }
             $link->update([
                 'reservation_id' => $reservation->id,
                 'receiving_department' => $delivery['destination']['department'] ?? $delivery['department'],
@@ -138,7 +143,7 @@ class Log1DeliveryBooking
             AuditLogService::log(
                 module: 'Reservation Management',
                 action: 'Created',
-                description: "Created LOG 1 reservation {$reservation->reservation_number}.",
+                description: Log1ReservationIdentity::CREATION_DESCRIPTION.$reservation->reservation_number.'.',
                 record: $reservation,
             );
 

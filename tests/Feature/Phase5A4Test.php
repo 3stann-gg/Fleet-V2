@@ -34,6 +34,7 @@ const context = vm.createContext({
 for (const name of ['route-store.js','route-pipeline.js','route-modal.js','route-export.js']) {
     vm.runInContext(fs.readFileSync(process.argv[1] + '/' + name, 'utf8'), context);
 }
+context.applyInternalRouteContext(null, false);
 const stops = [
     {location:'Repeated stop', coordinate:{lat:14.61,lng:121.01}},
     {location:'Repeated stop', coordinate:{lat:14.62,lng:121.02}},
@@ -73,7 +74,7 @@ context.applyRouteFormLifecycleRules=()=>{};context.applyReservationResourceDisp
 context.resetRouteResourceDisplay=()=>{};context.applyRouteStatusTransitions=(field,status)=>field.value=status;
 context.populateRouteReservations=async()=>[];context.fetchNextRouteNumber=async()=>'SYNTHETIC-NEXT';
 context.validateRouteForm=()=>true;context.reloadRoutePlanningData=async()=>{};
-const record=id=>({id,reservationId:id,routeNumber:'SYNTHETIC-'+id,origin:'Synthetic origin '+id,destination:'Synthetic destination '+id,department:'Operations',purpose:'Synthetic Save test',notes:'',priority:'routine',priorityLabel:'Routine',isEmergency:false,status:'Planned',departureDate:'2026-11-20',departureTime:'09:00',stops:stops.map(s=>s.location),stopCoordinates:stops.map(s=>({location:s.location,latitude:s.coordinate.lat,longitude:s.coordinate.lng})),estimatedDistance:null,estimatedTravelTimeMinutes:null,optimizationScore:null});
+const record=id=>({id,internalRouteOnly:false,reservationId:id,routeNumber:'SYNTHETIC-'+id,origin:'Synthetic origin '+id,destination:'Synthetic destination '+id,department:'Operations',purpose:'Synthetic Save test',notes:'',priority:'routine',priorityLabel:'Routine',isEmergency:false,status:'Planned',departureDate:'2026-11-20',departureTime:'09:00',stops:stops.map(s=>s.location),stopCoordinates:stops.map(s=>({location:s.location,latitude:s.coordinate.lat,longitude:s.coordinate.lng})),estimatedDistance:null,estimatedTravelTimeMinutes:null,optimizationScore:null});
 context.fetchRoutePlanById=async id=>record(id);context.getRouteRecordById=id=>record(id);
 const notices=[],saveCalls=[],validationErrors=[];
 context.showToast=context.window.showToast=(message,type)=>notices.push({message,type});
@@ -85,7 +86,7 @@ context.transitionRoutePlanApi=async(id,payload)=>{saveCalls.push({mode:'transit
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 const open=async(mode='edit',id=11)=>{
     await context.openRouteFormModal(mode,mode==='edit'?record(id):null);
-    if(mode==='add'){nodes.routeReservation.value=String(id);nodes.routeOrigin.value='Synthetic origin '+id;nodes.routeDestination.value='Synthetic destination '+id;nodes.routeDepartment.value='Operations';nodes.routeDepartureDate.value='2026-11-20';nodes.routeDepartureTime.value='09:00';context.renderRouteStops(stops.map(s=>s.location));}
+    if(mode==='add'){context.applyInternalRouteContext(null,false);nodes.routeReservation.value=String(id);nodes.routeOrigin.value='Synthetic origin '+id;nodes.routeDestination.value='Synthetic destination '+id;nodes.routeDepartment.value='Operations';nodes.routeDepartureDate.value='2026-11-20';nodes.routeDepartureTime.value='09:00';context.renderRouteStops(stops.map(s=>s.location));}
 };
 const validResult=()=>({...traffic([{providedIndex:0,optimizedIndex:0},{providedIndex:1,optimizedIndex:1},{providedIndex:2,optimizedIndex:2}]),routeCoordinates:coordinates,originalRouteCoordinates:coordinates,optimizedStops:stops.map(s=>s.location),estimatedDistance:10,estimatedTravelTimeMinutes:12,optimizationScore:85});
 const state=()=>plain({data:context.collectRouteFormData(),pending:vm.runInContext('routePendingOptimization',context),last:vm.runInContext('routeLastOptimization',context),modalOpen,saveDisabled:nodes.saveRouteBtn.disabled,comparison:nodes.routeComparisonSummary.innerHTML});
@@ -424,7 +425,7 @@ it('fails closed on absent malformed or mismatched planned server metadata', fun
     $scenario = <<<'JS'
 const body=plannedResponse();let target=body;const keys=FIELD.split('.');for(const key of keys.slice(0,-1))target=target[key];target[keys.at(-1)]=VALUE;
 context.fetch=async()=>jsonResponse(body);let draws=0;context.drawRouteOnLeaflet=()=>draws++;
-await assert.rejects(context.calculateRouteWithTraffic({origin:'O',destination:'D',reservationId:1,calculationMode:'planned'},{draw:true,silent:true}),e=>e.code==='ROUTE_DEPARTURE_CONTEXT_INVALID');
+await assert.rejects(context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D',reservationId:1,calculationMode:'planned'},{draw:true,silent:true}),e=>e.code==='ROUTE_DEPARTURE_CONTEXT_INVALID');
 assert.equal(fallbackCalls,0);assert.equal(draws,0);
 process.stdout.write(JSON.stringify({noFallback:true,noNavigationMutation:true}));
 JS;
@@ -445,7 +446,7 @@ it('keeps planned preview metric absence distinct from legitimate zero values', 
     $scenario = <<<'JS'
 const body=plannedResponse();for(const key of ['distance_meters','travel_time_seconds','distance_km','travel_time_minutes'])body.calculation[key]=METRIC;
 context.fetch=async()=>jsonResponse(body);
-const preview=await context.optimizeRouteWithOsrm({origin:'O',destination:'D',reservationId:1,stops:stops.map(s=>s.location),calculationMode:'planned'});
+const preview=await context.optimizeRouteWithOsrm({internalRouteOnly:false,origin:'O',destination:'D',reservationId:1,stops:stops.map(s=>s.location),calculationMode:'planned'});
 assert.equal(preview.estimatedDistance,EXPECTED);assert.equal(preview.estimatedTravelTimeMinutes,EXPECTED);
 context.renderRouteDepartureContext(preview);assert.match(nodes.routeDepartureContext.innerHTML,EXPECTED===null?/Unavailable/:/0 km/);
 assert.equal(preview.optimizationProof,null);assert.equal(preview.saveEligible,false);
@@ -529,7 +530,7 @@ JS;
 it('keeps legacy provider fallback honest without inventing saved departure provenance', function (): void {
     expect(p54RunRouteJavaScript(p54PlannedPreviewSetup().<<<'JS'
 context.requestTomTomRoute=async()=>{throw Object.assign(new Error('Provider unavailable'),{status:502});};
-const fallback=await context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true});
+const fallback=await context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true});
 assert.equal(fallback.provider,'OSRM');assert.equal(fallback.distanceKm,12);assert.equal(fallback.durationMinutes,15);assert.deepEqual(plain(fallback.routeCoordinates),coordinates);
 context.renderRouteDepartureContext(fallback);assert.match(nodes.routeDepartureContext.innerHTML,/not recorded/);assert.match(nodes.routeDepartureContext.innerHTML,/OSRM fallback/);assert.match(nodes.routeDepartureContext.innerHTML,/traffic estimates.*unavailable/);
 context.fetch=async()=>jsonResponse({success:false,message:'Provider unavailable'},502);
@@ -554,7 +555,7 @@ JS))->toBe(['occurrencesPreserved' => true, 'previewInvalidated' => true, 'noFor
 it('rejects unexpected planned envelopes on legacy requests rather than treating them as provider fallback', function (): void {
     expect(p54RunRouteJavaScript(p54PlannedPreviewSetup().<<<'JS'
 context.fetch=async()=>jsonResponse(plannedResponse());
-for(const calculate of [()=>context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true}),()=>context.calculateTrafficRouteFromCoordinates(coordinates)])await assert.rejects(calculate,e=>e.code==='ROUTE_DEPARTURE_CONTEXT_INVALID');
+for(const calculate of [()=>context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true}),()=>context.calculateTrafficRouteFromCoordinates(coordinates)])await assert.rejects(calculate,e=>e.code==='ROUTE_DEPARTURE_CONTEXT_INVALID');
 assert.equal(fallbackCalls,0);process.stdout.write(JSON.stringify({noLegacyContinuation:true}));
 JS))->toBe(['noLegacyContinuation' => true]);
 });
@@ -580,7 +581,7 @@ it('preserves legacy fallback Save rounding while keeping missing metrics distin
 context.requestTomTomRoute=async()=>{throw Object.assign(new Error('Provider failure'),{status:502});};
 for(const [distance,duration,expectedDistance,expectedDuration] of [[12000,901,12,16],[0,0,0,0],[null,null,null,null],[-1,-1,null,null]]){
     context.requestOsrmRoute=async()=>({distance,duration,distanceMeters:99999,durationSeconds:99999,geometry});
-    const result=await context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true});
+    const result=await context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true});
     assert.equal(result.distanceKm,expectedDistance);assert.equal(result.durationMinutes,expectedDuration);
     assert.deepEqual(plain(result.routeCoordinates),coordinates);
 }
@@ -786,7 +787,7 @@ context.FormData=class {};let calls=0;
 context.fetch=async()=>{calls++;return{ok:false,status:429,headers:{get:n=>n.toLowerCase()==='content-type'?'application/json':'30'},json:async()=>({scope:'all',retry_after:30})};};
 await assert.rejects(context.routeApiRequest('/route-planning/traffic-route',{method:'POST',body:'{}'}),e=>e.status===429);
 await assert.rejects(context.routeApiRequest('/route-planning/traffic-route',{method:'POST',body:'{"include_comparison":true}'}),e=>e.status===429);
-await assert.rejects(context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true}),e=>e.status===429);
+await assert.rejects(context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true}),e=>e.status===429);
 assert.equal(calls,1);assert.equal(fallbackCalls,0);
 process.stdout.write(JSON.stringify({sharedCooldown:true,noProviderRequests:true}));
 JS))->toBe(['sharedCooldown' => true, 'noProviderRequests' => true]);
@@ -796,11 +797,11 @@ it('propagates application 429 through both routing paths while preserving genui
     expect(p54RunRouteJavaScript(<<<'JS'
 const limited=Object.assign(new Error('Too many requests.'),{status:429});
 context.requestTomTomRoute=async()=>{throw limited;};
-await assert.rejects(context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true}),e=>e===limited);
+await assert.rejects(context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true}),e=>e===limited);
 await assert.rejects(context.calculateTrafficRouteFromCoordinates(coordinates),e=>e===limited);
 assert.equal(fallbackCalls,0);
 context.requestTomTomRoute=async()=>{throw Object.assign(new Error('Provider unavailable'),{status:502});};
-assert.equal((await context.calculateRouteWithTraffic({origin:'O',destination:'D'},{draw:false,silent:true})).fallback,true);
+assert.equal((await context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'},{draw:false,silent:true})).fallback,true);
 assert.equal((await context.calculateTrafficRouteFromCoordinates(coordinates)).fallback,true);
 assert.equal(fallbackCalls,2);
 process.stdout.write(JSON.stringify({noFallbackOn429:true,genuineFailureFallback:true}));
@@ -1444,7 +1445,7 @@ context.document.body={style:{}};
 context.requestAnimationFrame=callback=>callback();
 context.populateRouteFormOptions=()=>{};
 context.clearRouteFieldErrors=()=>{};
-context.fetchRoutePlanById=async()=>context.normalizeRouteApiRecord({id:99,reservation_id:1,origin:'O',destination:'D',stops:[]});
+context.fetchRoutePlanById=async()=>context.normalizeRouteApiRecord({id:99,internal_route_only:false,reservation_id:1,origin:'O',destination:'D',stops:[]});
 context.populateRouteReservations=async()=>[];
 context.applyReservationResourceDisplay=()=>{};
 context.getRouteRecordById=()=>null;
@@ -1643,7 +1644,7 @@ for (const field of ['providedIndex','optimizedIndex']) {
 for (const mapping of invalid) {
     assert.throws(()=>context.orderRouteWaypoints(stops,mapping), /invalid waypoint permutation/);
     context.requestTomTomRoute = async () => traffic(mapping);
-    const fallback = await context.calculateRouteWithTraffic({origin:'O',destination:'D'}, {draw:false,silent:true});
+    const fallback = await context.calculateRouteWithTraffic({internalRouteOnly:false,origin:'O',destination:'D'}, {draw:false,silent:true});
     assert.equal(fallback.provider, 'OSRM');
     assert.equal(fallback.fallback, true);
     assert.deepEqual(plain(fallback.routeCoordinates), coordinates);
@@ -1652,7 +1653,7 @@ for (const mapping of invalid) {
 assert.throws(()=>context.orderRouteWaypoints([], [{providedIndex:0,optimizedIndex:0}]));
 assert.throws(()=>context.orderRouteWaypoints(stops.slice(0,1), [{providedIndex:0,optimizedIndex:1}]));
 context.requestTomTomRoute = async () => { throw Error('synthetic provider unavailable'); };
-const fallback = await context.optimizeRouteWithOsrm({origin:'O',destination:'D',stops:stops.map(s=>s.location)});
+const fallback = await context.optimizeRouteWithOsrm({internalRouteOnly:false,origin:'O',destination:'D',stops:stops.map(s=>s.location)});
 assert.equal(fallback.optimizationStrategy, 'OSRM Route — Existing Stop Order (Fallback)');
 assert.equal(fallback.optimizationScore, 85);
 assert.deepEqual(plain(fallback.optimizedStops), stops.map(s=>s.location));
@@ -1816,7 +1817,7 @@ const savedStops = [
     {id:302,stop_order:3,location:'Repeated stop',latitude:14.62,longitude:121.02},
     {id:304,stop_order:4,location:'Coordinate alias',latitude:14.61,longitude:121.01},
 ];
-const raw = {id:99,origin:'Saved origin',origin_latitude:14.6,origin_longitude:121,destination:'Saved destination',destination_latitude:14.7,destination_longitude:121.1,stops:[...savedStops].reverse(),optimization_strategy:'TomTom Traffic-Aware Optimized',optimization_score:85,estimated_distance:10,estimated_time:12};
+const raw = {id:99,internal_route_only:false,origin:'Saved origin',origin_latitude:14.6,origin_longitude:121,destination:'Saved destination',destination_latitude:14.7,destination_longitude:121.1,stops:[...savedStops].reverse(),optimization_strategy:'TomTom Traffic-Aware Optimized',optimization_score:85,estimated_distance:10,estimated_time:12};
 const original = JSON.stringify(raw);
 const record = context.normalizeRouteRecord(context.cloneRouteRecord(context.normalizeRouteApiRecord(raw)));
 const before = JSON.stringify(record);
@@ -1863,7 +1864,7 @@ it('uses positional saved coordinates and only geocodes missing or invalid repla
 context.geocodeRouteRecord = actualGeocodeRouteRecord;
 const calls = [];
 context.geocodeRouteLocation = async label => { calls.push(label); return {lat:10,lng:20,displayName:label}; };
-const record = {origin:'O',originLatitude:'0',originLongitude:0,destination:'D',destinationLatitude:90,destinationLongitude:-180,stops:['Same','Same'],stopCoordinates:[{id:1,location:'Same',latitude:14,longitude:121},{id:2,location:'Same',latitude:15,longitude:122}]};
+const record = {internalRouteOnly:false,origin:'O',originLatitude:'0',originLongitude:0,destination:'D',destinationLatitude:90,destinationLongitude:-180,stops:['Same','Same'],stopCoordinates:[{id:1,location:'Same',latitude:14,longitude:121},{id:2,location:'Same',latitude:15,longitude:122}]};
 const good = await context.geocodeRouteRecord(record,{usePersistedCoordinates:true});
 assert.deepEqual(calls, []);
 assert.deepEqual(plain(good.origin), {lat:0,lng:0,displayName:'O'});

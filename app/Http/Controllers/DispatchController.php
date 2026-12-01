@@ -7,6 +7,7 @@ use App\Models\DispatchReassignment;
 use App\Models\Driver;
 use App\Models\FleetSetting;
 use App\Models\Reservation;
+use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
@@ -15,6 +16,8 @@ use App\Services\DispatchRecommendationService;
 use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
 use App\Services\GeminiDispatchExplanationService;
+use App\Services\InternalRouteEstimateAttestationService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -887,6 +890,9 @@ class DispatchController extends Controller
                     );
                 }
 
+                $routePlan->setRelation('reservation', $reservation);
+                app(InternalRouteEstimateAttestationService::class)->assertReady($routePlan);
+
                 /*
                 |--------------------------------------------------------------------------
                 | Prevent Duplicate Dispatch
@@ -1538,15 +1544,7 @@ class DispatchController extends Controller
                 | Lock Dispatch + Related Data
                 |--------------------------------------------------------------------------
                 */
-                $dispatch = Dispatch::with([
-                    'reservation.vehicle',
-                    'reservation.driver',
-                    'reservation.routePlan',
-                ])
-                    ->lockForUpdate()
-                    ->findOrFail(
-                        $dispatch->id
-                    );
+                $dispatch = Dispatch::lockForUpdate()->findOrFail($dispatch->id);
 
                 if ($dispatch->archived_at) {
                     throw new \Exception(
@@ -1554,7 +1552,20 @@ class DispatchController extends Controller
                     );
                 }
 
-                $reservation = $dispatch->reservation;
+                $startingTrip = $isLifecycleTransition && $dispatch->trip_status === 'Assigned'
+                    && $validated['trip_status'] === 'En Route';
+                if ($startingTrip) {
+                    // Route writers acquire the route before the reservation. Read evidence after both locks.
+                    $routePlan = RoutePlan::where('reservation_id', $dispatch->reservation_id)->lockForUpdate()->first();
+                    $reservation = Reservation::lockForUpdate()->find($dispatch->reservation_id);
+                    $dispatch->setRelation('reservation', $reservation);
+                    $reservation?->setRelation('routePlan', $routePlan);
+                    $reservation?->load(['vehicle', 'driver']);
+                    $this->authorize('update', $dispatch);
+                } else {
+                    $dispatch->load(['reservation.vehicle', 'reservation.driver', 'reservation.routePlan']);
+                    $reservation = $dispatch->reservation;
+                }
 
                 if (! $reservation) {
                     throw new \Exception(
@@ -1668,6 +1679,10 @@ class DispatchController extends Controller
                     $currentStatus !== 'En Route' &&
                     $newStatus === 'En Route'
                 ) {
+                    if ($startingTrip) {
+                        app(InternalRouteEstimateAttestationService::class)
+                            ->assertReadyForTripStart($reservation, $reservation->routePlan);
+                    }
                     $this->validateTripResourcesAvailable(
                         $reservation
                     );
@@ -1914,6 +1929,8 @@ class DispatchController extends Controller
                 'dispatch' => $updatedDispatch,
             ]);
 
+        } catch (AuthorizationException $exception) {
+            throw $exception;
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,

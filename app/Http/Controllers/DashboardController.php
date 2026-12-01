@@ -11,6 +11,7 @@ use App\Models\FleetSetting;
 use App\Models\Reservation;
 use App\Models\SanitationLog;
 use App\Services\VehicleOperationalHealthService;
+use App\Support\Log1ReservationIdentity;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -607,7 +608,7 @@ class DashboardController extends Controller
                     $reservation =
                         $dispatch->reservation;
 
-                    if (!$reservation) {
+                    if (! $reservation || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                         return null;
                     }
                     return [

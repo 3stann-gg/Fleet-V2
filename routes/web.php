@@ -796,6 +796,11 @@ Route::middleware([
         )->name('route-planning.transition');
 
         Route::post(
+            '/route-planning/{routePlan}/internal-estimate',
+            [RoutePlanController::class, 'attestInternalEstimate']
+        )->name('route-planning.internal-estimate');
+
+        Route::post(
             '/route-planning/{routePlan}/archive',
             [RoutePlanController::class, 'archive']
         )->name('route-planning.archive');

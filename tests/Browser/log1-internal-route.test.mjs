@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { test } from "node:test";
+
+const project = fileURLToPath(new URL("../../", import.meta.url));
+const fixtureFile = fileURLToPath(new URL("log1-route-fixture.php", import.meta.url));
+const chrome = process.env.FLEET_TEST_CHROME || (process.platform === "win32"
+    ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "google-chrome");
+
+async function waitFor(check, label, timeout = 16000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+        try {
+            const result = await check();
+            if (result) return result;
+        } catch {}
+        await sleep(100);
+    }
+    throw new Error("Timed out waiting for " + label);
+}
+
+async function listen(server) {
+    await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
+    return server.address().port;
+}
+
+async function freePort() {
+    const server = http.createServer();
+    const port = await listen(server);
+    await new Promise(resolve => server.close(resolve));
+    return port;
+}
+
+class DevTools {
+    async connect(port) {
+        const info = await waitFor(async () => (await fetch("http://127.0.0.1:" + port + "/json/version")).json(), "Chrome");
+        this.version = info.Browser;
+        this.socket = new WebSocket(info.webSocketDebuggerUrl);
+        this.messages = new Map();
+        this.pages = new Map();
+        this.sequence = 0;
+        await new Promise((resolve, reject) => {
+            this.socket.addEventListener("open", resolve, { once: true });
+            this.socket.addEventListener("error", reject, { once: true });
+        });
+        this.socket.addEventListener("message", ({ data }) => {
+            const event = JSON.parse(data);
+            if (event.id) {
+                this.messages.get(event.id)?.(event);
+            } else {
+                this.pages.get(event.sessionId)?.record(event);
+            }
+        });
+    }
+
+    async send(method, params = {}, sessionId) {
+        const id = ++this.sequence;
+        try {
+            return await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error("DevTools timeout for " + method)),
+                    method === "Page.navigate" ? 45000 : 20000);
+                this.messages.set(id, result => {
+                    clearTimeout(timer);
+                    if (result.error) reject(new Error(result.error.message));
+                    else resolve(result.result);
+                });
+                this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+            });
+        } finally {
+            this.messages.delete(id);
+        }
+    }
+
+    async newPage(origin) {
+        const { browserContextId } = await this.send("Target.createBrowserContext");
+        const { targetId } = await this.send("Target.createTarget", { url: "about:blank", browserContextId });
+        const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
+        const page = new Page((method, params) => this.send(method, params, sessionId), origin);
+        this.pages.set(sessionId, page);
+        await page.send("Network.enable");
+        await page.send("Page.enable");
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1050, deviceScaleFactor: 1, mobile: false });
+        return page;
+    }
+}
+
+class Page {
+    constructor(send, origin) {
+        this.send = send;
+        this.origin = origin;
+        this.requests = [];
+        this.sequence = new Map();
+    }
+
+    record({ method, params }) {
+        if (method === "Network.requestWillBeSent") {
+            const url = new URL(params.request.url);
+            const request = { method: params.request.method, url, status: null };
+            this.requests.push(request);
+            this.sequence.set(params.requestId, request);
+        } else if (method === "Network.responseReceived") {
+            const request = this.sequence.get(params.requestId);
+            if (request) request.status = params.response.status;
+        }
+    }
+
+    async evaluate(expression) {
+        const response = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+        if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
+        return response.result.value;
+    }
+
+    wait(expression, label) {
+        return waitFor(() => this.evaluate(expression), label);
+    }
+
+    async navigate(url) {
+        await this.send("Page.navigate", { url: this.origin + url });
+        await this.wait("location.pathname === " + JSON.stringify(url) + ' && document.readyState === "complete"', url);
+    }
+
+    async click(selector, allowDisabled = false) {
+        const target = JSON.stringify(selector);
+        const point = await this.wait(
+            "(async()=>{const e=document.querySelector(" + target + "); if(!e || (" + !allowDisabled +
+            ' && e.disabled))return null; e.scrollIntoView({block:"center",inline:"center",behavior:"instant"}); ' +
+            "await new Promise(r=>requestAnimationFrame(r)); const q=e.getBoundingClientRect(); const x=q.x+q.width/2,y=q.y+q.height/2; " +
+            "const hit=document.elementFromPoint(x,y); return q.width&&q.height&&((" + allowDisabled +
+            " && e.disabled)||hit&&(hit===e||e.contains(hit)))?{x,y}:null;})()", selector,
+        );
+        for (const type of ["mousePressed", "mouseReleased"]) {
+            await this.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+        }
+    }
+
+    async fill(selector, value) {
+        const selected = await this.evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) +
+            "); e.value=" + JSON.stringify(String(value)) + '; e.dispatchEvent(new Event("input",{bubbles:true})); ' +
+            'e.dispatchEvent(new Event("change",{bubbles:true})); return e.value;})()');
+        assert.equal(selected, String(value));
+    }
+
+    dispatch(reservation) {
+        return this.evaluate('(async()=>{const csrf=document.querySelector("meta[name=csrf-token]").content; ' +
+            'return (await fetch("/dispatch",{ method:"POST",headers:{"Accept":"application/json",' +
+            '"Content-Type":"application/json","X-CSRF-TOKEN":csrf,"X-Requested-With":"XMLHttpRequest"},' +
+            "body:JSON.stringify({reservation_id:" + Number(reservation) + "})})).status;})()");
+    }
+}
+
+async function login(page, account, mailLog) {
+    await page.navigate("/login");
+    const before = (await readFile(mailLog, "utf8").catch(() => "")).length;
+    await page.fill("input[name=email]", account.email);
+    await page.fill("input[name=password]", account.password);
+    await page.click("#loginSubmitBtn");
+    await page.wait('location.pathname==="/two-factor" && document.querySelector("#twoFactorCode")', "two-factor form");
+    const code = await waitFor(async () => {
+        const text = (await readFile(mailLog, "utf8")).slice(before);
+        const heading = text.lastIndexOf("Two-Factor Authentication Code");
+        return heading >= 0 && text.slice(heading).match(/(?:^|[\r\n])\s*(\d{6})\s*(?:$|[\r\n])/m)?.[1];
+    }, "synthetic two-factor mail");
+    await page.fill("#twoFactorCode", code);
+    await page.click("#twoFactorSubmitBtn");
+    await page.wait('location.pathname==="/dashboard" && document.readyState==="complete"', "Dispatcher dashboard");
+}
+
+function assertNoLocationRequests(requests, origin) {
+    const external = requests.filter(({ url }) => url.origin !== origin && (
+        /nominatim|osrm|tomtom|geocod/i.test(url.hostname + url.pathname) ||
+        /synthetic.(?:campus|ward)/i.test(decodeURIComponent(url.href).replace(/\+/g, " "))
+    ));
+    assert.equal(external.length, 0, "The internal route attempted external geocoding or provider routing.");
+    assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
+}
+
+test("Chrome protects internal routes across failed refresh and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
+    const parent = await realpath(path.join(project, "storage/framework/testing"));
+    const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
+    let chromeProcess;
+    let phpProcess;
+    const devtools = new DevTools();
+    const backend = await freePort();
+    const debugPort = await freePort();
+    let routeListUnavailable = false;
+    const proxy = http.createServer((request, response) => {
+        if (routeListUnavailable && request.method === "GET" && request.url === "/route-planning?show_archived=1") {
+            response.writeHead(503, { "Content-Type": "application/json" }).end('{"message":"Synthetic route list outage"}');
+            return;
+        }
+        const forward = http.request({
+            hostname: "127.0.0.1", port: backend, path: request.url, method: request.method,
+            headers: { ...request.headers, connection: "close" }, agent: false,
+        }, reply => {
+            response.writeHead(reply.statusCode, reply.headers);
+            reply.pipe(response);
+        });
+        forward.on("error", () => {
+            if (!response.headersSent) response.writeHead(502);
+            response.end();
+        });
+        request.pipe(forward);
+    });
+    const origin = "http://127.0.0.1:" + await listen(proxy);
+    const offline = http.createServer((_request, response) => response.writeHead(403).end());
+    offline.on("connect", (_request, socket) => socket.destroy());
+    const offlinePort = await listen(offline);
+    try {
+        await Promise.all(["bootstrap", "environment", "app-storage/logs", "app-storage/framework/views",
+            "app-storage/framework/sessions", "app-storage/framework/cache/data"].map(dir => mkdir(path.join(scratch, dir), { recursive: true })));
+        const accounts = Object.fromEntries(["dispatcher", "fleet_manager"].map(role => [
+            role, { email: role + "@fleet-browser.example.invalid", password: "Uat-" + randomBytes(20).toString("hex") },
+        ]));
+        await writeFile(path.join(scratch, "fleet.sqlite"), "");
+        await writeFile(path.join(scratch, "settings.json"), JSON.stringify({ origin, accounts, key: "base64:" + randomBytes(32).toString("base64") }));
+        const environment = { ...process.env, FLEET_BROWSER_TEST_ROOT: scratch };
+        const php = async action => JSON.parse((await promisify(execFile)("php", [fixtureFile, action], { cwd: project, env: environment })).stdout);
+        const routes = await php("seed");
+        phpProcess = spawn("php", ["-S", "127.0.0.1:" + backend, "-t", path.join(project, "public"), fixtureFile], {
+            cwd: project, env: environment, stdio: "ignore", windowsHide: true,
+        });
+        await waitFor(async () => (await fetch(origin + "/login", { signal: AbortSignal.timeout(2000) })).ok, "isolated PHP server");
+        chromeProcess = spawn(chrome, [
+            "--headless=new", "--disable-background-networking", "--disable-component-update", "--no-first-run", "--disable-default-apps",
+            "--disable-gpu", "--disable-quic", "--remote-debugging-port=" + debugPort, "--remote-debugging-address=127.0.0.1",
+            "--user-data-dir=" + path.join(scratch, "chrome"),
+            "--proxy-server=http://127.0.0.1:" + offlinePort,
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost", "about:blank",
+        ], { stdio: "ignore", windowsHide: true });
+        chromeProcess.on("error", error => process.stderr.write("Chrome start failed: " + error.message + "\n"));
+        await devtools.connect(debugPort);
+        const dispatcher = await devtools.newPage(origin);
+        const mailLog = path.join(scratch, "app-storage/logs/laravel.log");
+        await login(dispatcher, accounts.dispatcher, mailLog);
+        await dispatcher.navigate("/route-planning");
+        const row = 'tr[data-route-id="' + routes.OPTIMIZE.route + '"]';
+        const start = dispatcher.requests.length;
+        await dispatcher.click(row + " .view-route");
+        await dispatcher.wait('document.querySelector("#viewRouteModal.show")', "read-only internal route preview");
+        await dispatcher.click("#closeViewRouteBtn");
+        await dispatcher.click(row + " .edit-route");
+        await dispatcher.wait('document.querySelector("#routeFormModal.show")', "internal route editor");
+        assert.equal(await dispatcher.evaluate('document.querySelector("#optimizeRouteBtn").disabled'), true);
+        assert.match(await dispatcher.evaluate('document.querySelector("#routeFormWorkflowMessage").textContent'), /Manual Estimate Attestation/);
+        await dispatcher.click("#optimizeRouteBtn", true);
+        const denial = await dispatcher.evaluate('(async()=>{try{await optimizeRouteWithOsrm(collectRouteFormData({forCalculation:true}));}catch(error){return error.message;}})()');
+        assert.match(denial, /public geocoding is unavailable/i);
+        assertNoLocationRequests(dispatcher.requests.slice(start), origin);
+        routeListUnavailable = true;
+        await dispatcher.fill("#routeNotes", "Synthetic review during a route-list outage");
+        await dispatcher.click("#saveRouteBtn");
+        const update = await waitFor(() => dispatcher.requests.slice(start).find(record => record.url.pathname ===
+            "/route-planning/" + routes.OPTIMIZE.route && record.method === "PUT" && record.status !== null), "route update response");
+        assert.equal(update.status, 200);
+        await waitFor(() => dispatcher.requests.slice(start).find(record => record.url.pathname === "/route-planning"
+            && record.url.searchParams.has("show_archived") && record.status === 503), "failed route-list refresh");
+        const routeId = JSON.stringify(routes.OPTIMIZE.route);
+        await dispatcher.wait(`!isLoadingRouteData && getRouteRecordById(${routeId})?.notes === "Synthetic review during a route-list outage"`, "cached route update");
+        assert.equal(await dispatcher.evaluate(`getRouteRecordById(${routeId}).internalRouteOnly`), true);
+        assert.equal(await dispatcher.evaluate('document.querySelector("#routeMapState").textContent'), "Internal Hospital Route");
+        assertNoLocationRequests(dispatcher.requests.slice(start), origin);
+        routeListUnavailable = false;
+        console.log(devtools.version + " | Internal Optimize disabled and an internal route save survived a failed list refresh with zero public location requests");
+
+        await dispatcher.navigate("/dispatch");
+        assert.equal(await dispatcher.dispatch(routes.INVALID.reservation), 422);
+        await dispatcher.click("#createDispatchBtn");
+        await dispatcher.wait('document.querySelector("#dispatchNumber")?.value.startsWith("DSP-") && ' +
+            'Array.from(document.querySelector("#dispatchReservation").options).some(o=>o.value===' +
+            JSON.stringify(String(routes.DISPATCH.reservation)) + ")", "available Ready LOG 1 reservation");
+        await dispatcher.fill("#dispatchReservation", routes.DISPATCH.reservation);
+        await dispatcher.wait('document.querySelector("#dispatchDriver")?.value && !document.querySelector("#dispatchForm [type=submit]").disabled', "assigned driver and Save Dispatch");
+        assert.deepEqual(await dispatcher.evaluate('({empty:document.querySelector("#dispatchPatient").value==="",readonly:document.querySelector("#dispatchPatient").readOnly})'),
+            { empty: true, readonly: true });
+        const writes = dispatcher.requests.length;
+        await dispatcher.click("#dispatchForm [type=submit]");
+        const posted = await waitFor(() => dispatcher.requests.slice(writes).find(record => record.url.pathname === "/dispatch" && record.method === "POST" && record.status !== null), "Save Dispatch response");
+        assert.equal(posted.status, 201);
+        await dispatcher.wait('document.querySelector("#dispatchTableBody").textContent.includes("Pending")', "Pending dispatch row");
+        const manager = await devtools.newPage(origin);
+        await login(manager, accounts.fleet_manager, mailLog);
+        assert.equal(await manager.dispatch(routes.DISPATCH.reservation), 403);
+        assert.deepEqual(await php("verify"), { dispatches: [{ reservation_id: routes.DISPATCH.reservation, trip_status: "Pending" }], patientName: null });
+        console.log("Save Dispatch HTTP 201 | Invalid current evidence HTTP 422 | Unauthorized HTTP 403 | Exactly one Pending row and no patient name");
+    } finally {
+        devtools.socket?.close();
+        proxy.closeAllConnections();
+        proxy.close();
+        offline.closeAllConnections();
+        offline.close();
+        chromeProcess?.kill();
+        phpProcess?.kill();
+        await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+    }
+});
