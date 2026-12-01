@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Log1DeliveryBooking;
 use App\Services\Log1DeliveryClient;
+use App\Support\Log1ReservationIdentity;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -209,6 +210,7 @@ it('creates one minimal Fleet reservation on the dispatcher-selected schedule', 
         'schedule_date' => '2026-11-30', 'schedule_time' => '13:15',
         'shipment_id' => null, 'patient_name' => null, 'contact_number' => null, 'notes' => null,
         'vehicle_id' => null, 'driver_id' => null,
+        'log1_delivery_identity' => Log1ReservationIdentity::digest('log1-staging', LOG1_BOOKING_ID),
     ])->assertDatabaseHas('log1_delivery_reservations', [
         'source' => 'log1-staging', 'delivery_id' => LOG1_BOOKING_ID, 'reservation_id' => $reservation->id,
         'receiving_department' => 'Synthetic Receiving Department', 'receiving_point' => 'Synthetic Receiving Bay',

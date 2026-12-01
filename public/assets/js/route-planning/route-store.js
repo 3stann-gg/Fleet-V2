@@ -490,6 +490,8 @@ function normalizeRouteApiRecord(raw, index = 0) {
         id: raw.id === null || raw.id === undefined ? "" : String(raw.id),
         estimateRevision: raw.estimate_revision === undefined || raw.estimate_revision === null ? null : Number(raw.estimate_revision),
         estimateProvenance: raw.estimate_provenance || null,
+        internalRoute: raw.internal_route || null,
+        internalRouteOnly: typeof raw.internal_route_only === "boolean" ? raw.internal_route_only : null,
         reservationId:
             raw.reservation_id === null || raw.reservation_id === undefined
                 ? ""
@@ -670,6 +672,10 @@ function normalizeRouteRecord(raw, index = 0) {
     const updatedAt = raw.updatedAt || createdAt;
     return {
         id: String(raw.id || "").trim(),
+        estimateRevision: raw.estimateRevision ?? null,
+        estimateProvenance: raw.estimateProvenance || null,
+        internalRoute: raw.internalRoute || null,
+        internalRouteOnly: typeof raw.internalRouteOnly === "boolean" ? raw.internalRouteOnly : null,
         reservationId: String(raw.reservationId || "").trim(),
         reservationNumber: String(raw.reservationNumber || "").trim(),
         routeNumber: String(raw.routeNumber || "").trim(),
@@ -967,7 +973,9 @@ async function fetchRoutePlanById(id) {
         return null;
     }
 
-    const record = normalizeRouteApiRecord({...data.routePlan, estimate_provenance: data.estimateProvenance}, 0);
+    const record = normalizeRouteApiRecord({
+        ...data.routePlan, estimate_provenance: data.estimateProvenance, internal_route: data.internalRoute,
+    }, 0);
 
     if (record) {
         upsertRouteRecord(record);
@@ -1088,6 +1096,17 @@ async function transitionRoutePlanApi(id, payload) {
         ...data,
         routePlan,
     };
+}
+
+async function attestInternalRouteEstimateApi(id, payload) {
+    const data = await routeApiRequest(
+        `${ROUTE_API_BASE}/${encodeURIComponent(id)}/internal-estimate`,
+        { method: "POST", body: JSON.stringify(payload) },
+    );
+
+    return normalizeRouteApiRecord({
+        ...data.routePlan, estimate_provenance: data.estimateProvenance, internal_route: data.internalRoute,
+    });
 }
 
 /**

@@ -623,6 +623,7 @@
               <i class="ph ph-x" aria-hidden="true"></i>
             </button>
           </div>
+          <form id="internalRouteEstimateForm"></form>
           <form id="routeForm" class="operational-modal-form">
             <div class="modal-body">
               <div class="route-modal-workflow" aria-label="Route form workflow">
@@ -726,8 +727,43 @@
                 </div>
                 <div class="form-section-heading">
                   <h3>Distance &amp; Estimated Time</h3>
-                  <p>Read-only values produced by the existing route optimization workflow.</p>
+                  <p>Saved routing or measured estimates.</p>
                 </div>
+                <div id="internalRouteContext" class="form-group full-width" aria-live="polite" hidden></div>
+                @can('create', \App\Models\RoutePlan::class)
+                  <fieldset id="internalRouteEstimate" class="form-group full-width" hidden>
+                    <legend>Attest internal route estimate</legend>
+                    <p>Use an on-site measurement or approved facility record when public routing cannot resolve the internal route. Save any route edits before attesting.</p>
+                    <div class="form-group">
+                      <label for="internalRouteDistance">Measured distance (km)</label>
+                      <input form="internalRouteEstimateForm" type="number" id="internalRouteDistance" min="0.01" max="100" step="0.01" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="internalRouteMinutes">Estimated travel time (minutes)</label>
+                      <input form="internalRouteEstimateForm" type="number" id="internalRouteMinutes" min="1" max="1440" step="1" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="internalRouteMethod">Measurement source</label>
+                      <select form="internalRouteEstimateForm" id="internalRouteMethod" required>
+                        <option value="">Select a source</option>
+                        <option value="on_site_measurement">On-site measurement</option>
+                        <option value="approved_facility_record">Approved facility record</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label for="internalRouteNotes">Measurement notes (20–2,000 characters)</label>
+                      <textarea form="internalRouteEstimateForm" id="internalRouteNotes" minlength="20" maxlength="2000" rows="3" required></textarea>
+                    </div>
+                    <div class="form-group">
+                      <label for="internalRouteSameCampus">
+                        <input form="internalRouteEstimateForm" type="checkbox" id="internalRouteSameCampus" required>
+                        I confirm the pickup, receiving point, and any stops are on the same hospital campus.
+                      </label>
+                    </div>
+                    <p id="internalRouteEstimateFeedback" role="status"></p>
+                    <button form="internalRouteEstimateForm" type="submit" id="saveInternalRouteEstimate" class="btn-outline">Save and attest estimate</button>
+                  </fieldset>
+                @endcan
                 <div class="form-group">
                   <label for="routeEstimatedDistance">Estimated Distance</label>
                   <input type="text" id="routeEstimatedDistance" readonly placeholder="Run optimization" />

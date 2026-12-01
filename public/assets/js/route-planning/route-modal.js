@@ -17,6 +17,7 @@ let routeModalsInitialized = false;
 let routeFormMode = "add"; // add | edit
 let routeEditingId = null;
 let routeObservedEstimateRevision = null;
+let routeInternalContext = null;
 let routeDeleteTargetId = null;
 
 /* ==========================================
@@ -175,7 +176,7 @@ function resetRouteOptimizationMode() {
 
 function changeRouteOptimizationMode() {
     invalidateRouteSaveContext();
-    routeOptimizationModeNeedsCalculation = true;
+    routeOptimizationModeNeedsCalculation = !internalRouteOptimizationBlocker();
     resetRouteOptimization();
 }
 
@@ -197,23 +198,51 @@ function isRouteSaveCurrent(operation, checkInputs = true) {
             operation.fingerprint === routeCalculationFingerprint()));
 }
 
+function internalRouteOptimizationBlocker(mode) {
+    if (routeInternalContext === false) return null;
+    if (routeInternalContext === null) return "Route privacy classification is unavailable. Reload the route or reservation.";
+    const approvedPoints = trustedInternalRoutePoints({
+        internalRoute: routeInternalContext,
+        internalRouteOnly: true,
+        origin: document.getElementById("routeOrigin")?.value.trim(),
+        destination: document.getElementById("routeDestination")?.value.trim(),
+        stops: getRouteStopsFromForm(),
+    });
+    const requiresVerifiedRouting = routeInternalContext?.manual_estimate_allowed === false ||
+        document.getElementById("routePriority")?.value.toLowerCase() === "emergency";
+    if (!approvedPoints || !routeEditingId || !isPlannedRoutePreviewEnabled()) {
+        if (requiresVerifiedRouting) return "Emergency routes require verified planned routing with approved facility coordinates.";
+        return routeEditingId
+            ? "Approved provider routing is unavailable. Use Manual Estimate Attestation."
+            : "Save the draft to use Manual Estimate Attestation.";
+    }
+    if ((mode ?? getRouteOptimizationMode()) !== "planned") {
+        if (requiresVerifiedRouting) return "Choose AI-9 Planned Optimization for the approved facility coordinates.";
+        return "Choose AI-9 Planned Optimization for the approved facility coordinates, or use Manual Estimate Attestation.";
+    }
+    return null;
+}
+
 function refreshRouteTrafficCooldownControls() {
     window.clearTimeout?.(routeTrafficCooldownTimer);
     routeTrafficCooldownTimer = null;
     const button = document.getElementById("optimizeRouteBtn");
     if (!button) return;
     const error = getRouteTrafficRateLimitError(document.getElementById("routeComparisonEnabled")?.checked === true);
-    if (error) {
+    const blocker = internalRouteOptimizationBlocker() ?? error?.message;
+    if (blocker) {
         if (button.dataset.routeCooldownLocked !== "true") button.dataset.routeCooldownTitle = button.title || "";
         button.dataset.routeCooldownLocked = "true";
         button.disabled = true;
-        button.title = error.message;
-        routeTrafficCooldownTimer = window.setTimeout?.(refreshRouteTrafficCooldownControls, Math.min(error.retryAfter * 1000 + 10, 2147483647));
+        button.title = blocker;
     } else if (button.dataset.routeCooldownLocked === "true") {
         button.disabled = routeOptimizationRequestPending;
         button.title = button.dataset.routeCooldownTitle || "";
         delete button.dataset.routeCooldownLocked;
         delete button.dataset.routeCooldownTitle;
+    }
+    if (error) {
+        routeTrafficCooldownTimer = window.setTimeout?.(refreshRouteTrafficCooldownControls, Math.min(error.retryAfter * 1000 + 10, 2147483647));
     }
 }
 
@@ -268,6 +297,86 @@ function renderRouteDepartureContext(result) {
 function routeProvenanceDescription(evidence) {
     if (typeof evidence?.label !== "string") return "Calculation departure assumptions were not recorded for this saved route.";
     return evidence.label + (evidence.status === "current_planned" ? ". Requested context only; future traffic accuracy remains unverified." : ".");
+}
+
+function internalRouteAttestationLabel(attestation) {
+    if (!attestation) return "";
+    const source = attestation.measurement_method === "on_site_measurement"
+        ? "On-site measurement" : "Approved facility record";
+    return `Internally attested · ${source}`;
+}
+
+function applyInternalRouteContext(details, classification = null) {
+    routeInternalContext = classification === true ? (details || true)
+        : classification === false && !details ? false : null;
+    const origin = document.getElementById("routeOrigin");
+    const destination = document.getElementById("routeDestination");
+    const department = document.getElementById("routeDepartment");
+    if (origin) origin.readOnly = Boolean(routeInternalContext);
+    if (destination) destination.readOnly = Boolean(routeInternalContext);
+    if (department) department.disabled = Boolean(routeInternalContext);
+    const context = document.getElementById("internalRouteContext");
+    if (context) {
+        const evidence = internalRouteAttestationLabel(details?.attestation);
+        context.hidden = !routeInternalContext;
+        context.textContent = details
+            ? `LOG 1 destination address: ${details.address || "Unavailable"}. ${evidence || (details.manual_estimate_allowed === false
+                ? "Emergency routes require a verified route calculation."
+                : "Use a verified route calculation or attest an eligible manual estimate after saving the draft.")}`
+            : (routeInternalContext ? "Internal Hospital Route" : "");
+    }
+    const fields = document.getElementById("internalRouteEstimate");
+    if (fields) {
+        fields.hidden = details?.attestation_available !== true;
+        fields.disabled = fields.hidden;
+    }
+    document.getElementById("internalRouteEstimateForm")?.reset();
+    const feedback = document.getElementById("internalRouteEstimateFeedback");
+    if (feedback) feedback.textContent = "";
+    const button = document.getElementById("saveInternalRouteEstimate");
+    if (button) button.disabled = false;
+}
+
+async function saveInternalRouteEstimate() {
+    const button = document.getElementById("saveInternalRouteEstimate");
+    const feedback = document.getElementById("internalRouteEstimateFeedback");
+    const field = id => document.getElementById(id);
+    if (!button || button.disabled || !feedback || routeSaveOperation || !canUpdateRoute()
+        || !routeEditingId || routeInternalContext?.attestation_available !== true
+        || !Number.isSafeInteger(routeObservedEstimateRevision)) return;
+
+    const distance = field("internalRouteDistance");
+    const time = field("internalRouteMinutes");
+    const method = field("internalRouteMethod").value;
+    const notes = field("internalRouteNotes").value.trim();
+    const sameCampus = field("internalRouteSameCampus").checked;
+    if (!distance.value || !time.value || !distance.validity.valid || !time.validity.valid
+        || !method || notes.length < 20 || notes.length > 2000 || !sameCampus) {
+        feedback.textContent = "Enter a valid distance and time, choose a measurement source, add notes, and confirm the campus.";
+        return;
+    }
+
+    const generation = routeFormGeneration;
+    button.disabled = true;
+    feedback.textContent = "Saving estimate…";
+    try {
+        const route = await attestInternalRouteEstimateApi(routeEditingId, {
+            expected_estimate_revision: routeObservedEstimateRevision,
+            review_snapshot: routeInternalContext.review_snapshot,
+            estimated_distance: distance.value,
+            estimated_time: time.value,
+            measurement_method: method,
+            verification_notes: notes,
+            same_campus_confirmed: sameCampus,
+        });
+        if (generation !== routeFormGeneration) return;
+        await openRouteFormModal("edit", route);
+        window.showToast?.("Internal route estimate saved and attested.", "success");
+    } catch (error) {
+        if (generation === routeFormGeneration) feedback.textContent = error.message || "Could not attest the estimate.";
+    } finally {
+        if (generation === routeFormGeneration) button.disabled = false;
+    }
 }
 
 function clearRouteComparison() {
@@ -542,8 +651,9 @@ function updateRouteFormWorkflowUi(reservation = null) {
     let activeStep = 0;
     let message = "Complete the route plan, then optimize it.";
     let primaryAction = "saveRouteBtn";
+    const internalOptimizationBlocker = internalRouteOptimizationBlocker();
 
-    if (routeOptimizationModeNeedsCalculation) {
+    if (routeOptimizationModeNeedsCalculation && !internalOptimizationBlocker) {
         activeStep = hasPlan ? 1 : 0;
         message = "Optimization mode changed. Run Optimize before applying or saving.";
         primaryAction = "optimizeRouteBtn";
@@ -553,6 +663,9 @@ function updateRouteFormWorkflowUi(reservation = null) {
             status === "Completed"
                 ? "This route is complete and shown for reference."
                 : "Ready for Dispatch was confirmed by the server.";
+    } else if (internalOptimizationBlocker && hasPlan && !routeInternalContext?.attestation) {
+        activeStep = 1;
+        message = internalOptimizationBlocker;
     } else if (hasGeneratedOptimization) {
         activeStep = 2;
         message = "Optimization generated. Review it before applying.";
@@ -565,8 +678,8 @@ function updateRouteFormWorkflowUi(reservation = null) {
                 : "Optimization is applied and already persisted.";
     } else if (hasPlan) {
         activeStep = 1;
-        message = "Route details are ready. Run optimization to continue.";
-        primaryAction = "optimizeRouteBtn";
+        message = internalOptimizationBlocker ?? "Route details are ready. Run optimization to continue.";
+        primaryAction = internalOptimizationBlocker ? "saveRouteBtn" : "optimizeRouteBtn";
     }
 
     const messageElement = document.getElementById(
@@ -592,7 +705,7 @@ function updateRouteFormWorkflowUi(reservation = null) {
     setRouteWorkflowPrimaryAction(primaryAction);
     const saveButton = document.getElementById("saveRouteBtn");
     if (saveButton && !routeSaveOperation?.ownsSubmitButton) {
-        saveButton.disabled = Boolean(routeOptimizationModeNeedsCalculation || routePlannedPreview ||
+        saveButton.disabled = Boolean((routeOptimizationModeNeedsCalculation && !internalOptimizationBlocker) || routePlannedPreview ||
             (routePendingOptimization?.calculationMode === "planned") ||
             isNonSaveEligibleRouteResult(routeLastOptimization));
     }
@@ -911,6 +1024,11 @@ function applyReservationToRouteForm(reservation) {
     const departmentInput = document.getElementById("routeDepartment");
     const departureDateInput = document.getElementById("routeDepartureDate");
     const departureTimeInput = document.getElementById("routeDepartureTime");
+    const internal = reservation.internal_route_defaults;
+    if (routeInternalContext !== false && reservation.internal_route_only === false && !internal) {
+        renderRouteStops([]);
+    }
+    applyInternalRouteContext(internal, reservation.internal_route_only);
     if (originInput) {
     /*
     |--------------------------------------------------------------------------
@@ -924,6 +1042,7 @@ function applyReservationToRouteForm(reservation) {
     |--------------------------------------------------------------------------
     */
         originInput.value =
+            internal?.origin ||
             reservation.pickup_facility?.name ||
             reservation.pickup_location ||
             "";
@@ -938,6 +1057,7 @@ function applyReservationToRouteForm(reservation) {
     |--------------------------------------------------------------------------
     */
         destinationInput.value =
+            internal?.destination ||
             reservation.destination_facility?.name ||
             reservation.destination ||
             "";
@@ -950,7 +1070,7 @@ function applyReservationToRouteForm(reservation) {
             getRoutePriorityLabel(reservation.canonical_priority || reservation.priority);
     }
     if (departmentInput) {
-        departmentInput.value = reservation.department || "";
+        departmentInput.value = internal?.department || reservation.department || "";
     }
     if (departureDateInput) {
         departureDateInput.value = String(
@@ -1116,6 +1236,8 @@ function collectRouteFormData({ forCalculation = false } = {}) {
 
     return {
         reservationId: get("routeReservation"),
+        internalRoute: routeInternalContext,
+        internalRouteOnly: routeInternalContext === null ? null : routeInternalContext !== false,
         routeNumber: get("routeNumber"),
         origin: get("routeOrigin"),
         destination: get("routeDestination"),
@@ -1306,6 +1428,8 @@ async function optimizeRouteWithOsrm(data, options = {}) {
         {
             origin: data.origin,
             destination: data.destination,
+            internalRoute: data.internalRoute,
+            internalRouteOnly: data.internalRouteOnly,
             originLatitude: null,
             originLongitude: null,
             destinationLatitude: null,
@@ -1913,6 +2037,7 @@ async function openRouteFormModal(mode, record = null) {
             console.warn("Unable to refresh route before editing:", error);
         }
         routeObservedEstimateRevision = Number.isSafeInteger(fullRoute.estimateRevision) ? fullRoute.estimateRevision : null;
+        applyInternalRouteContext(fullRoute.internalRoute, fullRoute.internalRouteOnly);
         const evidencePanel = document.getElementById("routeDepartureContext");
         if (evidencePanel && fullRoute.estimateProvenance) {
             evidencePanel.hidden = false;
@@ -2090,6 +2215,7 @@ async function openRouteFormModal(mode, record = null) {
         }
 
         form.reset();
+        applyInternalRouteContext(null);
 
         resetRouteResourceDisplay();
         resetRouteOptimization();
@@ -2176,6 +2302,7 @@ function closeRouteFormModal() {
     document.body.style.overflow = "";
     routeEditingId = null;
     routeObservedEstimateRevision = null;
+    applyInternalRouteContext(null);
     routeFormMode = "add";
     resetRouteOptimizationMode();
     routeLastOptimization = null;
@@ -2237,7 +2364,10 @@ function openViewRouteModal(record) {
     set("viewRouteNotes", record.notes);
     set("viewRouteCreated", formatRouteCreated(record.createdAt));
     set("viewRouteUpdated", formatRouteCreated(record.updatedAt));
-    set("viewRouteCalculationContext", routeProvenanceDescription(record.estimateProvenance));
+    set("viewRouteCalculationContext", [
+        routeProvenanceDescription(record.estimateProvenance),
+        internalRouteAttestationLabel(record.internalRoute?.attestation),
+    ].filter(Boolean).join(" "));
 
     /*
   |--------------------------------------------------------------------------
@@ -2378,7 +2508,7 @@ function closeDeleteRouteModal() {
 }
 */ 
 async function saveRouteFromForm() {
-    if (routeOptimizationModeNeedsCalculation) {
+    if (routeOptimizationModeNeedsCalculation && !internalRouteOptimizationBlocker()) {
         window.showToast?.("Optimization mode changed. Run Optimize before saving.", "warning");
         return;
     }
@@ -2451,7 +2581,7 @@ async function saveRouteFromForm() {
             data.destination &&
             (data.estimatedDistance === "" ||
                 data.estimatedTravelTimeMinutes === "");
-        if (routeModuleSettings.preferOptimized && needsOptimization) {
+        if (routeModuleSettings.preferOptimized && needsOptimization && routeInternalContext === false) {
             try {
                 const calculation = runRouteOptimization({
                     showSuccessToast: false,
@@ -2682,6 +2812,8 @@ async function duplicateRouteFromView(routeId) {
 }
 
 async function runRouteOptimization({ showSuccessToast = true, calculationMode = "legacy" } = {}) {
+    const blocker = internalRouteOptimizationBlocker(calculationMode);
+    if (blocker) throw new Error(blocker);
     if (calculationMode === "planned" && !isPlannedRoutePreviewEnabled()) {
         throw routeSemanticError("ROUTE_PLANNED_MODE_DISABLED", "Planned departure previews are not enabled.");
     }
@@ -2853,6 +2985,10 @@ function initRoutePlanningModals() {
     };
     comparisonForm?.addEventListener("input", invalidatePlannedInputs);
     comparisonForm?.addEventListener("change", invalidatePlannedInputs);
+    document.getElementById("internalRouteEstimateForm")?.addEventListener("submit", event => {
+        event.preventDefault();
+        void saveInternalRouteEstimate();
+    });
     if (comparisonForm && typeof MutationObserver === "function") {
         new MutationObserver(() => {
             if (routeLastOptimization?.calculationMode === "planned" && routeLastOptimization.optimizationApplied === true &&
@@ -2889,6 +3025,7 @@ function initRoutePlanningModals() {
             const reservation = getSelectedRouteReservation();
 
             if (!reservation) {
+                applyInternalRouteContext(null);
                 resetRouteResourceDisplay();
                 resetRouteOptimization();
                 updateRouteFormWorkflowUi();

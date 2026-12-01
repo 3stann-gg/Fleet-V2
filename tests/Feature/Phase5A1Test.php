@@ -89,6 +89,8 @@ it('validates dispatch patient names using the selected server reservation rathe
     'administrative null patient' => [['type' => 'administrative_trip'], true],
     'administrative named patient' => [['type' => 'administrative_trip', 'patient' => 'Synthetic Person'], true],
     'administrative whitespace absent patient' => [['type' => 'administrative_trip', 'patient' => '   '], true],
+    'medical supply delivery null patient' => [['type' => 'medical_supply_delivery', 'label' => 'Medical Supply Delivery'], true],
+    'legacy supply delivery null patient' => [['type' => 'Supply Delivery'], true],
     'canonical type overrides conflicting display' => [['type' => 'administrative_trip', 'label' => 'Patient Transfer'], true],
     'string reservation ID' => [['type' => 'administrative_trip', 'recordId' => '42'], true],
     'patient transfer null' => [['type' => 'patient_transfer'], false],
@@ -106,6 +108,7 @@ it('validates dispatch patient names using the selected server reservation rathe
     'mismatched selected ID' => [['type' => 'administrative_trip', 'recordId' => 43], false],
     'pending reservation has no exemption' => [['type' => 'administrative_trip', 'status' => 'Pending'], false],
     'stored name cannot be silently cleared' => [['type' => 'administrative_trip', 'storedPatient' => 'Synthetic Person'], false],
+    'medical supply delivery stored name cannot be silently cleared' => [['type' => 'medical_supply_delivery', 'storedPatient' => 'Synthetic Person'], false],
 ]);
 
 it('preserves all other dispatch form requirements for a null-patient administrative trip', function (string $field, string $value) {
@@ -130,8 +133,8 @@ it('clears a patient validation error when switching to a valid administrative r
         ->and($result['patientValue'])->toBe('');
 });
 
-it('submits the original reservation identity without inventing patient data', function () {
-    $result = p51DispatchValidation(['type' => 'administrative_trip', 'submit' => true]);
+it('submits the original reservation identity without inventing patient data', function (string $type) {
+    $result = p51DispatchValidation(['type' => $type, 'submit' => true]);
 
     expect($result['valid'])->toBeTrue()
         ->and($result['patientValue'])->toBe('')
@@ -145,7 +148,7 @@ it('submits the original reservation identity without inventing patient data', f
     $view = file_get_contents(resource_path('views/components/dispatch/add-dispatch-modal.blade.php'));
     preg_match('/<input[^>]*id="dispatchPatient"[^>]*>/', $view, $patient);
     expect($patient[0])->toContain('readonly')->not->toContain('required');
-});
+})->with(['administrative_trip', 'medical_supply_delivery', 'Supply Delivery']);
 
 it('creates a pending administrative dispatch without changing its null-patient reservation', function () {
     $vehicle = p51Vehicle();

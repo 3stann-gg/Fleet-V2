@@ -330,7 +330,7 @@ async function loadEditReservationOptions(
     try {
         const params = new URLSearchParams({
             schedule_date: date,
-            schedule_time: time,
+            schedule_time: time.slice(0, 5),
         });
         (
             window.ReservationCapabilityFields?.selected(

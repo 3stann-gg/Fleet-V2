@@ -11,6 +11,7 @@ use App\Models\RouteEstimateProvenance;
 use App\Models\RoutePlan;
 use App\Models\RouteStop;
 use App\Models\User;
+use App\Support\Log1ReservationIdentity;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
@@ -152,7 +153,9 @@ final class RouteEstimateProvenanceService
                 $hasHistory = $latest !== null;
                 $this->require(! $hasHistory || $this->integer($latest, 1) <= $base, 'Provenance history exceeds the route revision.');
             }
-            $protected = $recording || $hasHistory || ($base !== null && $base > 0);
+            $internal = Log1ReservationIdentity::requiresInternalRouting($reservation);
+            $this->require(! $internal || $installed, 'LOG 1 route revision storage is unavailable.');
+            $protected = $internal || $recording || $hasHistory || ($base !== null && $base > 0);
             if ($protected) {
                 $this->requireExpectedRevision($expectedRevision, $base);
             }
@@ -298,6 +301,9 @@ final class RouteEstimateProvenanceService
         }
         (new RouteEstimateProvenanceReadinessService)->installed($route->getConnection());
         $this->requireExpectedRevision($revision, $this->integer($route->estimate_revision));
+        if (Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+            app(InternalRouteEstimateAttestationService::class)->requireProviderCoordinates($reservation, $submission['route']['coordinates'] ?? []);
+        }
         try {
             $this->require(in_array($route->status, ['Draft', 'Planned'], true) && $reservation->status === 'Approved'
                 && ! $reservation->dispatch()->exists(), 'This route is no longer eligible for planned saving.');
@@ -383,7 +389,7 @@ final class RouteEstimateProvenanceService
      * @param  Closure(Connection, RoutePlan, array<string, mixed>): AuditLog  $audit
      * @return array{route_id: int, reservation_id: int, source_route_revision: int, saved_route_revision: int, estimate_changed: bool, provenance_id: ?int, closed_provenance_id: ?int, audit_id: int, summary: array}
      */
-    public function writeManualEstimate(string $connectionName, int $routeId, int $reservationId, int $expectedRevision, int $actorId, array $changes, Closure $authorize, Closure $audit): array
+    public function writeManualEstimate(string $connectionName, int $routeId, int $reservationId, int $expectedRevision, int $actorId, array $changes, Closure $authorize, Closure $audit, bool $recordUnchanged = false): array
     {
         $this->integer($routeId, 1);
         $this->integer($reservationId, 1);
@@ -394,7 +400,7 @@ final class RouteEstimateProvenanceService
         $this->require(in_array($connection->getDriverName(), ['sqlite', 'mysql', 'mariadb'], true), 'Unsupported writer connection.');
         $this->require($connection->transactionLevel() === 0 && ! $connection->getPdo()->inTransaction(), 'The writer requires its own top-level transaction.');
 
-        return $this->writerTransaction($connection, function () use ($connection, $connectionName, $routeId, $reservationId, $expectedRevision, $actorId, $changes, $authorize, $audit): array {
+        return $this->writerTransaction($connection, function () use ($connection, $connectionName, $routeId, $reservationId, $expectedRevision, $actorId, $changes, $authorize, $audit, $recordUnchanged): array {
             $route = RoutePlan::on($connectionName)->whereKey($routeId)->lockForUpdate()->firstOrFail();
             $reservation = Reservation::on($connectionName)->whereKey($route->reservation_id)->lockForUpdate()->firstOrFail();
             $actor = User::on($connectionName)->findOrFail($actorId);
@@ -436,10 +442,11 @@ final class RouteEstimateProvenanceService
             $this->assertUnboundPatch($route, $unboundPatch);
             $this->require($snapshot['departure_date'] === $this->date($reservation->getAttributes()['schedule_date']) && $snapshot['departure_time'] === $this->time($reservation->getAttributes()['schedule_time']), 'Manual route schedule must match its locked reservation.');
             $changed = $this->canonicalJson($before) !== $this->canonicalJson($snapshot);
+            $record = $changed || ($recordUnchanged && $current === null);
             $now = CarbonImmutable::now('UTC');
             $closedId = null;
             $next = $current;
-            if ($changed) {
+            if ($record) {
                 $this->require($base < PHP_INT_MAX, 'Route estimate revision exhausted.');
                 $this->require(RoutePlan::on($connectionName)->whereKey($routeId)->where('reservation_id', $reservationId)->where('estimate_revision', $base)->update(['estimate_revision' => $base + 1]) === 1, 'Route revision advancement failed.');
                 if ($current !== null) {
@@ -472,11 +479,11 @@ final class RouteEstimateProvenanceService
             }
             $result = [
                 'route_id' => $routeId, 'reservation_id' => $reservationId, 'source_route_revision' => $base,
-                'saved_route_revision' => $changed ? $base + 1 : $base, 'estimate_changed' => $changed,
+                'saved_route_revision' => $record ? $base + 1 : $base, 'estimate_changed' => $changed,
                 'provenance_id' => $next?->id, 'closed_provenance_id' => $closedId, 'audit_id' => null,
                 'summary' => $this->summary($route, $next),
             ];
-            $this->require(! $changed || ($next?->id !== $closedId && $result['summary']['status'] === 'manual_unverified'), 'The inserted manual provenance could not be verified as persisted.');
+            $this->require(! $record || ($next?->id !== $closedId && $result['summary']['status'] === 'manual_unverified'), 'The inserted manual provenance could not be verified as persisted.');
             $this->assertWriterTransaction($connection);
             $auditWatermark = AuditLog::on($connectionName)->max('id') ?? 0;
             $auditRecord = $audit($connection, clone $route, $result);
