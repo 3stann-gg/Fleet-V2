@@ -25,6 +25,8 @@
 !resources/**
 !routes/
 !routes/**
+!docker/
+!docker/supervisord.conf
 
 # Never copy host runtime state; Dockerfile creates writable runtime directories.
 bootstrap/cache/**
