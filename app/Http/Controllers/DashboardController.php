@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Vehicle;
-use App\Models\Driver;
 use App\Models\Dispatch;
-use App\Models\Maintenance;
+use App\Models\Driver;
 use App\Models\FleetNotification;
 use App\Models\FleetSetting;
+use App\Models\Maintenance;
 use App\Models\Reservation;
 use App\Models\SanitationLog;
+use App\Models\Vehicle;
 use App\Services\VehicleOperationalHealthService;
 use App\Support\Log1ReservationIdentity;
 use Carbon\Carbon;
@@ -44,47 +44,39 @@ class DashboardController extends Controller
         $dashboardPermissions = [
             'role' => $role,
 
-            'canSeeDispatchQueue' =>
-                $user->hasRole(
-                    'fleet_manager',
-                    'dispatcher',
-                    'driver',
-                    'department_head',
-                    'it_admin'
-                ),
+            'canSeeDispatchQueue' => $user->hasRole(
+                'fleet_manager',
+                'dispatcher',
+                'driver',
+                'department_head',
+                'it_admin'
+            ),
 
-            'canSeeDriverPool' =>
-                $user->hasRole(
-                    'fleet_manager',
-                    'dispatcher',
-                    'it_admin'
-                ),
+            'canSeeDriverPool' => $user->hasRole(
+                'fleet_manager',
+                'dispatcher',
+                'it_admin'
+            ),
 
-            'canSeeMaintenance' =>
-                $user->hasRole(
-                    'fleet_manager',
-                    'dispatcher',
-                    'finance',
-                    'maintenance',
-                    'it_admin'
-                ),
+            'canSeeMaintenance' => $user->hasRole(
+                'fleet_manager',
+                'dispatcher',
+                'finance',
+                'maintenance',
+                'it_admin'
+            ),
 
             'canSeeFleetStatus' => true,
 
-            'canSeeDriverVehicleRatio' =>
-                $canSeeDriverVehicleRatio,
+            'canSeeDriverVehicleRatio' => $canSeeDriverVehicleRatio,
 
-            'canOpenVehicles' =>
-                $user->canViewModule('vehicles'),
+            'canOpenVehicles' => $user->canViewModule('vehicles'),
 
-            'canOpenDispatch' =>
-                $user->canViewModule('dispatch'),
+            'canOpenDispatch' => $user->canViewModule('dispatch'),
 
-            'canOpenDrivers' =>
-                $user->canViewModule('drivers'),
+            'canOpenDrivers' => $user->canViewModule('drivers'),
 
-            'canOpenMaintenance' =>
-                $user->canViewModule('maintenance'),
+            'canOpenMaintenance' => $user->canViewModule('maintenance'),
         ];
 
         /*
@@ -209,7 +201,7 @@ class DashboardController extends Controller
                     'department_head'
                 )
             ) {
-                if (!$department) {
+                if (! $department) {
                     $query->whereRaw('1 = 0');
 
                     return $query;
@@ -611,29 +603,23 @@ class DashboardController extends Controller
                     if (! $reservation || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                         return null;
                     }
-                    return [
-                        'id' =>
-                            $dispatch->id,
 
-                        'dispatch_number' =>
-                            $dispatch->dispatch_number,
-                        'status' =>
-                            $dispatch->trip_status,
-                        'pickup' =>
-                            $reservation->pickup_location,
-                        'destination' =>
-                            $reservation->destination,
-                        'vehicle' =>
-                            $reservation->vehicle
-                                ?->display_label,
-                        'driver' =>
-                            trim(
-                                ($reservation->driver
-                                    ?->first_name ?? '')
-                                . ' ' .
-                                ($reservation->driver
-                                    ?->last_name ?? '')
-                            ),
+                    return [
+                        'id' => $dispatch->id,
+
+                        'dispatch_number' => $dispatch->dispatch_number,
+                        'status' => $dispatch->trip_status,
+                        'pickup' => $reservation->pickup_location,
+                        'destination' => $reservation->destination,
+                        'vehicle' => $reservation->vehicle
+                            ?->display_label,
+                        'driver' => trim(
+                            ($reservation->driver
+                                ?->first_name ?? '')
+                            .' '.
+                            ($reservation->driver
+                                ?->last_name ?? '')
+                        ),
                     ];
                 })
                 ->filter()
@@ -783,18 +769,15 @@ class DashboardController extends Controller
                 $date->toDateString();
 
             $weeklyActivity->push([
-                'date' =>
-                    $dateKey,
+                'date' => $dateKey,
 
-                'day' =>
-                    $date->format('D'),
+                'day' => $date->format('D'),
 
-                'total' =>
-                    (int) (
-                        $weeklyRaw[
-                            $dateKey
-                        ] ?? 0
-                    ),
+                'total' => (int) (
+                    $weeklyRaw[
+                        $dateKey
+                    ] ?? 0
+                ),
             ]);
         }
 
@@ -896,32 +879,25 @@ class DashboardController extends Controller
                         $reservation?->driver;
 
                     return [
-                        'id' =>
-                            $dispatch->id,
+                        'id' => $dispatch->id,
 
-                        'dispatch_number' =>
-                            $dispatch->dispatch_number,
+                        'dispatch_number' => $dispatch->dispatch_number,
 
-                        'status' =>
-                            $dispatch->trip_status,
+                        'status' => $dispatch->trip_status,
 
-                        'title' =>
-                            $reservation?->request_type_label
+                        'title' => $reservation?->request_type_label
                             ?: $dispatch->dispatch_number,
 
-                        'priority' =>
-                            $reservation?->priority_label,
+                        'priority' => $reservation?->priority_label,
 
-                        'vehicle' =>
-                            $vehicle?->display_label
+                        'vehicle' => $vehicle?->display_label
                             ?? 'No vehicle',
 
-                        'driver' =>
-                            trim(
-                                ($driver?->first_name ?? '') .
-                                ' ' .
-                                ($driver?->last_name ?? '')
-                            ),
+                        'driver' => trim(
+                            ($driver?->first_name ?? '').
+                            ' '.
+                            ($driver?->last_name ?? '')
+                        ),
                     ];
                 })
                 ->values();
@@ -938,16 +914,16 @@ class DashboardController extends Controller
                     $driverName =
                         $driver
                             ? trim(
-                                ($driver->first_name ?? '') .
-                                ' ' .
+                                ($driver->first_name ?? '').
+                                ' '.
                                 ($driver->last_name ?? '')
                             )
                             : 'Unassigned';
 
                     $vehicleLabel =
                         trim(
-                            ($vehicle->brand ?? '') .
-                            ' ' .
+                            ($vehicle->brand ?? '').
+                            ' '.
                             ($vehicle->model ?? '')
                         );
 
@@ -981,26 +957,19 @@ class DashboardController extends Controller
                     }
 
                     return [
-                        'id' =>
-                            $vehicle->id,
+                        'id' => $vehicle->id,
 
-                        'label' =>
-                            $vehicleLabel,
+                        'label' => $vehicleLabel,
 
-                        'vehicle_type' =>
-                            $vehicle->vehicle_type,
+                        'vehicle_type' => $vehicle->vehicle_type,
 
-                        'driver' =>
-                            $driverName,
+                        'driver' => $driverName,
 
-                        'status' =>
-                            $vehicle->status,
+                        'status' => $vehicle->status,
 
-                        'readiness' =>
-                            $vehicle->readiness_label,
+                        'readiness' => $vehicle->readiness_label,
 
-                        'fuel_percent' =>
-                            $fuelPercent,
+                        'fuel_percent' => $fuelPercent,
                     ];
                 })
                 ->values();
@@ -1011,28 +980,22 @@ class DashboardController extends Controller
             )
                 ->map(function ($maintenance) {
                     return [
-                        'id' =>
-                            $maintenance->id,
+                        'id' => $maintenance->id,
 
-                        'maintenance_type' =>
-                            $maintenance->maintenance_type,
+                        'maintenance_type' => $maintenance->maintenance_type,
 
-                        'status' =>
-                            $maintenance->status,
+                        'status' => $maintenance->status,
 
-                        'priority' =>
-                            $maintenance->priority,
+                        'priority' => $maintenance->priority,
 
-                        'maintenance_date' =>
-                            $maintenance->maintenance_date
+                        'maintenance_date' => $maintenance->maintenance_date
                                 ? Carbon::parse(
                                     $maintenance->maintenance_date
                                 )->toDateString()
                                 : null,
 
-                        'vehicle' =>
-                            $maintenance->vehicle
-                                ?->display_label
+                        'vehicle' => $maintenance->vehicle
+                            ?->display_label
                             ?? 'Vehicle',
                     ];
                 })
@@ -1044,89 +1007,64 @@ class DashboardController extends Controller
             )
                 ->map(function ($activity) {
                     return [
-                        'id' =>
-                            $activity->id,
+                        'id' => $activity->id,
 
-                        'title' =>
-                            $activity->title,
+                        'title' => $activity->title,
 
-                        'link' =>
-                            $activity->link,
+                        'link' => $activity->link,
 
-                        'created_at_timestamp' =>
-                            $activity->created_at
-                                ?->getTimestamp(),
+                        'created_at_timestamp' => $activity->created_at
+                            ?->getTimestamp(),
                     ];
                 })
                 ->values();
 
         $responseData = [
-            'ready_vehicles' =>
-                $data['readyVehicles'] ?? 0,
+            'ready_vehicles' => $data['readyVehicles'] ?? 0,
 
-            'vehicles_needing_attention' =>
-                $data['vehiclesNeedingAttention'] ?? 0,
+            'vehicles_needing_attention' => $data['vehiclesNeedingAttention'] ?? 0,
 
-            'emergency_requests' =>
-                $data['emergencyRequests'] ?? 0,
+            'emergency_requests' => $data['emergencyRequests'] ?? 0,
 
-            'active_dispatches' =>
-                $data['activeDispatches'] ?? 0,
+            'active_dispatches' => $data['activeDispatches'] ?? 0,
 
-            'failed_pre_trip_checks' =>
-                $data['failedPreTripChecks'] ?? 0,
+            'failed_pre_trip_checks' => $data['failedPreTripChecks'] ?? 0,
 
-            'maintenance_required_post_trip_checks' =>
-                $data['maintenanceRequiredPostTripChecks'] ?? 0,
+            'maintenance_required_post_trip_checks' => $data['maintenanceRequiredPostTripChecks'] ?? 0,
 
-            'active_sanitation_records' =>
-                $data['activeSanitationRecords'] ?? 0,
+            'active_sanitation_records' => $data['activeSanitationRecords'] ?? 0,
 
-            'expired_compliance_items' =>
-                $data['expiredComplianceItems'] ?? 0,
+            'expired_compliance_items' => $data['expiredComplianceItems'] ?? 0,
 
-            'expiring_within_30_days' =>
-                $data['expiringWithinThirtyDays'] ?? 0,
+            'expiring_within_30_days' => $data['expiringWithinThirtyDays'] ?? 0,
 
-            'maintenance_due_or_overdue' =>
-                $data['maintenanceDueOrOverdue'] ?? 0,
+            'maintenance_due_or_overdue' => $data['maintenanceDueOrOverdue'] ?? 0,
 
-            'battery_health_review_needed' =>
-                $data['batteryHealthReviewNeeded'] ?? 0,
+            'battery_health_review_needed' => $data['batteryHealthReviewNeeded'] ?? 0,
 
-            'vehicles_with_operational_warnings' =>
-                $data['vehiclesWithOperationalWarnings'] ?? 0,
+            'vehicles_with_operational_warnings' => $data['vehiclesWithOperationalWarnings'] ?? 0,
 
-            'drivers_on_duty' =>
-                $data['driversOnDuty'] ?? 0,
+            'drivers_on_duty' => $data['driversOnDuty'] ?? 0,
 
-            'average_fuel_level' =>
-                $data['averageFuelLevel'] ?? 0,
+            'average_fuel_level' => $data['averageFuelLevel'] ?? 0,
 
-            'dispatch_queue' =>
-                $dispatchQueue,
+            'dispatch_queue' => $dispatchQueue,
 
-            'vehicles' =>
-                $vehicles,
+            'vehicles' => $vehicles,
 
-            'maintenance_alerts' =>
-                $maintenanceAlerts,
+            'maintenance_alerts' => $maintenanceAlerts,
 
-            'weekly_activity' =>
-                collect(
-                    $data['weeklyActivity'] ?? []
-                )->values(),
+            'weekly_activity' => collect(
+                $data['weeklyActivity'] ?? []
+            )->values(),
 
-            'weekly_activity_max' =>
-                $data['weeklyActivityMax'] ?? 1,
+            'weekly_activity_max' => $data['weeklyActivityMax'] ?? 1,
 
-            'recent_activity' =>
-                $recentActivity,
+            'recent_activity' => $recentActivity,
 
-            'map_dispatches' =>
-                collect(
-                    $data['dashboardMapDispatches'] ?? []
-                )->values(),
+            'map_dispatches' => collect(
+                $data['dashboardMapDispatches'] ?? []
+            )->values(),
         ];
 
         if ($data['dashboardPermissions']['canSeeDriverVehicleRatio'] ?? false) {
@@ -1137,5 +1075,4 @@ class DashboardController extends Controller
 
         return response()->json($responseData);
     }
-
 }

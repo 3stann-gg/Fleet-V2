@@ -1,50 +1,48 @@
 <?php
 
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
-
-use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\AuditLogController;
+use App\Http\Controllers\ChargingLogController;
+use App\Http\Controllers\CostAnalysisController;
+use App\Http\Controllers\CostBudgetController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\DriverPerformanceController;
-use App\Http\Controllers\ReservationController;
-use App\Http\Controllers\DispatchController;
-use App\Http\Controllers\MaintenanceController;
-use App\Http\Controllers\FuelLogController;
-use App\Http\Controllers\ChargingLogController;
-use App\Http\Controllers\RoutePlanController;
-use App\Http\Controllers\CostBudgetController;
-use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\FleetNotificationController;
 use App\Http\Controllers\FleetSearchController;
-use App\Http\Controllers\CostAnalysisController;
-use App\Http\Controllers\ReportController;
-use App\Http\Controllers\UserAccountController;
-use App\Http\Controllers\UserManagementController;
-use App\Http\Controllers\AuditLogController;
-use App\Http\Controllers\VehicleTrackingController;
+use App\Http\Controllers\FuelLogController;
 use App\Http\Controllers\HospitalFacilityController;
-use App\Http\Controllers\TripLogController;
-use App\Http\Controllers\PreTripChecklistController;
+use App\Http\Controllers\Log1DeliveryPreviewController;
+use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\PostTripChecklistController;
+use App\Http\Controllers\PreTripChecklistController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReservationController;
+use App\Http\Controllers\RoutePlanController;
 use App\Http\Controllers\SanitationLogController;
 use App\Http\Controllers\SecureReportExportController;
-use App\Http\Controllers\TrafficViolationController;
-use App\Http\Controllers\Log1DeliveryPreviewController;
+use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SupplierPickupPreviewController;
+use App\Http\Controllers\TrafficViolationController;
+use App\Http\Controllers\TripLogController;
+use App\Http\Controllers\UserAccountController;
+use App\Http\Controllers\UserManagementController;
+use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleTrackingController;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
 | PUBLIC ROUTES
 |--------------------------------------------------------------------------
-*/  
+*/
 Route::get('/', function () {
     return auth()->check()
         ? redirect()->route('dashboard')
         : redirect()->route('login');
 });
-
 
 /*
 |--------------------------------------------------------------------------
@@ -53,24 +51,24 @@ Route::get('/', function () {
 */
 require __DIR__.'/auth.php';
 
-    /*
-    |--------------------------------------------------------------------------
-    | SESSION ACTIVITY
-    |--------------------------------------------------------------------------
-    */
-    Route::middleware('auth')->post(
-        '/session/activity',
-        function (Request $request) {
-            $request->session()->put(
-                'last_user_activity',
-                now()->timestamp
-            );
+/*
+|--------------------------------------------------------------------------
+| SESSION ACTIVITY
+|--------------------------------------------------------------------------
+*/
+Route::middleware('auth')->post(
+    '/session/activity',
+    function (Request $request) {
+        $request->session()->put(
+            'last_user_activity',
+            now()->timestamp
+        );
 
-            return response()->json([
-                'success' => true,
-            ]);
-        }
-    )->name('session.activity');
+        return response()->json([
+            'success' => true,
+        ]);
+    }
+)->name('session.activity');
 
 /*
 |--------------------------------------------------------------------------
@@ -128,7 +126,6 @@ Route::middleware([
         [SettingsController::class, 'show']
     )->name('settings.data');
 
-
     /*
     |--------------------------------------------------------------------------
     | DASHBOARD
@@ -147,7 +144,6 @@ Route::middleware([
         )->name('dashboard.data');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -177,7 +173,6 @@ Route::middleware([
         '/profile',
         [ProfileController::class, 'destroy']
     )->name('profile.destroy');
-
 
     /*
     |--------------------------------------------------------------------------
@@ -267,7 +262,6 @@ Route::middleware([
         )->name('sanitation.transition');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -371,7 +365,6 @@ Route::middleware([
         )->name('reservation.show');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -479,9 +472,8 @@ Route::middleware([
             '/dispatch/{dispatch}/restore',
             [DispatchController::class, 'restore']
         )->name('dispatch.restore');
-        
-    });
 
+    });
 
     /*
     |--------------------------------------------------------------------------
@@ -539,9 +531,8 @@ Route::middleware([
             '/drivers/{driver}/restore',
             [DriverController::class, 'restore']
         )->name('drivers.restore');
-        
-    });
 
+    });
 
     /*
     |--------------------------------------------------------------------------
@@ -561,7 +552,6 @@ Route::middleware([
         )->name('driver-performance.data');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -611,7 +601,6 @@ Route::middleware([
         )->name('traffic-violations.restore');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -669,9 +658,8 @@ Route::middleware([
             '/maintenance/{maintenance}/restore',
             [MaintenanceController::class, 'restore']
         )->name('maintenance.restore');
-        
-    });
 
+    });
 
     /*
     |--------------------------------------------------------------------------
@@ -737,7 +725,6 @@ Route::middleware([
 
     });
 
-
     /*
     |--------------------------------------------------------------------------
     | ROUTE PLANNING MODULE
@@ -774,7 +761,7 @@ Route::middleware([
             '/route-planning/traffic-route',
             [RoutePlanController::class, 'trafficRoute']
         )->middleware('throttle:route-traffic')->name('route-planning.traffic-route');
-        
+
         Route::get(
             '/route-planning/{routePlan}',
             [RoutePlanController::class, 'show']
@@ -816,7 +803,6 @@ Route::middleware([
         )->name('route-planning.duplicate');
 
     });
-
 
     /*
     |--------------------------------------------------------------------------
@@ -867,7 +853,6 @@ Route::middleware([
 
     });
 
-
     /*
     |--------------------------------------------------------------------------
     | REPORTS
@@ -892,7 +877,6 @@ Route::middleware([
 
     });
 
-
     /*
     |--------------------------------------------------------------------------
     | AUDIT LOGS
@@ -912,7 +896,6 @@ Route::middleware([
 
     });
 
-
     /*
     |--------------------------------------------------------------------------
     | USER MANAGEMENT
@@ -922,7 +905,6 @@ Route::middleware([
         '/user-management',
         [UserManagementController::class, 'index']
     )->name('user-management.index');
-
 
     /*
     |--------------------------------------------------------------------------
@@ -978,31 +960,29 @@ Route::middleware([
 
     });
 
-
     /*
     |--------------------------------------------------------------------------
     | TRACKING LOCATION
     |--------------------------------------------------------------------------
     */
     Route::post('/tracking/location', [
-        \App\Http\Controllers\VehicleTrackingController::class,
+        VehicleTrackingController::class,
         'store',
     ])
         ->middleware('throttle:120,1')
         ->name('tracking.location.store');
 
     Route::get('/tracking/vehicles', [
-        \App\Http\Controllers\VehicleTrackingController::class,
+        VehicleTrackingController::class,
         'vehicles',
     ])
         ->name('tracking.vehicles');
 
     Route::get('/tracking/active-dispatch', [
-        \App\Http\Controllers\VehicleTrackingController::class,
+        VehicleTrackingController::class,
         'activeDispatch',
     ])
         ->name('tracking.active-dispatch');
-
 
     /*
     |--------------------------------------------------------------------------
@@ -1011,7 +991,6 @@ Route::middleware([
     */
     Route::get('/hospital-facilities/search', [HospitalFacilityController::class, 'search'])
         ->name('hospital-facilities.search');
-
 
     /*
     |--------------------------------------------------------------------------
@@ -1034,6 +1013,5 @@ Route::middleware([
             [TripLogController::class, 'store']
         )->name('trip-logs.store');
     });
-
 
 });

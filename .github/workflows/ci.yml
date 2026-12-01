@@ -1,0 +1,85 @@
+name: Fleet-V2 CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://localhost
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      DB_URL: ''
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      LOG1_INTEGRATION_ENABLED: 'false'
+      LOG1_DELIVERY_BOOKING_ENABLED: 'false'
+      LOG1_API_BASE_URL: ''
+      LOG1_OUTBOUND_API_KEY: ''
+      LOG2_SUPPLIER_PICKUPS_ENABLED: 'false'
+      LOG2_SUPPLIER_PICKUP_POLLING_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, mbstring, intl, bcmath, gd, zip
+          tools: composer:v2
+          coverage: none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        id: dependencies
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress --no-scripts
+          npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build Vite assets for tests
+        run: npm run build
+
+      - name: Run PHP and JavaScript syntax checks
+        shell: bash
+        run: |
+          if ! git ls-files -z -- '*.php' ':!*.blade.php' | xargs -0 -r -n 1 php -l > "$RUNNER_TEMP/php-lint.log" 2>&1; then
+            grep -v '^No syntax errors detected in ' "$RUNNER_TEMP/php-lint.log"
+            exit 1
+          fi
+          git ls-files -z -- '*.js' '*.mjs' '*.cjs' | xargs -0 -r -n 1 node --check
+
+      - name: Run Pest and JavaScript tests with loopback only
+        run: |
+          # Keep localhost available for Chrome while blocking external network access.
+          sudo --preserve-env unshare --net bash -eu -c '
+            ip link set dev lo up
+            exec setpriv --reuid "$SUDO_UID" --regid "$SUDO_GID" --init-groups env "PATH=$1" bash -eo pipefail
+          ' bash "$PATH" <<'TESTS'
+          failed=0
+          vendor/bin/pest --compact || failed=1
+          node --test tests/JavaScript/*.test.mjs tests/Browser/*.test.mjs || failed=1
+          exit "$failed"
+          TESTS
+
+      - name: Run Pint on PHP files changed by the PR
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: vendor/bin/pint --test --diff="$PR_BASE"
