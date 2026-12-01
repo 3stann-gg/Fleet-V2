@@ -733,7 +733,7 @@
                 @can('create', \App\Models\RoutePlan::class)
                   <fieldset id="internalRouteEstimate" class="form-group full-width" hidden>
                     <legend>Attest internal route estimate</legend>
-                    <p>Use an on-site measurement or approved facility record when public routing cannot resolve the internal route. Save any route edits before attesting.</p>
+                    <p>Save route edits first. Use <strong>Save and attest estimate</strong> to submit the measured distance and time from an on-site measurement or approved facility record.</p>
                     <div class="form-group">
                       <label for="internalRouteDistance">Measured distance (km)</label>
                       <input form="internalRouteEstimateForm" type="number" id="internalRouteDistance" min="0.01" max="100" step="0.01" required>

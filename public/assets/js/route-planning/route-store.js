@@ -1104,9 +1104,14 @@ async function attestInternalRouteEstimateApi(id, payload) {
         { method: "POST", body: JSON.stringify(payload) },
     );
 
-    return normalizeRouteApiRecord({
+    if (String(data.routePlan?.id) !== String(id) || !data.internalRoute?.attestation) {
+        throw routeSemanticError("ROUTE_ATTESTATION_RESPONSE_INVALID", "Could not confirm the saved attestation.", 502);
+    }
+    const route = normalizeRouteApiRecord({
         ...data.routePlan, estimate_provenance: data.estimateProvenance, internal_route: data.internalRoute,
     });
+    upsertRouteRecord(route);
+    return route;
 }
 
 /**

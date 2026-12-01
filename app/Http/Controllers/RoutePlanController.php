@@ -619,23 +619,19 @@ class RoutePlanController extends Controller
 
         try {
             $this->internalEstimate->submitManualEstimate($routePlan, $request->user(), (int) $validated['expected_estimate_revision'], $request->all());
-        } catch (\InvalidArgumentException $exception) {
-            if ($exception->getMessage() === 'Stale route estimate revision.') {
+
+            return $this->show($request, $routePlan->refresh());
+        } catch (AuthorizationException|ValidationException|HttpResponseException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            if ($exception instanceof \InvalidArgumentException && $exception->getMessage() === 'Stale route estimate revision.') {
                 return response()->json(['message' => 'The route estimate changed. Reopen the route and review it again.'], 409);
             }
 
             RouteSaveDiagnosticService::failed('internal_attestation', $exception);
 
-            return response()->json(['message' => 'The manual estimate could not be saved.'], 422);
-        } catch (AuthorizationException|ValidationException|HttpResponseException $exception) {
-            throw $exception;
-        } catch (\RuntimeException $exception) {
-            RouteSaveDiagnosticService::failed('internal_attestation', $exception);
-
-            return response()->json(['message' => 'The manual estimate could not be saved.'], 422);
+            return response()->json(['message' => 'The manual estimate could not be saved.'], 500);
         }
-
-        return $this->show($request, $routePlan->refresh());
     }
 
     /**

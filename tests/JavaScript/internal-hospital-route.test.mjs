@@ -122,3 +122,52 @@ test("switching an unsaved internal route to an ordinary reservation clears inte
     `, context);
     assert.deepEqual(remainingStops, []);
 });
+
+test("attestation reports status-specific errors and preserves the entered measurement", async () => {
+    const { context } = loadPipeline();
+    const fields = {
+        saveInternalRouteEstimate: { disabled: false },
+        internalRouteEstimateFeedback: { textContent: "" },
+        internalRouteDistance: { value: "1e-1", valueAsNumber: 0.1, validity: { valid: true } },
+        internalRouteMinutes: { value: "7", valueAsNumber: 7, validity: { valid: true } },
+        internalRouteMethod: { value: "on_site_measurement" },
+        internalRouteNotes: { value: "Synthetic measurement for the internal corridor." },
+        internalRouteSameCampus: { checked: true },
+    };
+    context.document.getElementById = id => fields[id];
+    vm.runInContext(`
+        routeEditingId = "4";
+        routeObservedEstimateRevision = 0;
+        routeInternalContext = { attestation_available: true, review_snapshot: "synthetic-review" };
+        function canUpdateRoute() { return true; }
+    `, context);
+    const cases = [
+        [403, {}, /authorized Dispatcher/i],
+        [409, {}, /reopen.*review/i],
+        [422, { estimated_distance: ["Enter a valid measured distance."] }, /valid measured distance/i],
+        [500, {}, /could not confirm.*reopen/i],
+    ];
+    for (const [status, errors, expected] of cases) {
+        context.attestInternalRouteEstimateApi = async (id, payload) => {
+            assert.equal(id, "4");
+            assert.equal(payload.estimated_distance, "0.10");
+            assert.equal(payload.estimated_time, 7);
+            throw Object.assign(new Error("Synthetic generic response"), { status, errors });
+        };
+        await vm.runInContext("saveInternalRouteEstimate()", context);
+        assert.match(fields.internalRouteEstimateFeedback.textContent, expected);
+        assert.equal(fields.internalRouteDistance.value, "1e-1");
+        assert.equal(fields.saveInternalRouteEstimate.disabled, false);
+    }
+});
+
+test("an unconfirmed attestation response does not replace the cached route", async () => {
+    const { context } = loadPipeline();
+    vm.runInContext(store, context);
+    vm.runInContext(`
+        upsertRouteRecord(normalizeRouteApiRecord({ id: 4, estimate_revision: 0, internal_route_only: true }));
+        routeApiRequest = async () => ({ routePlan: { id: 4, estimate_revision: 1 } });
+    `, context);
+    await assert.rejects(vm.runInContext('attestInternalRouteEstimateApi("4", {})', context), /confirm.*attestation/i);
+    assert.equal(vm.runInContext("getRouteRecordById(4).estimateRevision", context), 0);
+});
