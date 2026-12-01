@@ -4,6 +4,7 @@ FROM php:8.3-apache
 RUN apt-get update && apt-get install -y \
     git \
     unzip \
+    supervisor \
     libicu-dev \
     libpng-dev \
     libonig-dev \
@@ -54,6 +55,8 @@ RUN sed -ri \
     /etc/apache2/apache2.conf \
     /etc/apache2/conf-available/*.conf
 
+COPY docker/supervisord.conf /etc/supervisor/conf.d/fleet.conf
+
 EXPOSE 80
 
-CMD ["apache2-foreground"]
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/fleet.conf"]
