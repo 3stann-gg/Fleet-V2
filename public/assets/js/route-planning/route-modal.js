@@ -17,6 +17,22 @@ let routeModalsInitialized = false;
 let routeFormMode = "add"; // add | edit
 let routeEditingId = null;
 let routeObservedEstimateRevision = null;
+let routeSupplierPickup = false;
+let routeSupplierCoordinates = null;
+
+function showSupplierRouteCoordinates(record) {
+    routeSupplierPickup = record?.supplierPickup === true;
+    routeSupplierCoordinates = routeSupplierPickup && record?.supplierCoordinatesConfirmed === true ? record : null;
+    const panel = document.getElementById("supplierRouteCoordinates");
+    if (!panel) return;
+    panel.hidden = !routeEditingId || !routeSupplierPickup || record?.internalRouteOnly !== false;
+    delete panel.dataset.dirty;
+    for (const field of panel.querySelectorAll("[data-coordinate]")) {
+        const key = field.dataset.coordinate.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+        field.value = routeSupplierCoordinates?.[key] ?? "";
+    }
+    document.getElementById("supplierRouteCoordinateFeedback").textContent = routeSupplierCoordinates ? "Saved coordinates will be used for optimization." : "";
+}
 let routeInternalContext = null;
 let routeDeleteTargetId = null;
 
@@ -312,8 +328,8 @@ function applyInternalRouteContext(details, classification = null) {
     const origin = document.getElementById("routeOrigin");
     const destination = document.getElementById("routeDestination");
     const department = document.getElementById("routeDepartment");
-    if (origin) origin.readOnly = Boolean(routeInternalContext);
-    if (destination) destination.readOnly = Boolean(routeInternalContext);
+    if (origin) origin.readOnly = Boolean(routeInternalContext) || routeSupplierPickup;
+    if (destination) destination.readOnly = Boolean(routeInternalContext) || routeSupplierPickup;
     if (department) department.disabled = Boolean(routeInternalContext);
     const context = document.getElementById("internalRouteContext");
     if (context) {
@@ -1057,6 +1073,7 @@ function applyReservationToRouteForm(reservation) {
     if (routeInternalContext !== false && reservation.internal_route_only === false && !internal) {
         renderRouteStops([]);
     }
+    if (!routeEditingId) showSupplierRouteCoordinates({ supplierPickup: reservation.request_type === "supplier_pickup" });
     applyInternalRouteContext(internal, reservation.internal_route_only);
     if (originInput) {
     /*
@@ -1246,10 +1263,10 @@ function collectRouteFormData({ forCalculation = false } = {}) {
             optimization?.routeCoordinates?.destination ||
             null;
     }
-    const originLatitude = originCoordinate?.lat ?? null;
-    const originLongitude = originCoordinate?.lng ?? null;
-    const destinationLatitude = destinationCoordinate?.lat ?? null;
-    const destinationLongitude = destinationCoordinate?.lng ?? null;
+    const originLatitude = routeSupplierCoordinates?.originLatitude ?? originCoordinate?.lat ?? null;
+    const originLongitude = routeSupplierCoordinates?.originLongitude ?? originCoordinate?.lng ?? null;
+    const destinationLatitude = routeSupplierCoordinates?.destinationLatitude ?? destinationCoordinate?.lat ?? null;
+    const destinationLongitude = routeSupplierCoordinates?.destinationLongitude ?? destinationCoordinate?.lng ?? null;
     const stopCoordinates = stops.map((location, index) => {
         const stopCoordinate =
             optimization?.routeCoordinates?.stops?.[index]?.coordinate ||
@@ -1266,6 +1283,8 @@ function collectRouteFormData({ forCalculation = false } = {}) {
     return {
         reservationId: get("routeReservation"),
         internalRoute: routeInternalContext,
+        supplierPickup: routeSupplierPickup,
+        supplierCoordinatesConfirmed: routeSupplierCoordinates !== null,
         internalRouteOnly: routeInternalContext === null ? null : routeInternalContext !== false,
         routeNumber: get("routeNumber"),
         origin: get("routeOrigin"),
@@ -1459,10 +1478,12 @@ async function optimizeRouteWithOsrm(data, options = {}) {
             destination: data.destination,
             internalRoute: data.internalRoute,
             internalRouteOnly: data.internalRouteOnly,
-            originLatitude: null,
-            originLongitude: null,
-            destinationLatitude: null,
-            destinationLongitude: null,
+            supplierPickup: data.supplierPickup,
+            supplierCoordinatesConfirmed: data.supplierCoordinatesConfirmed,
+            originLatitude: data.originLatitude,
+            originLongitude: data.originLongitude,
+            destinationLatitude: data.destinationLatitude,
+            destinationLongitude: data.destinationLongitude,
             stops,
             stopCoordinates: data.stopCoordinates,
             departureDate: data.departureDate,
@@ -2020,6 +2041,7 @@ async function openRouteFormModal(mode, record = null) {
     const comparisonOption = document.getElementById("routeComparisonEnabled");
     if (comparisonOption) comparisonOption.checked = false;
     routeEditingId = mode === "edit" && record ? record.id : null;
+    showSupplierRouteCoordinates(null);
     routeObservedEstimateRevision = null;
     routeLastOptimization = null;
     routePendingOptimization = null;
@@ -2066,6 +2088,7 @@ async function openRouteFormModal(mode, record = null) {
             console.warn("Unable to refresh route before editing:", error);
         }
         routeObservedEstimateRevision = Number.isSafeInteger(fullRoute.estimateRevision) ? fullRoute.estimateRevision : null;
+        showSupplierRouteCoordinates(fullRoute);
         applyInternalRouteContext(fullRoute.internalRoute, fullRoute.internalRouteOnly);
         const evidencePanel = document.getElementById("routeDepartureContext");
         if (evidencePanel && fullRoute.estimateProvenance) {
@@ -2849,6 +2872,9 @@ async function duplicateRouteFromView(routeId) {
 }
 
 async function runRouteOptimization({ showSuccessToast = true, calculationMode = "legacy" } = {}) {
+    if (document.getElementById("supplierRouteCoordinates")?.dataset.dirty === "true") {
+        throw new Error("Confirm the edited supplier coordinates before running optimization.");
+    }
     const blocker = internalRouteOptimizationBlocker(calculationMode);
     if (blocker) throw new Error(blocker);
     if (calculationMode === "planned" && !isPlannedRoutePreviewEnabled()) {
@@ -2998,13 +3024,36 @@ async function runRouteOptimization({ showSuccessToast = true, calculationMode =
 }
 
 function initRoutePlanningModals() {
-    if (routeModalsInitialized) {
-        return;
-    }
-    if (!document.getElementById("routePlanningPage")) {
-        return;
-    }
+    if (routeModalsInitialized || !document.getElementById("routePlanningPage")) return;
     routeModalsInitialized = true;
+    const coordinatePanel = document.getElementById("supplierRouteCoordinates");
+    coordinatePanel?.addEventListener("input", () => { coordinatePanel.dataset.dirty = "true"; });
+    document.getElementById("confirmSupplierRouteCoordinates")?.addEventListener("click", async event => {
+        if (!routeEditingId || coordinatePanel.hidden || !Number.isSafeInteger(routeObservedEstimateRevision)) return;
+        const button = event.currentTarget;
+        const feedback = document.getElementById("supplierRouteCoordinateFeedback");
+        const fields = [...coordinatePanel.querySelectorAll("[data-coordinate]")];
+        if (fields.some(field => !field.value || !field.checkValidity())) {
+            feedback.textContent = "Enter all four coordinates using the displayed latitude and longitude ranges.";
+            return;
+        }
+        const id = routeEditingId;
+        button.disabled = true;
+        try {
+            const data = await routeApiRequest(`${ROUTE_API_BASE}/${encodeURIComponent(id)}/supplier-coordinates`, {
+                method: "POST", body: JSON.stringify({ expected_estimate_revision: routeObservedEstimateRevision,
+                    ...Object.fromEntries(fields.map(field => [field.dataset.coordinate, Number(field.value)])) }),
+            });
+            if (routeEditingId !== id) return;
+            resetRouteOptimization();
+            await openRouteFormModal("edit", normalizeRouteApiRecord(data.routePlan));
+            feedback.textContent = "Coordinates saved. Run optimization again before dispatch.";
+        } catch (error) {
+            if (routeEditingId === id) feedback.textContent = error.message || "Could not confirm the coordinates.";
+        } finally {
+            button.disabled = false;
+        }
+    });
     document.getElementById("routeOptimizationMode")?.addEventListener("change", changeRouteOptimizationMode);
     document.getElementById("routeComparisonEnabled")?.addEventListener("change", resetRouteOptimization);
     const comparisonForm = document.getElementById("routeForm");

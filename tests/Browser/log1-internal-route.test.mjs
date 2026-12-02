@@ -189,7 +189,7 @@ function assertNoLocationRequests(requests, origin) {
     assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
 }
 
-test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patient-free LOG 1 delivery"} and shows its private proof`, { timeout: 300000 }, async () => {
+test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patient-free LOG 1 delivery"} and shows its private proof`, { timeout: 400000 }, async () => {
     const parent = await realpath(path.join(project, "storage/framework/testing"));
     const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
     let chromeProcess;
@@ -388,7 +388,43 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
                 assert.equal(result.status, 200, JSON.stringify(result.data));
                 return result.data.routePlan.estimate_revision;
             };
-            await transitionRoute("Ready For Dispatch", await transitionRoute("Planned", route.estimate_revision));
+            await transitionRoute("Planned", route.estimate_revision);
+            await dispatcher.navigate("/route-planning");
+            await dispatcher.click(`tr[data-route-id="${route.id}"] .edit-route`);
+            await dispatcher.wait('document.querySelector("#routeFormModal.show") && !document.querySelector("#supplierRouteCoordinates").hidden', "supplier coordinate editor");
+            await dispatcher.evaluate(`(() => {
+                initRouteLeafletMap = async () => ({});
+                drawRouteOnLeaflet = () => {};
+                window.syntheticGeocodeCalls = 0;
+                const nativeFetch = window.fetch.bind(window);
+                window.fetch = (url, options) => {
+                    if (String(url).startsWith('https://nominatim.openstreetmap.org/')) {
+                        window.syntheticGeocodeCalls++;
+                        return Promise.resolve(new Response('[]', {headers:{'Content-Type':'application/json'}}));
+                    }
+                    return nativeFetch(url, options);
+                };
+            })()`);
+            await dispatcher.click("#optimizeRouteBtn");
+            await dispatcher.wait('document.body.textContent.includes("Confirm the pickup and destination coordinates")', "actionable unresolved location error");
+            const geocodes = await dispatcher.evaluate("window.syntheticGeocodeCalls");
+            for (const [field, value] of Object.entries({origin_latitude: 14.123, origin_longitude: 121.123, destination_latitude: 14.124, destination_longitude: 121.124})) {
+                await dispatcher.fill(`[data-coordinate="${field}"]`, value);
+            }
+            const pinMark = dispatcher.requests.length;
+            await dispatcher.click("#confirmSupplierRouteCoordinates");
+            assert.equal((await waitPost(dispatcher, pinMark, `/route-planning/${route.id}/supplier-coordinates`)).status, 200);
+            await dispatcher.wait('document.querySelector("#supplierRouteCoordinateFeedback").textContent.includes("Coordinates saved")', "persisted coordinates feedback");
+            const routingMark = dispatcher.requests.length;
+            await dispatcher.click("#optimizeRouteBtn");
+            assert.equal((await waitPost(dispatcher, routingMark, "/route-planning/traffic-route")).status, 200);
+            await dispatcher.wait('!document.querySelector("#applyRouteOptimizationBtn").disabled', "optimization using confirmed coordinates");
+            assert.equal(await dispatcher.evaluate("window.syntheticGeocodeCalls"), geocodes);
+            await dispatcher.click("#applyRouteOptimizationBtn");
+            await dispatcher.fill("#routeStatus", "Ready For Dispatch");
+            const ready = dispatcher.requests.length;
+            await dispatcher.click("#saveRouteBtn");
+            assert.equal((await waitPost(dispatcher, ready, `/route-planning/${route.id}/transition`)).status, 200);
             await dispatcher.navigate("/dispatch");
             await dispatcher.click("#createDispatchBtn");
             await dispatcher.wait(`Array.from(document.querySelector('#dispatchReservation').options).some(o=>o.value===${JSON.stringify(reservationId)})`, "supplier dispatch option");
@@ -704,9 +740,9 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
         assert.equal(await driver.evaluate('document.querySelector("#tripLogForm").checkValidity()'), true);
         const beforeProof = driver.requests.length;
         if (rehearseMaria) racePath = `/trip-logs/${dispatchId}`;
-        await driver.click("#submitTripLog");
+        await driver.evaluate('document.querySelector("#tripLogForm").requestSubmit(document.querySelector("#submitTripLog"))');
         const proof = await waitFor(() => driver.requests.slice(beforeProof).find(record =>
-            record.method === "POST" && record.url.pathname === `/trip-logs/${dispatchId}` && record.status), "trip log with delivery proof");
+            record.method === "POST" && record.url.pathname === `/trip-logs/${dispatchId}` && record.status), "trip log with delivery proof", 35000);
         assert.equal(proof.status, 201);
         await dispatcher.navigate("/dispatch");
         await dispatcher.click(".view-trip-log");

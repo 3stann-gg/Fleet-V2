@@ -676,6 +676,18 @@
                   <label for="routeDestination">Destination *</label>
                   <input type="text" id="routeDestination" placeholder="Drop-off location" required />
                 </div>
+                <fieldset id="supplierRouteCoordinates" class="form-group full-width" hidden>
+                  <legend>Confirm supplier route coordinates</legend>
+                  <p>Verify both points on a map, then enter decimal latitude and longitude. Confirming clears the previous optimization.</p>
+                  <div class="d-flex flex-wrap gap-2">
+                    <label>Pickup latitude <input type="number" min="-90" max="90" step="any" data-coordinate="origin_latitude" /></label>
+                    <label>Pickup longitude <input type="number" min="-180" max="180" step="any" data-coordinate="origin_longitude" /></label>
+                    <label>Destination latitude <input type="number" min="-90" max="90" step="any" data-coordinate="destination_latitude" /></label>
+                    <label>Destination longitude <input type="number" min="-180" max="180" step="any" data-coordinate="destination_longitude" /></label>
+                  </div>
+                  <button type="button" class="btn-outline" id="confirmSupplierRouteCoordinates">Confirm coordinates</button>
+                  <p id="supplierRouteCoordinateFeedback" role="status"></p>
+                </fieldset>
                 <div class="form-group full-width">
                   <label>Stops</label>
                   <div id="routeStopsList"></div>
@@ -1005,10 +1017,10 @@
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="{{ asset('assets/js/components/dropdown.js') }}"></script>
-    <script src="{{ asset('assets/js/route-planning/route-store.js') }}"></script>
-    <script src="{{ asset('assets/js/route-planning/route-pipeline.js') }}"></script>
+    <script src="{{ asset('assets/js/route-planning/route-store.js') }}?v={{ hash_file('sha256', public_path('assets/js/route-planning/route-store.js')) }}"></script>
+    <script src="{{ asset('assets/js/route-planning/route-pipeline.js') }}?v={{ hash_file('sha256', public_path('assets/js/route-planning/route-pipeline.js')) }}"></script>
     <script src="{{ asset('assets/js/route-planning/route-full-map.js') }}"></script>
-    <script src="{{ asset('assets/js/route-planning/route-modal.js') }}"></script>
+    <script src="{{ asset('assets/js/route-planning/route-modal.js') }}?v={{ hash_file('sha256', public_path('assets/js/route-planning/route-modal.js')) }}"></script>
     <script src="{{ asset('assets/js/route-planning/route-templates.js') }}"></script>
     <script src="{{ asset('assets/js/route-planning/route-export.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
