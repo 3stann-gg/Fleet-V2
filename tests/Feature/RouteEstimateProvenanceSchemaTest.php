@@ -140,7 +140,10 @@ it('defaults legacy and new routes to revision zero without runtime increments o
     repSchemaMigration(true)->down();
     repSchemaMigration()->up();
     repSchemaMigration(true)->up();
-    expect($route->fresh()->getAttributes())->toBe($before)
+    $after = $route->fresh()->getAttributes();
+    ksort($before);
+    ksort($after);
+    expect($after)->toBe($before)
         ->and(DB::table('route_estimate_provenances')->count())->toBe(0);
 });
 

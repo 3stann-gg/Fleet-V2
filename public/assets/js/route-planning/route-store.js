@@ -492,6 +492,8 @@ function normalizeRouteApiRecord(raw, index = 0) {
         estimateProvenance: raw.estimate_provenance || null,
         internalRoute: raw.internal_route || null,
         internalRouteOnly: typeof raw.internal_route_only === "boolean" ? raw.internal_route_only : null,
+        supplierPickup: raw.supplier_pickup === true,
+        supplierCoordinatesConfirmed: raw.supplier_coordinates_confirmed === true,
         reservationId:
             raw.reservation_id === null || raw.reservation_id === undefined
                 ? ""
@@ -676,6 +678,8 @@ function normalizeRouteRecord(raw, index = 0) {
         estimateProvenance: raw.estimateProvenance || null,
         internalRoute: raw.internalRoute || null,
         internalRouteOnly: typeof raw.internalRouteOnly === "boolean" ? raw.internalRouteOnly : null,
+        supplierPickup: raw.supplierPickup === true,
+        supplierCoordinatesConfirmed: raw.supplierCoordinatesConfirmed === true,
         reservationId: String(raw.reservationId || "").trim(),
         reservationNumber: String(raw.reservationNumber || "").trim(),
         routeNumber: String(raw.routeNumber || "").trim(),

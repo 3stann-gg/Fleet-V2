@@ -136,6 +136,13 @@ if (! $supplier && PHP_SAPI === 'cli-server' && str_starts_with($_SERVER['REQUES
 }
 
 if ($supplier) {
+    if (PHP_SAPI === 'cli-server' && $_SERVER['REQUEST_URI'] === '/route-planning/traffic-route') {
+        config(['services.tomtom.key' => 'synthetic-traffic-browser-test']);
+        Http::fake(['https://api.tomtom.com/routing/1/calculateRoute/14.123,121.123:14.124,121.124/json*' => Http::response([
+            'routes' => [['summary' => ['lengthInMeters' => 3000, 'travelTimeInSeconds' => 900],
+                'legs' => [['points' => [['latitude' => 14.123, 'longitude' => 121.123], ['latitude' => 14.124, 'longitude' => 121.124]]]]]],
+        ])]);
+    }
     config([
         'services.log2.supplier_pickups.enabled' => true,
         'services.log2.supplier_pickups.booking_enabled' => true,
@@ -163,7 +170,7 @@ if ($supplier) {
 }
 
 if (PHP_SAPI === 'cli-server') {
-    if ($maria !== null && str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/integrations/')) {
+    if (($maria !== null || $supplier) && str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/integrations/')) {
         $_SERVER['HTTPS'] = 'on';
         config(['services.log1.inbound.shipment_links' => ['284' => (string) Reservation::where('shipment_id', '284')->value('id')]]);
     }

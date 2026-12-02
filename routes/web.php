@@ -791,6 +791,9 @@ Route::middleware([
             [RoutePlanController::class, 'attestInternalEstimate']
         )->name('route-planning.internal-estimate');
 
+        Route::post('/route-planning/{routePlan}/supplier-coordinates', [RoutePlanController::class, 'confirmSupplierCoordinates'])
+            ->name('route-planning.supplier-coordinates');
+
         Route::post(
             '/route-planning/{routePlan}/archive',
             [RoutePlanController::class, 'archive']

@@ -210,9 +210,47 @@ class RoutePlanController extends Controller
 
         return [
             ...$data,
+            'supplier_pickup' => $route->reservation?->isSupplierPickup() === true,
+            'supplier_coordinates_confirmed' => (bool) $route->supplier_coordinates_confirmed,
             'internal_route_only' => $route->reservation === null
                 ? null : Log1ReservationIdentity::requiresInternalRouting($route->reservation),
         ];
+    }
+
+    public function confirmSupplierCoordinates(Request $request, RoutePlan $routePlan): JsonResponse
+    {
+        $this->authorize('update', $routePlan);
+        abort_unless($request->user()->hasRole('dispatcher'), 403);
+        $validated = $request->validate([
+            'expected_estimate_revision' => ['required', 'integer', 'min:0'],
+            'origin_latitude' => ['required', 'numeric', 'between:-90,90'],
+            'origin_longitude' => ['required', 'numeric', 'between:-180,180'],
+            'destination_latitude' => ['required', 'numeric', 'between:-90,90'],
+            'destination_longitude' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+        unset($validated['expected_estimate_revision']);
+        $validated = array_map(fn ($value): float => round((float) $value, 7), $validated);
+        $result = $this->provenanceService->executeRouteOperation(
+            $routePlan->id, 'confirm_coordinates', $request->input('expected_estimate_revision'), $request->user()->id,
+            function (RoutePlan $locked, Reservation $reservation): bool {
+                $this->authorize('update', $locked);
+
+                return $reservation->isSupplierPickup() && ! Log1ReservationIdentity::requiresInternalRouting($reservation);
+            },
+            function (RoutePlan $locked, Reservation $reservation) use ($validated): void {
+                if ($reservation->status !== 'Approved' || $reservation->archived_at || $reservation->dispatch
+                    || ! in_array($locked->status, ['Draft', 'Planned', 'Ready For Dispatch'], true)) {
+                    throw ValidationException::withMessages(['route' => 'Use an approved supplier pickup route without an existing dispatch.']);
+                }
+                $locked->forceFill([...$validated, 'supplier_coordinates_confirmed' => true,
+                    'origin' => $reservation->pickup_location, 'destination' => $reservation->destination,
+                    'estimated_distance' => null, 'estimated_time' => null, 'optimization_strategy' => null, 'optimization_score' => null,
+                    'status' => $locked->status === 'Ready For Dispatch' ? 'Planned' : $locked->status])->save();
+            },
+            fn (Connection $connection, RoutePlan $before, RoutePlan $after, array $context): ?AuditLog => $this->auditRouteOperation($connection, $before, $after, $context),
+        );
+
+        return response()->json(['routePlan' => $this->routeResponse($result['route']), 'estimateProvenance' => $result['summary']]);
     }
 
     /**
@@ -787,6 +825,15 @@ class RoutePlanController extends Controller
                 ): void {
                     $validated = $validator->validated();
 
+                    if ($reservation->isSupplierPickup() && $routePlan->supplier_coordinates_confirmed) {
+                        foreach (['origin_latitude', 'origin_longitude', 'destination_latitude', 'destination_longitude'] as $field) {
+                            if (isset($validated[$field]) && abs((float) $validated[$field] - (float) $routePlan->{$field}) > 0.00000001) {
+                                throw ValidationException::withMessages([$field => 'Confirm changed supplier coordinates before calculating or saving the route.']);
+                            }
+                            $validated[$field] = $routePlan->{$field};
+                        }
+                    }
+
                     $this->guardPlannedRouteSave($request, $reservation, $routePlan, $validated);
 
                     if (in_array($routePlan->status, ['Completed', 'Archived'], true)) {
@@ -898,13 +945,13 @@ class RoutePlanController extends Controller
                         }
                     }
 
-                    $originLocation =
+                    $originLocation = $reservation->isSupplierPickup() ? $reservation->pickup_location : (
                         $routePlan->reservation?->pickupHospital?->name
-                        ?: $validated['origin'];
+                        ?: $validated['origin']);
 
-                    $destinationLocation =
+                    $destinationLocation = $reservation->isSupplierPickup() ? $reservation->destination : (
                         $routePlan->reservation?->destinationHospital?->name
-                        ?: $validated['destination'];
+                        ?: $validated['destination']);
                     $internal = $this->internalEstimate->requireRouteDefaults($reservation);
                     if ($internal !== null) {
                         $validated = $this->internalEstimate->withApprovedCoordinates($reservation, $validated);
@@ -1327,6 +1374,18 @@ class RoutePlanController extends Controller
         $reservation = isset($validated['reservation_id'])
             ? Reservation::with('routePlan.reservation')->findOrFail($validated['reservation_id']) : null;
         $internal = $reservation !== null && Log1ReservationIdentity::requiresInternalRouting($reservation);
+        if ($reservation?->isSupplierPickup() && $reservation->routePlan?->supplier_coordinates_confirmed) {
+            $this->authorize('view', $reservation);
+            $route = $reservation->routePlan;
+            $coordinates = array_values($validated['coordinates']);
+            foreach (['origin' => $coordinates[0], 'destination' => $coordinates[array_key_last($coordinates)]] as $end => $point) {
+                foreach (['latitude', 'longitude'] as $axis) {
+                    if (abs((float) $point[$axis] - (float) $route->{$end.'_'.$axis}) > 0.00000001) {
+                        throw ValidationException::withMessages(['coordinates' => 'Reload the route and use its confirmed supplier coordinates.']);
+                    }
+                }
+            }
+        }
         if ($includeComparison || $isPlanned) {
             $this->authorize('view', $reservation);
             if ($reservation->routePlan) {
@@ -2339,12 +2398,12 @@ class RoutePlanController extends Controller
         if ($changedNew === [] && ! $context['protected']) {
             return null;
         }
-        $action = $context['event'] === 'restore' ? 'Restored'
+        $action = $context['event'] === 'confirm_coordinates' ? 'Confirmed Supplier Coordinates' : ($context['event'] === 'restore' ? 'Restored'
             : ($before->status !== $after->status ? match ($after->status) {
                 'Planned' => 'Planned', 'Ready For Dispatch' => 'Ready For Dispatch',
                 'Completed' => 'Completed', 'Archived' => 'Archived', 'Draft' => 'Returned To Draft',
                 default => 'Updated',
-            } : 'Updated');
+            } : 'Updated'));
         if ($context['protected']) {
             $changedNew['estimate_provenance'] = array_diff_key($context, ['protected' => true]);
         }

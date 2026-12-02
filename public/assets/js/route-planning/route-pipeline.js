@@ -971,13 +971,21 @@ async function waitForRouteGeocoderSlot() {
     routeLastGeocodeRequestAt = Date.now();
 }
 
-async function geocodeRouteLocation(address) {
-    const normalized = String(address || "").trim();
+function normalizePhilippineRouteAddress(address) {
+    return String(address || "").trim()
+        .replace(/\bQ\s*\.?\s*C\b\.?/gi, "Quezon City")
+        .replace(/\bBrgy\b\.?/gi, "Barangay")
+        .replace(/(?:\s*,?\s*\bPhilippines)+[\s,.]*$/i, "")
+        .split(",").map(part => part.trim().replace(/\s+/g, " ")).filter(Boolean).join(", ");
+}
+
+async function geocodeRouteLocation(address, supplierPickup = false) {
+    const normalized = supplierPickup ? normalizePhilippineRouteAddress(address) : String(address || "").trim();
     if (!normalized) {
         return null;
     }
     const cache = readRouteGeocodeCache();
-    const cacheKey = normalized.toLowerCase();
+    const cacheKey = (supplierPickup ? "supplier:" : "") + normalized.toLowerCase();
     if (cache[cacheKey]) {
         return cache[cacheKey];
     }
@@ -1004,11 +1012,11 @@ async function geocodeRouteLocation(address) {
     |
     */
     if (
-        normalizedLower ===
+        !supplierPickup && (normalizedLower ===
             "dr. jose n. rodriguez memorial hospital and sanitarium" ||
         normalizedLower.includes(
             "dr. jose n. rodriguez memorial hospital and sanitarium",
-        )
+        ))
     ) {
         queryCandidates.push(
             "Dr. Jose N. Rodriguez Memorial Hospital",
@@ -1031,7 +1039,7 @@ async function geocodeRouteLocation(address) {
     let lastError = null;
     for (const searchValue of uniqueQueries) {
         try {
-            const searchCacheKey = searchValue.toLowerCase();
+            const searchCacheKey = (supplierPickup ? "supplier:" : "") + searchValue.toLowerCase();
             if (cache[searchCacheKey]) {
                 const cachedResult = cache[searchCacheKey];
                 /*
@@ -1044,9 +1052,9 @@ async function geocodeRouteLocation(address) {
                 return cachedResult;
             }
             await waitForRouteGeocoderSlot();
-            const query = encodeURIComponent(`${searchValue}, Philippines`);
+            const query = encodeURIComponent(/\bPhilippines[\s,.]*$/i.test(searchValue) ? searchValue : `${searchValue}, Philippines`);
             const response = await fetch(
-                `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ph&q=${query}`,
+                `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${supplierPickup ? 5 : 1}&countrycodes=ph&q=${query}`,
                 {
                     method: "GET",
                     headers: {
@@ -1057,7 +1065,18 @@ async function geocodeRouteLocation(address) {
             if (!response.ok) {
                 throw new Error("Unable to search the route location.");
             }
-            const results = await response.json();
+            let results = await response.json();
+            if (supplierPickup && Array.isArray(results)) {
+                const tokens = value => normalizePhilippineRouteAddress(value).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+                const required = tokens(searchValue).filter(token => token !== "barangay");
+                results = results.filter(candidate => {
+                    const names = new Set(tokens(candidate.display_name));
+                    const category = candidate.category || candidate.class;
+                    return typeof category === "string" && !["boundary", "place"].includes(category) && required.length > 0
+                        && required.every(token => names.has(token));
+                });
+                if (results.length !== 1) results = [];
+            }
             if (!Array.isArray(results) || results.length === 0) {
                 lastError = new Error(`Location not found: ${searchValue}`);
                 continue;
@@ -1067,7 +1086,8 @@ async function geocodeRouteLocation(address) {
                 lng: Number(results[0].lon),
                 displayName: results[0].display_name || normalized,
             };
-            if (!Number.isFinite(result.lat) || !Number.isFinite(result.lng)) {
+            if ([results[0].lat, results[0].lon].some(value => value == null || String(value).trim() === "")
+                || !Number.isFinite(result.lat) || !Number.isFinite(result.lng) || Math.abs(result.lat) > 90 || Math.abs(result.lng) > 180) {
                 lastError = new Error(
                     `Invalid coordinates returned for: ${searchValue}`,
                 );
@@ -1089,6 +1109,7 @@ async function geocodeRouteLocation(address) {
             continue;
         }
     }
+    if (supplierPickup) throw new Error(`Could not verify the supplier route location: ${normalized}. Confirm the pickup and destination coordinates in Edit Route. For an unresolved intermediate stop, verify its address or remove it if it is not needed.`);
     throw new Error(lastError?.message || `Location not found: ${normalized}`);
 }
 
@@ -1746,21 +1767,22 @@ async function geocodeRouteRecord(record, options = {}) {
             ? { lat, lng, displayName }
             : null;
     };
-    const useSaved = options.usePersistedCoordinates === true;
+    const supplier = record.supplierPickup === true;
+    const useSaved = supplier ? record.supplierCoordinatesConfirmed === true : options.usePersistedCoordinates === true;
     const origin = (useSaved && savedCoordinate(
         record.originLatitude, record.originLongitude, record.origin,
-    )) || await geocodeRouteLocation(record.origin);
+    )) || await geocodeRouteLocation(record.origin, supplier);
     const stops = Array.isArray(record.stops)
         ? record.stops.map((stop) => String(stop || "").trim()).filter(Boolean)
         : [];
     const stopCoordinates = [];
     for (let index = 0; index < stops.length; index++) {
         const location = stops[index];
-        const saved = useSaved ? record.stopCoordinates?.[index] : null;
+        const saved = options.usePersistedCoordinates === true ? record.stopCoordinates?.[index] : null;
         const matches = saved && String(saved.location || "").trim() === location;
         const coordinate = (matches && savedCoordinate(
             saved.latitude, saved.longitude, location,
-        )) || await geocodeRouteLocation(location);
+        )) || await geocodeRouteLocation(location, supplier);
         stopCoordinates.push({
             ...(matches && saved.id != null ? { id: saved.id } : {}),
             location,
@@ -1769,7 +1791,7 @@ async function geocodeRouteRecord(record, options = {}) {
     }
     const destination = (useSaved && savedCoordinate(
         record.destinationLatitude, record.destinationLongitude, record.destination,
-    )) || await geocodeRouteLocation(record.destination);
+    )) || await geocodeRouteLocation(record.destination, supplier);
     return {
         origin,
         stops: stopCoordinates,

@@ -119,6 +119,28 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 
+it('confirms supplier coordinates under revision control and clears readiness without changing addresses', function () {
+    $reservation = internalRouteReservation(['request_type' => 'supplier_pickup', 'status' => 'Approved'], linked: false);
+    $route = internalRouteDraft($reservation, ['status' => 'Ready For Dispatch', 'estimated_distance' => '2.00', 'estimated_time' => 8]);
+    $url = route('route-planning.supplier-coordinates', $route);
+    $input = ['expected_estimate_revision' => $route->estimate_revision,
+        'origin_latitude' => 10.001, 'origin_longitude' => 120.001, 'destination_latitude' => 10.002, 'destination_longitude' => 120.002];
+    $dispatcher = auth()->user();
+    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->postJson($url, $input)->assertForbidden();
+    $this->actingAs($dispatcher)->postJson($url, [...$input, 'origin_latitude' => 92])->assertUnprocessable();
+    $this->postJson($url, array_diff_key($input, ['destination_longitude' => true]))->assertUnprocessable();
+    $this->postJson($url, $input)->assertOk()->assertJsonPath('routePlan.supplier_coordinates_confirmed', true)
+        ->assertJsonPath('routePlan.status', 'Planned')->assertJsonPath('routePlan.estimated_time', null)
+        ->assertJsonPath('routePlan.origin', $reservation->pickup_location)->assertJsonPath('routePlan.destination', $reservation->destination);
+    $this->assertDatabaseHas('audit_logs', ['action' => 'Confirmed Supplier Coordinates', 'auditable_id' => $route->id]);
+    $this->postJson($url, $input)->assertConflict();
+    $this->postJson(route('route-planning.transition', $route), internalRouteUpdatePayload($route->refresh(), ['status' => 'Ready For Dispatch']))->assertUnprocessable();
+    $this->putJson(route('route-planning.update', $route), internalRouteUpdatePayload($route, ['origin_latitude' => 11]))
+        ->assertUnprocessable()->assertJsonValidationErrors('origin_latitude');
+    $internal = internalRouteDraft(internalRouteReservation());
+    $this->postJson(route('route-planning.supplier-coordinates', $internal), $input)->assertForbidden();
+});
+
 afterEach(function (): void {
     expect(DB::connection('internal_route_test')->transactionLevel())->toBe(0);
     DB::setDefaultConnection('sqlite');

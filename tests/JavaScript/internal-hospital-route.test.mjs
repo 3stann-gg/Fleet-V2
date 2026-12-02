@@ -31,6 +31,30 @@ function loadPipeline() {
     return { context, requests };
 }
 
+test("supplier normalization expands Philippine abbreviations and avoids a second country suffix", async () => {
+    const { context } = loadPipeline();
+    assert.equal(vm.runInContext('normalizePhilippineRouteAddress("  San Beda Libis, Brgy. Bahay Toro Q.C., Philippines, Philippines ")', context),
+        "San Beda Libis, Barangay Bahay Toro Quezon City");
+    vm.runInContext(`waitForRouteGeocoderSlot = async () => {};
+        fetch = async url => {
+            searched = url;
+            return {ok:true,json:async()=>[{class:"place",lat:"1",lon:"2",display_name:"Synthetic Avenue, Quezon City, Philippines"}]};
+        };`, context);
+    await assert.rejects(vm.runInContext('geocodeRouteLocation("Synthetic Avenue, Q.C., Philippines", true)', context), /confirm the pickup and destination coordinates/i);
+    assert.match(decodeURIComponent(context.searched), /q=Synthetic Avenue, Quezon City, Philippines$/);
+});
+
+test("confirmed supplier endpoints are passed to traffic routing without address lookup", async () => {
+    const { context, requests } = loadPipeline();
+    vm.runInContext(`state = { origin:"Synthetic Pickup", destination:"Synthetic Receiving", internalRouteOnly:false,
+        supplierPickup:true, supplierCoordinatesConfirmed:true, originLatitude:10, originLongitude:120,
+        destinationLatitude:11, destinationLongitude:121, stops:[] };`, context);
+    const points = await vm.runInContext("geocodeRouteRecord(state)", context);
+    assert.equal(points.origin.lat, 10);
+    assert.equal(points.destination.lng, 121);
+    assert.deepEqual(requests, []);
+});
+
 test("internal route optimization never falls back to public geocoding", async () => {
     const { context, requests } = loadPipeline();
     const geocoded = [];

@@ -124,7 +124,7 @@ final class RouteEstimateProvenanceService
     {
         $this->integer($routeId, 1);
         $this->integer($actorId, 1);
-        $this->require(in_array($event, ['update', 'transition', 'archive', 'restore'], true), 'Unsupported controller operation.');
+        $this->require(in_array($event, ['update', 'transition', 'archive', 'restore', 'confirm_coordinates'], true), 'Unsupported controller operation.');
         $connection = DB::connection();
         $entryLevel = $connection->transactionLevel();
         $this->require(($entryLevel > 0) === $connection->getPdo()->inTransaction(), 'Unmanaged database transaction.');
@@ -154,8 +154,9 @@ final class RouteEstimateProvenanceService
                 $this->require(! $hasHistory || $this->integer($latest, 1) <= $base, 'Provenance history exceeds the route revision.');
             }
             $internal = Log1ReservationIdentity::requiresInternalRouting($reservation);
-            $this->require(! $internal || $installed, 'LOG 1 route revision storage is unavailable.');
-            $protected = $internal || $recording || $hasHistory || ($base !== null && $base > 0);
+            $confirmingCoordinates = $event === 'confirm_coordinates';
+            $this->require((! $internal && ! $confirmingCoordinates) || $installed, 'Route revision storage is unavailable.');
+            $protected = $internal || $confirmingCoordinates || $recording || $hasHistory || ($base !== null && $base > 0);
             if ($protected) {
                 $this->requireExpectedRevision($expectedRevision, $base);
             }
@@ -198,7 +199,8 @@ final class RouteEstimateProvenanceService
                     $route->setRelation('stops', $route->stops()->get());
                 }
                 $snapshot = $this->snapshot($route);
-                $boundChange = $this->canonicalJson($snapshotBefore) !== $this->canonicalJson($snapshot);
+                $boundChange = $this->canonicalJson($snapshotBefore) !== $this->canonicalJson($snapshot)
+                    || ($confirmingCoordinates && ! $before->supplier_coordinates_confirmed);
                 $this->require(! in_array($event, ['archive', 'restore'], true) || ! $boundChange, 'Archive/restore must not alter the estimate.');
                 $changed = $plannedEvidence !== null || $boundChange || in_array($event, ['archive', 'restore'], true);
                 if ($changed) {
