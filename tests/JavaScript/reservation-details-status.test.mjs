@@ -13,7 +13,7 @@ for (const status of ["Pending", "Approved", "Scheduled", "Completed", "Rejected
         const modal = {
             dataset: {},
             addEventListener() {},
-            querySelector: selector => selector === "#viewReservationStatusSummary" ? statusElement : null,
+            querySelector: selector => selector.includes("[data-reservation-detail-status]") ? statusElement : null,
         };
         const editButton = { addEventListener() {} };
         const fields = { viewReservationModal: modal, viewReservationStatusSummary: competingStatus,

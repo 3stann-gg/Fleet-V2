@@ -12,8 +12,9 @@ function initViewReservationModal() {
     modal.dataset.viewReservationModalInitialized = "true";
 
     const NOT_PROVIDED = "Not provided";
+    let requestVersion = 0;
     const setText = (id, value) => {
-        const element = document.getElementById(id);
+        const element = modal.querySelector(`#${id}`);
 
         if (!element) return;
 
@@ -49,6 +50,14 @@ function initViewReservationModal() {
 
     const populateViewReservation = (reservation) => {
         if (!reservation) return;
+
+        const status = String(reservation.status ?? "").trim();
+        const statusElement = modal.querySelector("[data-reservation-detail-status], #viewReservationStatusSummary");
+        if (statusElement) {
+            statusElement.textContent = status || NOT_PROVIDED;
+            const style = typeof getReservationStatusClass === "function" ? getReservationStatusClass(status) : "";
+            statusElement.className = `status-badge ${style}`;
+        }
 
         const vehicle = reservation.vehicle;
         const driver = reservation.driver;
@@ -93,13 +102,6 @@ function initViewReservationModal() {
         setText("viewReservationContact", reservation.contact_number);
         setText("viewReservationNotes", reservation.notes);
 
-        const statusElement = modal.querySelector("#viewReservationStatusSummary");
-        if (statusElement) {
-            const status = String(reservation.status ?? "").trim();
-            statusElement.textContent = status || NOT_PROVIDED;
-            statusElement.className = `status-badge ${getReservationStatusClass(status)}`;
-        }
-
         const editButton = document.getElementById(
             "editReservationFromViewBtn",
         );
@@ -126,6 +128,7 @@ function initViewReservationModal() {
 
     const openViewReservation = async (reservationId) => {
         if (!reservationId) return;
+        const version = ++requestVersion;
 
         try {
             const response = await fetch(`/reservation/${reservationId}`,
@@ -137,6 +140,7 @@ function initViewReservationModal() {
             );
 
             const data = await response.json();
+            if (version !== requestVersion) return;
 
             if (!response.ok) {
                 throw new Error(
@@ -154,6 +158,7 @@ function initViewReservationModal() {
 
             openReservationModal(modal);
         } catch (error) {
+            if (version !== requestVersion) return;
             window.showToast(
                 "Failed to load reservation details.",
                 "error"
@@ -232,6 +237,8 @@ function initViewReservationModal() {
     }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initViewReservationModal, { once: true });
+} else {
     initViewReservationModal();
-});
+}

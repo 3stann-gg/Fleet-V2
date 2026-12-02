@@ -40,7 +40,7 @@
 
         <div class="view-reservation-summary-item">
           <span class="view-reservation-summary-label">Status</span>
-          <span id="viewReservationStatusSummary"></span>
+          <span id="viewReservationStatusSummary" data-reservation-detail-status class="status-badge">Not provided</span>
         </div>
 
         <div class="view-reservation-summary-item">

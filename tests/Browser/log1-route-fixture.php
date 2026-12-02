@@ -54,6 +54,7 @@ $settings = [
     'APP_ENV' => 'testing', 'APP_DEBUG' => 'false', 'APP_KEY' => $fixture['key'], 'APP_PREVIOUS_KEYS' => '',
     'APP_URL' => $fixture['origin'], 'APP_TIMEZONE' => 'Asia/Manila', 'APP_MAINTENANCE_DRIVER' => 'file',
     'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $scratch.'/fleet.sqlite', 'DB_URL' => '', 'DB_FOREIGN_KEYS' => 'true',
+    'PRIVATE_TRIP_PROOF_STORAGE' => 'database',
     'SESSION_DRIVER' => 'file', 'SESSION_COOKIE' => 'fleet_log1_browser_test', 'SESSION_DOMAIN' => '', 'SESSION_SECURE_COOKIE' => 'false',
     'CACHE_STORE' => 'file', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'log', 'MAIL_LOG_CHANNEL' => 'single',
     'LOG_CHANNEL' => 'single', 'BROADCAST_CONNECTION' => 'null', 'BCRYPT_ROUNDS' => '4',
@@ -121,6 +122,19 @@ if ($maria !== null) {
 }
 Http::preventStrayRequests();
 
+if (! $supplier && PHP_SAPI === 'cli-server' && str_starts_with($_SERVER['REQUEST_URI'], '/reservation/log1-deliveries')) {
+    $base = 'https://supply-staging-hims2.hostforgeplatforms.com/api/v1/integrations';
+    config(['services.log1.enabled' => true, 'services.log1.delivery_booking_enabled' => true,
+        'services.log1.outbound.base_url' => $base, 'services.log1.outbound.key' => 'synthetic-browser-only']);
+    Http::fake([$base.'/fleet/deliveries/SYN-BROWSER-OPTIMIZE' => Http::response(['data' => [
+        'delivery_id' => 'SYN-BROWSER-OPTIMIZE', 'status' => 'ready_for_scheduling', 'supply_status' => 'issued',
+        'department' => 'Synthetic Department', 'urgency' => 'urgent', 'required_date' => now()->addDays(7)->toDateString(),
+        'issued_at' => '2026-11-24T04:40:11Z', 'acknowledged_at' => null, 'delivery_method' => 'fleet',
+        'destination' => ['department' => 'Synthetic Department', 'location' => 'Synthetic Ward Receiving Point', 'address' => 'Synthetic Campus'],
+        'items' => [['sku' => 'SYN-01', 'name' => 'Synthetic Item', 'quantity' => 1, 'unit' => 'Box', 'pickup_location' => 'Synthetic Campus Warehouse']],
+    ]])]);
+}
+
 if ($supplier) {
     config([
         'services.log2.supplier_pickups.enabled' => true,
@@ -157,8 +171,8 @@ if (PHP_SAPI === 'cli-server') {
     if ($maria !== null && preg_match('/\A([a-f0-9]{16})-(a|b)\z/', $race, $matches)) {
         $booking = str_ends_with($_SERVER['REQUEST_URI'], '/reservation');
         $table = $_SERVER['REQUEST_URI'] === '/dispatch' ? 'reservations' : 'dispatch';
-        DB::connection()->beforeExecuting(function (string $sql) use ($table, $booking, $matches, $scratch): void {
-            $matched = $booking ? str_starts_with($sql, 'insert ignore into `supplier_pickup_reservations`')
+        DB::connection()->beforeExecuting(function (string $sql) use ($table, $booking, $supplier, $matches, $scratch): void {
+            $matched = $booking ? str_starts_with($sql, $supplier ? 'insert ignore into `supplier_pickup_reservations`' : 'insert into `log1_delivery_reservations`')
                 : str_contains($sql, 'from `'.$table.'`') && str_ends_with($sql, 'for update');
             if (! $matched) {
                 return;
@@ -190,7 +204,7 @@ if ($supplier && ($argv[1] ?? '') === 'verify-supplier') {
         'asn' => $link->asn_number, 'delivery' => $link->delivery_id, 'status' => $dispatch->trip_status,
         'checklists' => DB::table('pre_trip_checklists')->where('dispatch_id', $dispatch->id)->count(),
         'logs' => DB::table('trip_logs')->where('dispatch_id', $dispatch->id)->count(),
-        'privateFiles' => count(Storage::disk('local')->allFiles('log2-trip-logs')),
+        'privateFiles' => DB::table('private_trip_proofs')->where('path', 'like', 'db:log2-trip-logs/%')->count(),
         'publicFiles' => count(Storage::disk('public')->allFiles('log2-trip-logs')),
     ], JSON_THROW_ON_ERROR);
 
@@ -211,7 +225,7 @@ if ($maria !== null && ($argv[1] ?? '') === 'verify-race') {
             && $dispatch->started_at <= $dispatch->arrived_at && $dispatch->arrived_at <= $dispatch->completed_at,
         'checklists' => DB::table('pre_trip_checklists')->where('dispatch_id', $dispatch->id)->count(),
         'logs' => DB::table('trip_logs')->where('dispatch_id', $dispatch->id)->count(),
-        'privateFiles' => count(Storage::disk('local')->allFiles('log1-trip-logs')),
+        'privateFiles' => DB::table('private_trip_proofs')->where('path', 'like', 'db:log1-trip-logs/%')->count(),
         'publicFiles' => count(Storage::disk('public')->allFiles('log1-trip-logs')),
     ], JSON_THROW_ON_ERROR);
 
@@ -248,6 +262,35 @@ if (($argv[1] ?? '') === 'verify') {
                 ->where('auditable_id', $estimated->id)->where('action', 'Attested Internal Estimate')->count(),
         ],
     ], JSON_THROW_ON_ERROR);
+
+    return;
+}
+
+if (($argv[1] ?? '') === 'status-matrix') {
+    $ids = [];
+    foreach (['Pending', 'Approved', 'Scheduled', 'Completed', 'Rejected', 'Cancelled'] as $status) {
+        $reservation = Reservation::create([
+            'reservation_number' => 'SYN-STATUS-'.$status, 'request_type' => $supplier ? 'supplier_pickup' : 'medical_supply_delivery',
+            'pickup_location' => 'Synthetic Origin', 'destination' => 'Synthetic Destination', 'department' => 'Logistics',
+            'schedule_date' => now()->addDay()->toDateString(), 'schedule_time' => '09:00:00', 'priority' => 'routine', 'status' => $status,
+        ]);
+        $identifier = 'SYN-STATUS-'.$status;
+        if ($supplier) {
+            DB::table('supplier_pickup_reservations')->insert([
+                'asn_key' => hash('sha256', $identifier), 'delivery_key' => hash('sha256', 'delivery-'.$identifier),
+                'asn_number' => $identifier, 'delivery_id' => 'delivery-'.$identifier, 'intent_digest' => str_repeat('a', 64),
+                'pickup_point' => 'Synthetic Point', 'receiving_facility' => 'Synthetic Facility', 'reservation_id' => $reservation->id,
+            ]);
+        } else {
+            $reservation->forceFill(['log1_delivery_identity' => Log1ReservationIdentity::digest('log1-staging', $identifier)])->save();
+            DB::table('log1_delivery_reservations')->insert([
+                'source' => 'log1-staging', 'delivery_id' => $identifier, 'reservation_id' => $reservation->id,
+                'receiving_point' => 'Synthetic Facility', 'intent_digest' => str_repeat('a', 64),
+            ]);
+        }
+        $ids[$status] = $reservation->id;
+    }
+    echo json_encode($ids, JSON_THROW_ON_ERROR);
 
     return;
 }
@@ -291,11 +334,11 @@ if ($maria !== null) {
     $otherDriver->save();
 }
 $fixtures = [];
-foreach (['OPTIMIZE' => '09:15:00', 'DISPATCH' => '10:15:00', 'INVALID' => '11:15:00'] as $case => $time) {
+foreach (['DISPATCH' => '10:15:00', 'INVALID' => '11:15:00'] as $case => $time) {
     $number = 'SYN-BROWSER-'.$case;
     $origin = 'Synthetic Campus Warehouse';
     $receiving = 'Synthetic Ward Receiving Point';
-    $date = now()->addDays(5)->toDateString();
+    $date = now()->addDays(8)->toDateString();
     $reservation = Reservation::create([
         'reservation_number' => $number, 'request_type' => 'medical_supply_delivery', 'patient_name' => null,
         'department' => 'Synthetic Department', 'pickup_location' => $origin, 'destination' => 'Synthetic Campus',
@@ -344,6 +387,7 @@ $fixtures['RESERVATION_STATUS'] = $pending->id;
 if ($supplier) {
     $fixtures['SUPPLIER'] = ['vehicle' => $vehicle->id, 'driver' => $driver->id, 'schedule' => now()->addDays(7)->toDateString()];
 }
+$fixtures['LOG1'] = ['vehicle' => $vehicle->id, 'driver' => $driver->id, 'schedule' => now()->addDays(5)->toDateString()];
 
 if ($maria !== null) {
     $legacy = $pending->replicate(['log1_delivery_identity'])->fill([

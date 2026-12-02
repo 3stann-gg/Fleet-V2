@@ -2,6 +2,8 @@
 
 return [
 
+    'private_trip_proofs' => env('PRIVATE_TRIP_PROOF_STORAGE', 'local'),
+
     /*
     |--------------------------------------------------------------------------
     | Default Filesystem Disk

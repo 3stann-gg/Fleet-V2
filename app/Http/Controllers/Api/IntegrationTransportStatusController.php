@@ -70,9 +70,14 @@ final class IntegrationTransportStatusController extends Controller
             $dispatches->addSelect(['started_at', 'arrived_at', 'completed_at']);
         }
 
-        $tripLogs = TripLog::query()
-            ->select(['dispatch_id', 'submitted_at'])
-            ->selectRaw('CASE WHEN LENGTH(TRIM(delivery_proof_photo)) > 0 THEN 1 ELSE 0 END AS proof_recorded');
+        $hasDurableProofs = Schema::hasTable('private_trip_proofs');
+        $durableProof = $hasDurableProofs
+            ? 'EXISTS (SELECT 1 FROM private_trip_proofs WHERE private_trip_proofs.path = trip_logs.delivery_proof_photo)'
+            : '0';
+        $tripLogs = TripLog::query()->select(['dispatch_id', 'submitted_at'])->selectRaw(
+            "CASE WHEN delivery_proof_photo LIKE 'db:%' THEN CASE WHEN {$durableProof} THEN 1 ELSE 0 END
+                  WHEN LENGTH(TRIM(delivery_proof_photo)) > 0 THEN 1 ELSE 0 END AS proof_recorded"
+        );
 
         $query = Reservation::query()
             ->leftJoinSub($dispatches, 'active_dispatch', 'active_dispatch.reservation_id', '=', 'reservations.id')
