@@ -141,6 +141,49 @@ it('requires TLS and only accepts HTTPS forwarded by a configured proxy', functi
     $this->getJson($url, $headers)->assertOk();
 });
 
+it('checks the real peer and a single HTTPS assertion for both status routes', function (string $path, string $namespace) {
+    config(['services.log2.supplier_pickups.status_enabled' => true]);
+    $url = 'http://fleet.test/api/v1/integrations/'.$path;
+    $peer = '192.0.2.10';
+    $forwarded = ['X-Forwarded-Proto' => 'https'];
+
+    $this->withServerVariables(['REMOTE_ADDR' => $peer])->getJson($url, $forwarded)
+        ->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    $other = $namespace === 'log1' ? 'log2.supplier_pickups' : 'log1';
+    config(['services.'.$other.'.inbound.trusted_proxies' => [$peer]]);
+    $this->getJson($url, $forwarded)->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    config(['services.'.$namespace.'.inbound.trusted_proxies' => ['*', '0.0.0.0/0', '::/0', '0.0.0.0/ 0']]);
+    $this->getJson($url, $forwarded)->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    config(['services.'.$namespace.'.inbound.trusted_proxies' => [$peer]]);
+    $this->getJson($url)->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    foreach (['http', 'https, http', 'http, https', 'https, https', 'on'] as $proto) {
+        $this->getJson($url, ['X-Forwarded-Proto' => $proto])->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    }
+    $this->getJson($url, ['Forwarded' => 'proto=https'])->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    $this->getJson($url, $forwarded)->assertUnauthorized()->assertJsonPath('error.code', 'INVALID_API_KEY');
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.5'])
+        ->getJson($url, [...$forwarded, 'X-Forwarded-For' => $peer])->assertBadRequest()->assertJsonPath('error.code', 'HTTPS_REQUIRED');
+    $this->getJson(str_replace('http:', 'https:', $url), ['X-Forwarded-Proto' => 'http'])
+        ->assertUnauthorized()->assertJsonPath('error.code', 'INVALID_API_KEY');
+})->with([
+    'LOG1' => ['deliveries/MR-SYNTHETIC/transport-status', 'log1'],
+    'LOG2' => ['supplier-pickups/ASN-SYNTHETIC/transport-status', 'log2.supplier_pickups'],
+]);
+
+it('logs only sanitized TLS metadata for the matching diagnostic request', function () {
+    $nonce = str_repeat('a', 32);
+    config(['services.integration_https_probe' => $nonce]);
+    $url = str_replace('https:', 'http:', log1TransportUrl());
+    Log::shouldReceive('info')->once()->with('LOG 1 integration request', Mockery::on(fn (array $context): bool => ($context['https_probe'] ?? null) === ['remote_addr' => '192.0.2.10', 'https' => '', 'forwarded_proto' => 'https',
+        'laravel_is_secure' => true, 'integration_is_secure' => false]
+        && ! str_contains(json_encode($context), 'synthetic-secret') && ! str_contains(json_encode($context), $nonce)));
+    Log::shouldReceive('info')->once()->with('LOG 1 integration request', Mockery::on(fn (array $context): bool => ! isset($context['https_probe'])));
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10'])
+        ->getJson($url, ['X-Forwarded-Proto' => 'https', 'X-Fleet-HTTPS-Probe' => $nonce, 'X-API-Key' => 'synthetic-secret'])
+        ->assertBadRequest()->assertDontSee('192.0.2.10')->assertDontSee($nonce);
+    $this->getJson($url, ['X-Fleet-HTTPS-Probe' => str_repeat('b', 32)])->assertBadRequest();
+});
+
 it('rejects noncanonical shipment IDs before performing a lookup', function (string $shipmentId) {
     $this->getJson(log1TransportUrl($shipmentId), ['X-API-Key' => log1TransportCredential()])
         ->assertBadRequest()->assertJsonPath('error.code', 'INVALID_REQUEST');

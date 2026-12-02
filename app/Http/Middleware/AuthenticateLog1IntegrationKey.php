@@ -48,13 +48,27 @@ final class AuthenticateLog1IntegrationKey
             $response = $next($request);
         }
 
-        Log::info($supplier ? 'LOG 2 integration request' : 'LOG 1 integration request', [
+        $log = [
             'request_id' => $requestId,
             'key_id' => $credential['id'] ?? null,
             'route' => $request->route()->getName(),
             'status' => $response->getStatusCode(),
             'duration_ms' => (int) ((hrtime(true) - $startedAt) / 1_000_000),
-        ]);
+        ];
+        $probe = config('services.integration_https_probe');
+        if (is_string($probe) && preg_match('/\A[a-f0-9]{32}\z/', $probe)
+            && hash_equals($probe, (string) $request->header('X-Fleet-HTTPS-Probe'))) {
+            $https = strtolower((string) $request->server('HTTPS'));
+            $peer = (string) $request->server('REMOTE_ADDR');
+            $log['https_probe'] = [
+                'remote_addr' => filter_var($peer, FILTER_VALIDATE_IP) ?: null,
+                'https' => in_array($https, ['', 'on', 'off', '0', '1'], true) ? $https : 'other',
+                'forwarded_proto' => $this->forwardedProto($request),
+                'laravel_is_secure' => $request->isSecure(),
+                'integration_is_secure' => $secure,
+            ];
+        }
+        Log::info($supplier ? 'LOG 2 integration request' : 'LOG 1 integration request', $log);
 
         return Log1IntegrationResponse::prepare($response, $requestId);
     }
@@ -65,10 +79,25 @@ final class AuthenticateLog1IntegrationKey
             return true;
         }
 
-        return IpUtils::checkIp(
+        $trustedProxies = array_filter($trustedProxies, static fn ($proxy): bool => is_string($proxy)
+            && ! str_contains($proxy, '*')
+            && (! str_contains($proxy, '/') || preg_match('~/[1-9][0-9]{0,2}\z~', $proxy) === 1));
+
+        return $this->forwardedProto($request) === 'https' && IpUtils::checkIp(
             (string) $request->server('REMOTE_ADDR'),
             $trustedProxies,
         ) && $request->isSecure();
+    }
+
+    private function forwardedProto(Request $request): string
+    {
+        $headers = $request->headers->all('X-Forwarded-Proto');
+        if ($headers === []) {
+            return 'absent';
+        }
+        $proto = count($headers) === 1 ? strtolower(trim($headers[0])) : '';
+
+        return in_array($proto, ['http', 'https'], true) ? $proto : 'other';
     }
 
     /**

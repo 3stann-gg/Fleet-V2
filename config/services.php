@@ -60,6 +60,8 @@ return [
         'key' => env('GOOGLE_MAPS_API_KEY'),
     ],
 
+    'integration_https_probe' => env('INTEGRATION_HTTPS_PROBE'),
+
     'log1' => [
         'enabled' => env('LOG1_INTEGRATION_ENABLED', false) === true,
         'delivery_booking_enabled' => env('LOG1_DELIVERY_BOOKING_ENABLED', false) === true,
