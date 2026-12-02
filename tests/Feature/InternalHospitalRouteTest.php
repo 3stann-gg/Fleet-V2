@@ -276,7 +276,8 @@ it('revalidates current internal route evidence for Assigned to En Route', funct
     'emergency cannot use manual evidence' => ['changed priority', 'Emergency LOG 1 routes need current verified routing evidence before dispatch.'],
 ]);
 
-it('completes a LOG 1 trip with guarded driver transitions and private delivery proof', function () {
+it('completes a LOG 1 trip with guarded driver transitions and private delivery proof', function (string $backend) {
+    config(['filesystems.private_trip_proofs' => $backend]);
     Storage::fake('local');
     Storage::fake('public');
     $reservation = internalRouteReservation();
@@ -344,12 +345,30 @@ it('completes a LOG 1 trip with guarded driver transitions and private delivery 
         'logbook_photo' => UploadedFile::fake()->image('logbook.png'), 'arrival_proof_photo' => UploadedFile::fake()->image('arrival.png')];
     $proofUrl = route('trip-logs.store', $dispatchId);
     $this->post($proofUrl, $proof(), ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('delivery_proof_photo');
+    if ($backend === 'database') {
+        $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('large.png')->size(1025)], ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('delivery_proof_photo');
+        AuditLog::creating(function (AuditLog $audit): void {
+            if ($audit->action === 'Submitted Trip Log') {
+                throw new RuntimeException('Synthetic write failure.');
+            }
+        });
+        $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('retry.png')], ['Accept' => 'application/json'])->assertServiceUnavailable();
+        $this->assertDatabaseCount('trip_logs', 0)->assertDatabaseCount('private_trip_proofs', 0);
+        AuditLog::flushEventListeners();
+    }
     $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('delivery.png')], ['Accept' => 'application/json'])->assertSuccessful();
     $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('delivery.png')], ['Accept' => 'application/json'])->assertUnprocessable();
     $this->assertDatabaseCount('trip_logs', 1);
     $log = TripLog::where('dispatch_id', $dispatchId)->firstOrFail();
     $this->assertDatabaseHas('audit_logs', ['action' => 'Submitted Trip Log', 'auditable_type' => TripLog::class, 'auditable_id' => $log->id]);
-    Storage::disk('local')->assertExists($log->delivery_proof_photo);
+    if ($backend === 'database') {
+        $this->assertDatabaseCount('private_trip_proofs', 3);
+        Storage::disk('local')->assertMissing($log->delivery_proof_photo);
+        config(['filesystems.private_trip_proofs' => 'local']);
+    } else {
+        Storage::disk('local')->assertExists($log->delivery_proof_photo);
+    }
     expect(Storage::disk('public')->allFiles())->toBe([]);
     $fileUrl = route('trip-logs.proof', [$log, 'delivery']);
     $this->getJson(route('trip-logs.show', $log))->assertOk()->assertJsonPath('trip_log.proof_urls.delivery_proof_photo', $fileUrl);
@@ -358,10 +377,14 @@ it('completes a LOG 1 trip with guarded driver transitions and private delivery 
     $this->getJson($statusUrl, $headers)->assertJsonPath('data.delivery_id', $deliveryId)->assertOk()
         ->assertJsonPath('data.delivery_proof_status', 'recorded')->assertJsonPath('data.proof_recorded_at', now()->format(DATE_ATOM))
         ->assertDontSee($log->delivery_proof_photo);
+    if ($backend === 'database') {
+        DB::table('private_trip_proofs')->where('path', $log->delivery_proof_photo)->delete();
+        $this->getJson($statusUrl, $headers)->assertOk()->assertJsonPath('data.delivery_proof_status', 'pending');
+    }
     config(['services.log1.outbound.base_url' => 'https://supply.djnrmhs.com/api/v1/integrations']);
     $this->getJson($statusUrl, $headers)->assertNotFound();
     Http::assertNothingSent();
-});
+})->with(['local', 'database']);
 
 it('denies a Fleet Manager dispatch creation for a Ready LOG 1 route', function () {
     $route = internalRouteDraft(internalRouteReservation(), ['status' => 'Ready For Dispatch']);

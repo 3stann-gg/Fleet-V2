@@ -322,6 +322,31 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
         const dispatcher = await devtools.newPage(origin);
         const mailLog = path.join(scratch, "app-storage/logs/laravel.log");
         await login(dispatcher, accounts.dispatcher, mailLog);
+        const mutate = (page, url, body, method = "POST") => page.evaluate(`(async()=>{
+            const headers={Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content};
+            const r=await fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers,body:${JSON.stringify(JSON.stringify(body))}});
+            return {status:r.status,data:await r.json().catch(()=>({}))};
+        })()`);
+        const verifyStatusMatrix = async manager => {
+            const matrix = await php("status-matrix");
+            for (const [index, page] of [dispatcher, manager].entries()) {
+                for (const [status, id] of Object.entries(matrix)) {
+                    if (index === 0) {
+                        await page.navigate("/reservation");
+                        await page.fill("#reservationSearch", `SYN-STATUS-${status}`);
+                        await page.click(`tr[data-id="${id}"] .view-reservation`);
+                    } else {
+                        await page.send("Page.navigate", { url: `${origin}/reservation?view_reservation=${id}` });
+                    }
+                    await page.wait(`(() => {
+                        const modal = document.querySelector('#viewReservationModal.show');
+                        const badge = modal?.querySelector('[data-reservation-detail-status]');
+                        return modal?.currentReservation?.id === ${id} && badge?.textContent.trim() === ${JSON.stringify(status)} && badge.checkVisibility();
+                    })()`, `${status} badge via ${index === 0 ? "list" : "direct link"}`);
+                }
+            }
+            console.log("All six reservation status badges visible for Dispatcher and Fleet Manager");
+        };
         if (supplierLifecycle) {
             const asn = "ASN-Browser-01";
             const list = "/reservation/supplier-pickups";
@@ -331,11 +356,6 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
                 assert.equal(response.status, 200);
                 return (await response.json()).data;
             };
-            const mutate = (page, url, body, method = "POST") => page.evaluate(`(async()=>{
-                const headers={Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content};
-                const r=await fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers,body:${JSON.stringify(JSON.stringify(body))}});
-                return {status:r.status,data:await r.json().catch(()=>({}))};
-            })()`);
             const waitPost = (page, mark, pathname) => waitFor(() => page.requests.slice(mark).find(record =>
                 record.method === "POST" && record.url.pathname === pathname && record.status), pathname);
             await dispatcher.navigate(list);
@@ -431,11 +451,46 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
             await dispatcher.wait('document.querySelector(\'img[src$="/proof/delivery"]\')', "supplier proof image");
             await dispatcher.evaluate('document.querySelector(\'img[src$="/proof/delivery"]\').scrollIntoView()');
             await dispatcher.wait('document.querySelector(\'img[src$="/proof/delivery"]\')?.naturalWidth > 0', "visible supplier proof");
+            if (rehearseMaria) {
+                const other = await devtools.newPage(origin);
+                await login(other, accounts.other_driver, mailLog);
+                const proofPath = await dispatcher.evaluate('new URL(document.querySelector(\'img[src$="/proof/delivery"]\').src).pathname');
+                assert.equal(await other.evaluate(`fetch(${JSON.stringify(proofPath)}, {headers:{Accept:'application/json'}}).then(r=>r.status)`), 403);
+                assert.equal((await mutate(other, `/dispatch/${dispatchId}/transition`, { trip_status: "En Route" })).status, 403);
+            }
             assert.deepEqual(await php("verify-supplier"), { asn, delivery: "SYN-Provider-001", status: "Completed", checklists: 1, logs: 1, privateFiles: 3, publicFiles: 0 });
             if (rehearseMaria) assert.deepEqual(races.map(race => race.statuses), [[303, 303], [201, 422], [200, 422], [201, 409], [200, 422], [200, 422], [200, 422], [201, 422]]);
             console.log("LOG 2 reviewed ASN booked once, assigned, approved, routed, dispatched and completed with private pickup proof | Status projection verified" + (rehearseMaria ? " | Eight two-process races passed" : ""));
+            const manager = await devtools.newPage(origin);
+            await login(manager, accounts.fleet_manager, mailLog);
+            await verifyStatusMatrix(manager);
             return;
         }
+        const deliveryPath = "/reservation/log1-deliveries/SYN-BROWSER-OPTIMIZE";
+        await dispatcher.navigate(deliveryPath);
+        await dispatcher.fill('[name="schedule_date"]', routes.LOG1.schedule);
+        await dispatcher.fill('[name="schedule_time"]', "09:15");
+        if (rehearseMaria) racePath = `${deliveryPath}/reservation`;
+        const bookingMark = dispatcher.requests.length;
+        await dispatcher.click('form[action$="/reservation"] button[type="submit"]');
+        const bookingStatus = await waitFor(() => dispatcher.requests.slice(bookingMark).find(record => record.method === "POST" && record.url.pathname === `${deliveryPath}/reservation` && record.status), "LOG1 booking response");
+        assert.equal(bookingStatus.status, 303);
+        const bookingId = Number(await dispatcher.wait('new URL(location.href).searchParams.get("view_reservation")', "booked LOG1 reservation"));
+        const booked = await dispatcher.evaluate(`fetch('/reservation/${bookingId}', {headers:{Accept:'application/json'}}).then(response=>response.json())`);
+        const reservationNumber = booked.reservation.reservation_number;
+        const assigned = await mutate(dispatcher, `/reservation/${bookingId}`, { reservation_number: reservationNumber, request_type: "medical_supply_delivery",
+            pickup_location: "Synthetic Campus Warehouse", destination: "Synthetic Campus", priority: "urgent",
+            schedule_date: routes.LOG1.schedule, schedule_time: "09:15", vehicle_id: routes.LOG1.vehicle, driver_id: routes.LOG1.driver }, "PUT");
+        assert.equal(assigned.status, 200, JSON.stringify(assigned.data));
+        assert.equal((await mutate(dispatcher, `/reservation/${bookingId}/approve`, {})).status, 200);
+        const createdRoute = await mutate(dispatcher, "/route-planning", { reservation_id: bookingId, route_number: "SYN-BROWSER-OPTIMIZE", department: "Logistics" });
+        assert.equal(createdRoute.status, 201, JSON.stringify(createdRoute.data));
+        routes.OPTIMIZE = { reservation: bookingId, route: createdRoute.data.routePlan.id };
+        const observedRoute = await dispatcher.evaluate(`fetch('/route-planning/${routes.OPTIMIZE.route}', {headers:{Accept:'application/json'}}).then(response=>response.json())`);
+        const planned = await mutate(dispatcher, `/route-planning/${routes.OPTIMIZE.route}/transition`, { status: "Planned", department: "Logistics",
+            origin: "Synthetic Campus Warehouse", destination: "Synthetic Ward Receiving Point",
+            expected_estimate_revision: observedRoute.routePlan.estimate_revision });
+        assert.equal(planned.status, 200, JSON.stringify(planned.data));
         await dispatcher.navigate("/reservation");
         assert.equal(await dispatcher.evaluate('document.querySelectorAll("#viewReservationStatusSummary").length'), 1);
         await dispatcher.evaluate(`(() => {
@@ -626,7 +681,7 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
             assert.equal(current.delivery_proof_status, "pending");
             assert.equal(current.proof_recorded_at, null);
             assert.match(current.dispatch_number, /^DSP-/);
-            assert.equal(current.reservation_number, "SYN-BROWSER-OPTIMIZE");
+            assert.equal(current.reservation_number, reservationNumber);
             assert.equal(current.trip_status, "Completed");
             for (const field of ["started_at", "arrived_at", "completed_at"]) assert.ok(Number.isFinite(Date.parse(current[field])));
         }
@@ -670,11 +725,12 @@ test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patien
             assert.equal(data.delivery_id, "SYN-BROWSER-OPTIMIZE");
             assert.equal(data.delivery_proof_status, "recorded");
             assert.ok(Number.isFinite(Date.parse(data.proof_recorded_at)));
-            assert.deepEqual(races.map(race => race.statuses), [[201, 422], [200, 422], [201, 409], [200, 422], [200, 422], [200, 422], [201, 422]]);
+            assert.deepEqual(races.map(race => race.statuses), [[303, 303], [201, 422], [200, 422], [201, 409], [200, 422], [200, 422], [200, 422], [201, 422]]);
             assert.deepEqual(await php("verify-race"), { status: "Completed", chronological: true, checklists: 1, logs: 1, privateFiles: 3, publicFiles: 0 });
-            console.log("Seven two-process races passed | Cross-session writes/private proof denied | Both status API contracts passed | Ledger retry preserved new trip timestamps");
+            console.log("Eight two-process races passed | Cross-session writes/private proof denied | Both status API contracts passed | Ledger retry preserved new trip timestamps");
         }
         console.log("Driver accepted, pre-trip gate rejected start without checklist, then completed trip and viewed private delivery proof");
+        await verifyStatusMatrix(manager);
     } finally {
         devtools.socket?.close();
         proxy.closeAllConnections();
