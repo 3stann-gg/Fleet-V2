@@ -9,9 +9,14 @@ const scripts = ["reservation-table.js", "reservation-view.js"].map(file =>
 for (const status of ["Pending", "Approved", "Scheduled", "Completed", "Rejected", "Cancelled", null]) {
     test(`reservation details renders ${status ?? "a missing status"}`, { timeout: 2000 }, async () => {
         const statusElement = { textContent: "", className: "" };
-        const modal = { dataset: {}, addEventListener() {} };
+        const competingStatus = { textContent: "", className: "" };
+        const modal = {
+            dataset: {},
+            addEventListener() {},
+            querySelector: selector => selector === "#viewReservationStatusSummary" ? statusElement : null,
+        };
         const editButton = { addEventListener() {} };
-        const fields = { viewReservationModal: modal, viewReservationStatusSummary: statusElement,
+        const fields = { viewReservationModal: modal, viewReservationStatusSummary: competingStatus,
             editReservationFromViewBtn: editButton };
         const reservation = { id: 6, request_type: "medical_supply_delivery", status };
         const opened = Promise.withResolvers();
@@ -34,6 +39,7 @@ for (const status of ["Pending", "Approved", "Scheduled", "Completed", "Rejected
         assert.equal(await opened.promise, modal);
         assert.equal(statusElement.textContent, status ?? "Not provided");
         assert.equal(statusElement.className, `status-badge ${status?.toLowerCase() ?? "out"}`);
+        assert.equal(competingStatus.textContent, "");
         assert.equal(editButton.disabled, status !== "Pending");
     });
 }
