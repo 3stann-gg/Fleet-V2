@@ -200,7 +200,7 @@ function applyReservationEditRbac() {
          * assignment, but cannot modify approval status.
          */
         if (role === "dispatcher") {
-            setReservationEditFieldAccess("editReservationNumber", true);
+            setReservationEditFieldAccess("editReservationNumber", document.getElementById("editReservationForm")?.dataset.supplierPickup !== "true");
             setReservationEditFieldAccess("editReservationVehicle", true);
             setReservationEditFieldAccess("editReservationDriver", true);
             setReservationEditFieldAccess("editReservationStatus", false);
@@ -451,6 +451,11 @@ async function initEditReservationModal() {
     };
     setValue("editReservationNumber", getRowText(row, ".reservation-number"));
     setValue("editReservationPatient", getRowText(row, ".patient-name"));
+    const supplierPickup = getRowData(row, "requestType") === "supplier_pickup";
+    const supplierOption = form.querySelector('#editReservationType option[value="supplier_pickup"]');
+    if (supplierOption) supplierOption.disabled = supplierOption.hidden = !supplierPickup;
+    const type = form.querySelector("#editReservationType");
+    if (type) type.disabled = supplierPickup;
     setValue("editReservationType", getRowData(row, "requestType"));
     void window.ReservationCapabilityFields?.render(
         "editReservationRequiredCapabilities",
@@ -511,6 +516,21 @@ async function initEditReservationModal() {
     setValue("editReservationContact", getRowData(row, "contactNumber"));
     setValue("editReservationNotes", getRowData(row, "notes"));
     applyEditReservationEmergencyBehavior(reservationSettings);
+    if (supplierPickup) {
+        for (const id of ["editReservationNumber", "editReservationPickup", "editReservationDestination", "editReservationDate", "editReservationTime", "editReservationContact", "editReservationNotes"]) {
+            form.querySelector(`#${id}`)?.setAttribute("readonly", "");
+        }
+        const priority = form.querySelector("#editReservationPriority");
+        if (priority) priority.disabled = true;
+    } else if (form.dataset.supplierPickup === "true") {
+        for (const id of ["editReservationNumber", "editReservationPickup", "editReservationDestination", "editReservationDate", "editReservationTime", "editReservationContact", "editReservationNotes"]) {
+            form.querySelector(`#${id}`)?.removeAttribute("readonly");
+        }
+        const priority = form.querySelector("#editReservationPriority");
+        if (priority) priority.disabled = false;
+        applyEditReservationEmergencyBehavior(reservationSettings);
+    }
+    form.dataset.supplierPickup = String(supplierPickup);
     if (getReservationEditRole() !== "department_head") {
         void loadEditReservationOptions(
             getRowData(row, "vehicleId"),

@@ -278,6 +278,10 @@ Route::middleware([
             ->middleware(['can:reservations.supplier_pickups.view', 'throttle:supplier-pickups'])
             ->name('reservation.supplier-pickups.show');
 
+        Route::post('/reservation/supplier-pickups/{asn}/reservation', [SupplierPickupPreviewController::class, 'book'])
+            ->middleware(['can:reservations.supplier_pickups.view', 'can:reservations.supplier_pickups.book', 'throttle:supplier-pickups'])
+            ->name('reservation.supplier-pickups.book');
+
         Route::prefix('reservation/log1-deliveries')
             ->name('reservation.log1-deliveries.')
             ->middleware('can:reservations.log1_deliveries.view')

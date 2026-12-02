@@ -73,6 +73,13 @@
           <p id="viewDispatchDestination"></p>
         </div>
 
+        <div class="view-dispatch-detail-item" id="viewDispatchSupplierInstructions" hidden>
+          <label>Supplier Pickup Point</label>
+          <p id="viewDispatchPickupPoint"></p>
+          <label>Receiving Facility</label>
+          <p id="viewDispatchReceivingFacility"></p>
+        </div>
+
         <div class="view-dispatch-detail-item">
           <label>Schedule</label>
           <p id="viewDispatchSchedule"></p>

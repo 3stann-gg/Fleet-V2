@@ -371,6 +371,11 @@ async function loadViewDispatch(dispatchId) {
             routePlan?.destination || reservation.destination,
             "Not provided",
         );
+        const instructions = reservation.supplier_pickup_instructions;
+        const supplierInstructions = document.getElementById("viewDispatchSupplierInstructions");
+        if (supplierInstructions) supplierInstructions.hidden = !instructions;
+        setViewDispatchValue("viewDispatchPickupPoint", instructions?.pickup_point, "Not provided");
+        setViewDispatchValue("viewDispatchReceivingFacility", instructions?.receiving_facility, "Not provided");
 
         const dispatchDate =
             dispatch.dispatch_date || routePlan?.departure_date || "";

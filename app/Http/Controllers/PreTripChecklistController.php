@@ -82,9 +82,9 @@ class PreTripChecklistController extends Controller
             $lockedDispatch->setRelation('reservation', $reservation);
             $this->authorize('completePreTrip', $lockedDispatch);
             abort_unless($reservation?->vehicle, 422, 'Assign a vehicle before completing the pre-trip checklist.');
-            if (Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+            if ($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                 abort_if($lockedDispatch->archived_at || ! in_array($lockedDispatch->trip_status, ['Pending', 'Assigned'], true),
-                    422, 'The LOG 1 pre-trip checklist must be recorded before the trip starts.');
+                    422, 'The integration pre-trip checklist must be recorded before the trip starts.');
             }
             if ($lockedDispatch->preTripChecklist()->exists()) {
                 abort(409, 'A pre-trip checklist has already been completed for this dispatch.');

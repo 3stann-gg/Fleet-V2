@@ -110,6 +110,11 @@ class ReservationController extends Controller
 
             unset($validated['status']);
 
+            if ($reservation->isSupplierPickup()) {
+                // The reviewed provider locations and booked slot stay bound to the supplier pickup.
+                $validated = array_intersect_key($validated, array_flip(['vehicle_id', 'driver_id', 'required_capabilities']));
+            }
+
             if (
                 $isEmergencyRequest &&
                 in_array($reservation->status, ['Pending', 'Approved'], true)
@@ -993,7 +998,7 @@ class ReservationController extends Controller
                     ],
                     'request_type' => [
                         'required',
-                        Rule::in(Reservation::supportedRequestTypes()),
+                        Rule::in($reservation->isSupplierPickup() ? [Reservation::SUPPLIER_PICKUP] : Reservation::supportedRequestTypes()),
                     ],
                     'vehicle_id' => [
                         'nullable',

@@ -60,6 +60,7 @@
           <div class="form-group">
             <label for="editReservationType">Transport Request Type *</label>
             <select id="editReservationType" required>
+              <option value="supplier_pickup" hidden disabled>Supplier Pickup</option>
               <option value="">Select Request Type</option>
               <option value="emergency_response">Emergency Response</option>
               <option value="patient_transfer">Patient Transfer</option>

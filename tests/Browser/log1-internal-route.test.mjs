@@ -14,6 +14,7 @@ const fixtureFile = fileURLToPath(new URL("log1-route-fixture.php", import.meta.
 const chrome = process.env.FLEET_TEST_CHROME || (process.platform === "win32"
     ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "google-chrome");
 const rehearseMaria = process.env.FLEET_LOG1_MARIADB_REHEARSAL === "1";
+const supplierLifecycle = process.env.FLEET_LOG2_BROWSER === "1";
 const runFile = promisify(execFile);
 
 async function waitFor(check, label, timeout = 16000) {
@@ -106,6 +107,8 @@ class Page {
 
     record({ method, params }) {
         if (method === "Network.requestWillBeSent") {
+            const prior = this.sequence.get(params.requestId);
+            if (prior && params.redirectResponse) prior.status = params.redirectResponse.status;
             const url = new URL(params.request.url);
             const request = { method: params.request.method, url, status: null };
             this.requests.push(request);
@@ -186,7 +189,7 @@ function assertNoLocationRequests(requests, origin) {
     assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
 }
 
-test("Chrome completes a patient-free LOG 1 delivery and shows its private proof", { timeout: 300000 }, async () => {
+test(`Chrome completes a ${supplierLifecycle ? "LOG 2 supplier pickup" : "patient-free LOG 1 delivery"} and shows its private proof`, { timeout: 300000 }, async () => {
     const parent = await realpath(path.join(project, "storage/framework/testing"));
     const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
     let chromeProcess;
@@ -292,7 +295,7 @@ test("Chrome completes a patient-free LOG 1 delivery and shows its private proof
             assert.match(published, /^127\.0\.0\.1:\d+$/);
             maria = { database, password, marker, port: Number(published.split(":").at(-1)) };
         }
-        await writeFile(path.join(scratch, "settings.json"), JSON.stringify({ origin, accounts, key, maria }));
+        await writeFile(path.join(scratch, "settings.json"), JSON.stringify({ origin, accounts, key, maria, supplier: supplierLifecycle }));
         const environment = { ...process.env, FLEET_BROWSER_TEST_ROOT: scratch };
         const php = async action => JSON.parse((await promisify(execFile)("php", [fixtureFile, action], { cwd: project, env: environment })).stdout);
         const routes = await php("seed");
@@ -319,6 +322,120 @@ test("Chrome completes a patient-free LOG 1 delivery and shows its private proof
         const dispatcher = await devtools.newPage(origin);
         const mailLog = path.join(scratch, "app-storage/logs/laravel.log");
         await login(dispatcher, accounts.dispatcher, mailLog);
+        if (supplierLifecycle) {
+            const asn = "ASN-Browser-01";
+            const list = "/reservation/supplier-pickups";
+            const detail = `${list}/${asn}`;
+            const status = async () => {
+                const response = await api(asn, "browser-rehearsal", "supplier-pickups");
+                assert.equal(response.status, 200);
+                return (await response.json()).data;
+            };
+            const mutate = (page, url, body, method = "POST") => page.evaluate(`(async()=>{
+                const headers={Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content};
+                const r=await fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers,body:${JSON.stringify(JSON.stringify(body))}});
+                return {status:r.status,data:await r.json().catch(()=>({}))};
+            })()`);
+            const waitPost = (page, mark, pathname) => waitFor(() => page.requests.slice(mark).find(record =>
+                record.method === "POST" && record.url.pathname === pathname && record.status), pathname);
+            await dispatcher.navigate(list);
+            await dispatcher.click(`a[href="${detail}"]`);
+            await dispatcher.wait(`location.pathname === ${JSON.stringify(detail)} && document.querySelector('[name="schedule_date"]')`, "reviewed supplier booking form");
+            await dispatcher.fill('[name="schedule_date"]', routes.SUPPLIER.schedule);
+            await dispatcher.fill('[name="schedule_time"]', "08:35");
+            await dispatcher.fill('[name="priority"]', "urgent");
+            if (rehearseMaria) racePath = `${detail}/reservation`;
+            const booking = dispatcher.requests.length;
+            await dispatcher.click('form[action$="/reservation"] button[type="submit"]');
+            assert.equal((await waitPost(dispatcher, booking, `${detail}/reservation`)).status, 303);
+            const reservationId = await dispatcher.wait('new URL(location.href).searchParams.get("view_reservation")', "booked reservation");
+            assert.equal((await status()).transport_status, "pending_approval");
+            const assignment = await mutate(dispatcher, `/reservation/${reservationId}`, {
+                reservation_number: (await status()).reservation_number, request_type: "supplier_pickup", priority: "urgent",
+                pickup_location: "1 Synthetic Road", destination: "2 Synthetic Road", schedule_date: routes.SUPPLIER.schedule,
+                schedule_time: "08:35", vehicle_id: routes.SUPPLIER.vehicle, driver_id: routes.SUPPLIER.driver,
+            }, "PUT");
+            assert.equal(assignment.status, 200, JSON.stringify(assignment.data));
+            assert.equal((await mutate(dispatcher, `/reservation/${reservationId}/approve`, {})).status, 200);
+            const createRoute = await mutate(dispatcher, "/route-planning", { reservation_id: Number(reservationId), department: "Logistics" });
+            assert.equal(createRoute.status, 201, JSON.stringify(createRoute.data));
+            const route = createRoute.data.routePlan;
+            const transitionRoute = async (next, revision) => {
+                const result = await mutate(dispatcher, `/route-planning/${route.id}/transition`, {
+                    expected_estimate_revision: revision, status: next, origin: "1 Synthetic Road", destination: "2 Synthetic Road",
+                    department: "Logistics", estimated_distance: 3, estimated_time: 15,
+                });
+                assert.equal(result.status, 200, JSON.stringify(result.data));
+                return result.data.routePlan.estimate_revision;
+            };
+            await transitionRoute("Ready For Dispatch", await transitionRoute("Planned", route.estimate_revision));
+            await dispatcher.navigate("/dispatch");
+            await dispatcher.click("#createDispatchBtn");
+            await dispatcher.wait(`Array.from(document.querySelector('#dispatchReservation').options).some(o=>o.value===${JSON.stringify(reservationId)})`, "supplier dispatch option");
+            await dispatcher.fill("#dispatchReservation", reservationId);
+            await dispatcher.wait('document.querySelector("#dispatchDriver")?.value && !document.querySelector("#dispatchForm [type=submit]").disabled', "supplier dispatch form ready");
+            const dispatchWrite = dispatcher.requests.length;
+            if (rehearseMaria) racePath = "/dispatch";
+            await dispatcher.click("#dispatchForm [type=submit]");
+            assert.equal((await waitPost(dispatcher, dispatchWrite, "/dispatch")).status, 201);
+
+            const driver = await devtools.newPage(origin);
+            await login(driver, accounts.driver, mailLog);
+            await driver.navigate("/dispatch");
+            const dispatchId = await driver.wait('document.querySelector(".accept-dispatch")?.dataset.id', "driver supplier dispatch");
+            const lifecycle = async (selector, action, expected) => {
+                const mark = driver.requests.length;
+                await driver.click(selector);
+                if (rehearseMaria && expected === 200) racePath = `/dispatch/${dispatchId}/${action}`;
+                await driver.click(action === "accept" ? "#confirmAcceptDispatch" : "#confirmFleetConfirmation");
+                assert.equal((await waitPost(driver, mark, `/dispatch/${dispatchId}/${action}`)).status, expected);
+            };
+            await lifecycle(".accept-dispatch", "accept", 200);
+            await lifecycle(".dispatch-start-trip", "transition", 422);
+            await driver.click('[data-checklist-action="create"][data-checklist-type="pre"]');
+            await driver.fill("#preTripResult", "passed");
+            await driver.evaluate('document.querySelectorAll("[data-pre-check]:enabled").forEach(field=>field.checked=true)');
+            const check = driver.requests.length;
+            if (rehearseMaria) racePath = "/dispatch/pre-trip-checklists";
+            await driver.click("#saveDispatchChecklist");
+            assert.equal((await waitPost(driver, check, "/dispatch/pre-trip-checklists")).status, 201);
+            await lifecycle(".dispatch-start-trip", "transition", 200);
+            await lifecycle(".dispatch-arrived", "transition", 200);
+            await lifecycle(".dispatch-complete", "transition", 200);
+            assert.equal((await status()).pickup_proof_status, "pending");
+            await driver.click(".submit-trip-log");
+            await driver.wait('document.querySelector("#tripLogDeliveryPhotoGroup label").textContent === "Pickup Proof" && document.querySelector("#tripLogDeliveryPhoto").required', "required pickup evidence");
+            await driver.fill("#tripLogStartOdometer", 100);
+            await driver.fill("#tripLogEndOdometer", 103);
+            await driver.fill("#tripLogDistance", 3);
+            await driver.fill("#tripLogFuelUsed", 0.2);
+            await driver.evaluate(`(()=>{
+                const png=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVT0AAAAASUVORK5CYII="), c=>c.charCodeAt(0));
+                for (const id of ["tripLogLogbookPhoto","tripLogArrivalPhoto","tripLogDeliveryPhoto"]) {
+                    const transfer=new DataTransfer(); transfer.items.add(new File([png],id+".png",{type:"image/png"}));
+                    const field=document.getElementById(id); field.files=transfer.files; field.dispatchEvent(new Event("change",{bubbles:true}));
+                }
+            })()`);
+            const proof = driver.requests.length;
+            if (rehearseMaria) racePath = `/trip-logs/${dispatchId}`;
+            await driver.click("#submitTripLog");
+            assert.equal((await waitPost(driver, proof, `/trip-logs/${dispatchId}`)).status, 201);
+            const completed = await status();
+            assert.equal(completed.asn_number, asn);
+            assert.equal(completed.delivery_id, "SYN-Provider-001");
+            assert.equal(completed.transport_status, "completed");
+            assert.equal(completed.pickup_proof_status, "recorded");
+            for (const key of ["started_at", "arrived_at", "completed_at", "proof_recorded_at"]) assert.ok(Number.isFinite(Date.parse(completed[key])));
+            await dispatcher.navigate("/dispatch");
+            await dispatcher.click(".view-trip-log");
+            await dispatcher.wait('document.querySelector(\'img[src$="/proof/delivery"]\')', "supplier proof image");
+            await dispatcher.evaluate('document.querySelector(\'img[src$="/proof/delivery"]\').scrollIntoView()');
+            await dispatcher.wait('document.querySelector(\'img[src$="/proof/delivery"]\')?.naturalWidth > 0', "visible supplier proof");
+            assert.deepEqual(await php("verify-supplier"), { asn, delivery: "SYN-Provider-001", status: "Completed", checklists: 1, logs: 1, privateFiles: 3, publicFiles: 0 });
+            if (rehearseMaria) assert.deepEqual(races.map(race => race.statuses), [[303, 303], [201, 422], [200, 422], [201, 409], [200, 422], [200, 422], [200, 422], [201, 422]]);
+            console.log("LOG 2 reviewed ASN booked once, assigned, approved, routed, dispatched and completed with private pickup proof | Status projection verified" + (rehearseMaria ? " | Eight two-process races passed" : ""));
+            return;
+        }
         await dispatcher.navigate("/reservation");
         assert.equal(await dispatcher.evaluate('document.querySelectorAll("#viewReservationStatusSummary").length'), 1);
         await dispatcher.evaluate(`(() => {

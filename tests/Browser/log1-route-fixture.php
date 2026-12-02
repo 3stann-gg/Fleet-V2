@@ -46,6 +46,7 @@ if (PHP_SAPI === 'cli-server') {
 
 $fixture = json_decode(file_get_contents($scratch.'/settings.json'), true, flags: JSON_THROW_ON_ERROR);
 $maria = $fixture['maria'] ?? null;
+$supplier = $fixture['supplier'] ?? false;
 $credential = 'browser-rehearsal.'.hash('sha256', $fixture['key']);
 $timestampMigration = '2026_12_02_000001_add_actual_trip_timestamps_to_dispatch';
 $timestampPath = 'database/migrations/'.$timestampMigration.'.php';
@@ -120,6 +121,33 @@ if ($maria !== null) {
 }
 Http::preventStrayRequests();
 
+if ($supplier) {
+    config([
+        'services.log2.supplier_pickups.enabled' => true,
+        'services.log2.supplier_pickups.booking_enabled' => true,
+        'services.log2.supplier_pickups.status_enabled' => true,
+        'services.log2.supplier_pickups.destinations' => ['Synthetic Receiving Dock' => '2 Synthetic Road'],
+        'services.log2.supplier_pickups.inbound.keys.browser-rehearsal' => [
+            'digest' => hash('sha256', explode('.', $credential, 2)[1]), 'scopes' => ['supplier-pickups:read'],
+            'expires_at' => now()->addHour()->timestamp, 'revoked' => false,
+        ],
+    ]);
+    if (PHP_SAPI === 'cli-server' && str_starts_with($_SERVER['REQUEST_URI'], '/reservation/supplier-pickups')) {
+        config(['services.log1.outbound.base_url' => 'https://supply.djnrmhs.com/api/v1/integrations', 'services.log1.outbound.key' => 'synthetic-browser-only']);
+        $pickup = ['delivery_id' => 'SYN-Provider-001', 'asn_number' => 'ASN-Browser-01', 'delivery_type' => 'supplier_pickup',
+            'purchase_order_number' => 'SYN-PO', 'status' => 'ready_for_pickup', 'expected_arrival_date' => now()->addDays(10)->toDateString(),
+            'supplier' => ['name' => 'Synthetic supplier', 'pickup_address' => '1 Synthetic Road', 'pickup_location' => 'Synthetic Bay'],
+            'destination' => ['facility' => 'Synthetic Receiving Dock'], 'is_cold_chain' => false,
+            'items' => [['sku' => 'SYN-01', 'name' => 'Synthetic item', 'quantity' => 2, 'unit' => 'Box']]];
+        Http::fake([
+            'https://supply.djnrmhs.com/api/v1/integrations/fleet/supplier-pickups?*' => Http::response([
+                'data' => [$pickup], 'current_page' => 1, 'per_page' => 25, 'from' => 1, 'to' => 1, 'last_page' => 1, 'total' => 1,
+            ]),
+            'https://supply.djnrmhs.com/api/v1/integrations/fleet/supplier-pickups/ASN-Browser-01' => Http::response(['data' => $pickup]),
+        ]);
+    }
+}
+
 if (PHP_SAPI === 'cli-server') {
     if ($maria !== null && str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/integrations/')) {
         $_SERVER['HTTPS'] = 'on';
@@ -127,9 +155,12 @@ if (PHP_SAPI === 'cli-server') {
     }
     $race = $_SERVER['HTTP_X_FLEET_TEST_RACE'] ?? '';
     if ($maria !== null && preg_match('/\A([a-f0-9]{16})-(a|b)\z/', $race, $matches)) {
+        $booking = str_ends_with($_SERVER['REQUEST_URI'], '/reservation');
         $table = $_SERVER['REQUEST_URI'] === '/dispatch' ? 'reservations' : 'dispatch';
-        DB::connection()->beforeExecuting(function (string $sql) use ($table, $matches, $scratch): void {
-            if (! str_contains($sql, 'from `'.$table.'`') || ! str_ends_with($sql, 'for update')) {
+        DB::connection()->beforeExecuting(function (string $sql) use ($table, $booking, $matches, $scratch): void {
+            $matched = $booking ? str_starts_with($sql, 'insert ignore into `supplier_pickup_reservations`')
+                : str_contains($sql, 'from `'.$table.'`') && str_ends_with($sql, 'for update');
+            if (! $matched) {
                 return;
             }
             $barrier = $scratch.'/race-'.$matches[1];
@@ -148,6 +179,20 @@ if (PHP_SAPI === 'cli-server') {
         });
     }
     $app->handleRequest(Request::capture());
+
+    return;
+}
+
+if ($supplier && ($argv[1] ?? '') === 'verify-supplier') {
+    $link = DB::table('supplier_pickup_reservations')->sole();
+    $dispatch = DB::table('dispatch')->where('reservation_id', $link->reservation_id)->sole();
+    echo json_encode([
+        'asn' => $link->asn_number, 'delivery' => $link->delivery_id, 'status' => $dispatch->trip_status,
+        'checklists' => DB::table('pre_trip_checklists')->where('dispatch_id', $dispatch->id)->count(),
+        'logs' => DB::table('trip_logs')->where('dispatch_id', $dispatch->id)->count(),
+        'privateFiles' => count(Storage::disk('local')->allFiles('log2-trip-logs')),
+        'publicFiles' => count(Storage::disk('public')->allFiles('log2-trip-logs')),
+    ], JSON_THROW_ON_ERROR);
 
     return;
 }
@@ -296,6 +341,9 @@ DB::table('log1_delivery_reservations')->insert([
     'receiving_point' => 'Synthetic Ward Receiving Point', 'intent_digest' => str_repeat('a', 64),
 ]);
 $fixtures['RESERVATION_STATUS'] = $pending->id;
+if ($supplier) {
+    $fixtures['SUPPLIER'] = ['vehicle' => $vehicle->id, 'driver' => $driver->id, 'schedule' => now()->addDays(7)->toDateString()];
+}
 
 if ($maria !== null) {
     $legacy = $pending->replicate(['log1_delivery_identity'])->fill([
