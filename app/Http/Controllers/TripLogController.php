@@ -5,15 +5,29 @@ namespace App\Http\Controllers;
 use App\Models\Dispatch;
 use App\Models\Reservation;
 use App\Models\TripLog;
+use App\Services\AuditLogService;
+use App\Support\Log1ReservationIdentity;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TripLogController extends Controller
 {
+    use AuthorizesRequests;
+
+    private const PROOF_FIELDS = [
+        'logbook' => 'logbook_photo',
+        'arrival' => 'arrival_proof_photo',
+        'delivery' => 'delivery_proof_photo',
+    ];
+
+    private const PRIVATE_PROOF_PREFIX = 'log1-trip-logs/';
+
     /**
      * Display trip logs.
      */
@@ -71,12 +85,8 @@ class TripLogController extends Controller
     /**
      * Display a specific trip log.
      */
-    public function show(
-        Request $request,
-        TripLog $tripLog
-    ): JsonResponse {
-        $user = $request->user();
-
+    public function show(TripLog $tripLog): JsonResponse
+    {
         $tripLog->load([
             'dispatch.reservation.vehicle',
             'dispatch.reservation.driver',
@@ -87,10 +97,31 @@ class TripLogController extends Controller
         abort_unless($tripLog->dispatch, 403);
         $this->authorize('view', $tripLog->dispatch);
 
+        $proofUrls = [];
+        foreach (self::PROOF_FIELDS as $kind => $field) {
+            if (str_starts_with((string) $tripLog->{$field}, self::PRIVATE_PROOF_PREFIX)) {
+                $proofUrls[$field] = route('trip-logs.proof', [$tripLog, $kind]);
+            }
+        }
+        $tripLog->setAttribute('proof_urls', $proofUrls);
+
         return response()->json([
             'success' => true,
             'trip_log' => $tripLog,
         ]);
+    }
+
+    public function proof(TripLog $tripLog, string $kind): StreamedResponse
+    {
+        abort_unless($tripLog->dispatch, 404);
+        $this->authorize('view', $tripLog->dispatch);
+        $field = self::PROOF_FIELDS[$kind] ?? null;
+        $path = $field === null ? null : $tripLog->{$field};
+        abort_unless(is_string($path) && str_starts_with($path, self::PRIVATE_PROOF_PREFIX), 404);
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, null, ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     /**
@@ -107,13 +138,13 @@ class TripLogController extends Controller
         | Only authenticated drivers can submit Trip Logs.
         |--------------------------------------------------------------------------
         */
-        if (!$user->hasRole('driver')) {
+        if (! $user->hasRole('driver')) {
             abort(403);
         }
 
         $driverId = $user->driverProfile?->id;
 
-        if (!$driverId) {
+        if (! $driverId) {
             abort(403);
         }
 
@@ -129,7 +160,7 @@ class TripLogController extends Controller
 
         $reservation = $dispatch->reservation;
 
-        if (!$reservation) {
+        if (! $reservation) {
             throw ValidationException::withMessages([
                 'dispatch' => 'This dispatch has no associated reservation.',
             ]);
@@ -155,8 +186,7 @@ class TripLogController extends Controller
             ) !== 'completed'
         ) {
             throw ValidationException::withMessages([
-                'dispatch' =>
-                    'A Trip Log can only be submitted for a completed dispatch.',
+                'dispatch' => 'A Trip Log can only be submitted for a completed dispatch.',
             ]);
         }
 
@@ -167,8 +197,7 @@ class TripLogController extends Controller
         */
         if ($dispatch->tripLog()->exists()) {
             throw ValidationException::withMessages([
-                'dispatch' =>
-                    'A Trip Log has already been submitted for this dispatch.',
+                'dispatch' => 'A Trip Log has already been submitted for this dispatch.',
             ]);
         }
 
@@ -243,11 +272,10 @@ class TripLogController extends Controller
 
         if (
             $isSupplyDelivery &&
-            !$request->hasFile('delivery_proof_photo')
+            ! $request->hasFile('delivery_proof_photo')
         ) {
             throw ValidationException::withMessages([
-                'delivery_proof_photo' =>
-                    'Proof of delivery is required for Supply Delivery dispatches.',
+                'delivery_proof_photo' => 'Proof of delivery is required for Supply Delivery dispatches.',
             ]);
         }
 
@@ -261,8 +289,7 @@ class TripLogController extends Controller
             (float) $validated['start_odometer']
         ) {
             throw ValidationException::withMessages([
-                'end_odometer' =>
-                    'End odometer cannot be lower than start odometer.',
+                'end_odometer' => 'End odometer cannot be lower than start odometer.',
             ]);
         }
 
@@ -272,120 +299,80 @@ class TripLogController extends Controller
         |--------------------------------------------------------------------------
         */
         $storedFiles = [];
+        $disk = null;
 
         try {
-            $logbookPath = $request
-                ->file('logbook_photo')
-                ->store(
-                    'trip-logs/logbook',
-                    'public'
-                );
-
-            $storedFiles[] = $logbookPath;
-
-            $arrivalPath = $request
-                ->file('arrival_proof_photo')
-                ->store(
-                    'trip-logs/arrival',
-                    'public'
-                );
-
-            $storedFiles[] = $arrivalPath;
-
-            $deliveryPath = null;
-
-            if ($request->hasFile('delivery_proof_photo')) {
-                $deliveryPath = $request
-                    ->file('delivery_proof_photo')
-                    ->store(
-                        'trip-logs/delivery',
-                        'public'
-                    );
-
-                $storedFiles[] = $deliveryPath;
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | Create Trip Log
-            |--------------------------------------------------------------------------
-            */
             $tripLog = DB::transaction(
                 function () use (
                     $dispatch,
+                    $request,
                     $user,
+                    $driverId,
                     $validated,
-                    $logbookPath,
-                    $arrivalPath,
-                    $deliveryPath
-                ) {
-                    return TripLog::create([
-                        'dispatch_id' =>
-                            $dispatch->id,
+                    &$storedFiles,
+                    &$disk,
+                ): TripLog {
+                    $lockedDispatch = Dispatch::lockForUpdate()->findOrFail($dispatch->id);
+                    $currentReservation = Reservation::lockForUpdate()->findOrFail($lockedDispatch->reservation_id);
+                    abort_unless((int) $currentReservation->driver_id === (int) $driverId, 403);
+                    $privateProof = Log1ReservationIdentity::requiresInternalRouting($currentReservation);
+                    if ($lockedDispatch->trip_status !== 'Completed' || $lockedDispatch->tripLog()->exists()
+                        || ($privateProof && $lockedDispatch->archived_at)) {
+                        throw ValidationException::withMessages(['dispatch' => 'This dispatch is no longer eligible for a new trip log.']);
+                    }
+                    if ($currentReservation->isSupplyDelivery() && ! $request->hasFile('delivery_proof_photo')) {
+                        throw ValidationException::withMessages(['delivery_proof_photo' => 'Proof of delivery is required for Supply Delivery dispatches.']);
+                    }
 
-                        'start_odometer' =>
-                            $validated['start_odometer'],
+                    $disk = $privateProof ? 'local' : 'public';
+                    $directory = $privateProof ? self::PRIVATE_PROOF_PREFIX : 'trip-logs/';
+                    foreach (self::PROOF_FIELDS as $kind => $field) {
+                        $file = $request->file($field);
+                        if ($file === null) {
+                            continue;
+                        }
+                        $path = $file->store($directory.$kind, $disk);
+                        if ($path === false) {
+                            throw new \RuntimeException('A trip proof image could not be stored.');
+                        }
+                        $storedFiles[$field] = $path;
+                    }
 
-                        'end_odometer' =>
-                            $validated['end_odometer'],
-
-                        'distance' =>
-                            $validated['distance'],
-
-                        'fuel_used' =>
-                            $validated['fuel_used'],
-
-                        'logbook_photo' =>
-                            $logbookPath,
-
-                        'arrival_proof_photo' =>
-                            $arrivalPath,
-
-                        'delivery_proof_photo' =>
-                            $deliveryPath,
-
-                        'submitted_at' =>
-                            now(),
-
-                        'submitted_by' =>
-                            $user->id,
-
-                        'notes' =>
-                            $validated['notes'] ?? null,
+                    $tripLog = TripLog::create([
+                        'dispatch_id' => $lockedDispatch->id,
+                        ...Arr::only($validated, ['start_odometer', 'end_odometer', 'distance', 'fuel_used', 'notes']),
+                        ...$storedFiles,
+                        'submitted_at' => now(),
+                        'submitted_by' => $user->id,
                     ]);
+                    if ($privateProof) {
+                        AuditLogService::log('Dispatch Management', 'Submitted Trip Log',
+                            "Submitted trip log and delivery proof for dispatch {$lockedDispatch->dispatch_number}.", $tripLog);
+                    }
+
+                    return $tripLog;
                 }
             );
 
-            $tripLog->load([
-                'dispatch.reservation.vehicle',
-                'dispatch.reservation.driver',
-                'submittedBy',
-            ]);
-
-            return response()->json([
-                'success' => true,
-                'message' =>
-                    'Trip Log submitted successfully.',
-                'trip_log' => $tripLog,
-            ], 201);
         } catch (\Throwable $e) {
             /*
             |--------------------------------------------------------------------------
             | Clean up uploaded files if database save fails.
             |--------------------------------------------------------------------------
             */
-            foreach ($storedFiles as $path) {
-                if (
-                    $path &&
-                    Storage::disk('public')->exists($path)
-                ) {
-                    Storage::disk('public')->delete($path);
-                }
+            if ($storedFiles !== []) {
+                Storage::disk($disk)->delete(array_values($storedFiles));
             }
-
-            report($e);
 
             throw $e;
         }
+
+        $tripLog->load(['dispatch.reservation.vehicle', 'dispatch.reservation.driver', 'submittedBy']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Trip Log submitted successfully.',
+            'trip_log' => $tripLog,
+        ], 201);
     }
 }

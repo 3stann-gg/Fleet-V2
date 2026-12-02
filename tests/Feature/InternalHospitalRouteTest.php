@@ -6,9 +6,11 @@ use App\Models\Driver;
 use App\Models\DriverVehicleQualification;
 use App\Models\HospitalFacility;
 use App\Models\InternalRouteEstimateAttestation;
+use App\Models\PreTripChecklist;
 use App\Models\Reservation;
 use App\Models\RouteEstimateProvenance;
 use App\Models\RoutePlan;
+use App\Models\TripLog;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
@@ -16,8 +18,10 @@ use App\Services\InternalRouteEstimateAttestationService;
 use App\Support\Log1ReservationIdentity;
 use Carbon\CarbonImmutable;
 use Database\Seeders\HospitalFacilitySeeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 function internalRouteReservation(array $overrides = [], bool $linked = true): Reservation
@@ -227,7 +231,11 @@ it('revalidates current internal route evidence for Assigned to En Route', funct
         ->assertOk();
     $dispatchId = $this->postJson(route('dispatch.store'), ['reservation_id' => $reservation->id])->assertCreated()->json('dispatch.id');
     $reservation->update(['status' => 'Scheduled']);
-    Dispatch::findOrFail($dispatchId)->update(['trip_status' => 'Assigned']);
+    $driver = User::factory()->create(['role' => 'driver']);
+    $reservation->driver->update(['user_id' => $driver->id]);
+    Dispatch::findOrFail($dispatchId)->update(['trip_status' => 'Assigned', 'accepted_at' => now(), 'accepted_by' => $driver->id]);
+    PreTripChecklist::create(['dispatch_id' => $dispatchId, 'vehicle_id' => $reservation->vehicle_id,
+        'driver_id' => $reservation->driver_id, 'checked_by' => $driver->id, 'result' => 'passed', 'checked_at' => now()]);
 
     match ($change) {
         'changed estimate' => $route->update(['estimated_time' => 14]),
@@ -267,6 +275,93 @@ it('revalidates current internal route evidence for Assigned to En Route', funct
     'no longer ready' => ['invalid route status', 'A Ready For Dispatch LOG 1 route is required before starting the trip.'],
     'emergency cannot use manual evidence' => ['changed priority', 'Emergency LOG 1 routes need current verified routing evidence before dispatch.'],
 ]);
+
+it('completes a LOG 1 trip with guarded driver transitions and private delivery proof', function () {
+    Storage::fake('local');
+    Storage::fake('public');
+    $reservation = internalRouteReservation();
+    $driver = User::factory()->create(['role' => 'driver']);
+    $reservation->driver->update(['user_id' => $driver->id]);
+    $route = internalRouteDraft($reservation, ['status' => 'Planned']);
+    $this->postJson(route('route-planning.internal-estimate', $route), internalAttestationPayload($route))->assertOk();
+    $this->postJson(route('route-planning.transition', $route), internalRouteUpdatePayload($route->refresh(), ['status' => 'Ready For Dispatch']))->assertOk();
+    $dispatchId = $this->postJson(route('dispatch.store'), ['reservation_id' => $reservation->id])->assertCreated()->json('dispatch.id');
+    $duplicate = $this->postJson(route('dispatch.store'), ['reservation_id' => $reservation->id]);
+    expect($duplicate->status())->toBeIn([409, 422]);
+    $this->assertDatabaseCount('dispatch', 1);
+
+    $deliveryId = DB::table('log1_delivery_reservations')->where('reservation_id', $reservation->id)->value('delivery_id');
+    $secret = str_repeat('x', 43);
+    config([
+        'services.log1.enabled' => true,
+        'services.log1.outbound.base_url' => 'https://supply-staging-hims2.hostforgeplatforms.com/api/v1/integrations',
+        'services.log1.inbound.keys' => ['lifecycle-test' => ['digest' => hash('sha256', $secret),
+            'scopes' => ['transport:read'], 'expires_at' => now()->addHour()->timestamp, 'revoked' => false]],
+    ]);
+    $statusUrl = 'https://fleet.test/api/v1/integrations/deliveries/'.$deliveryId.'/transport-status';
+    $headers = ['X-API-Key' => 'lifecycle-test.'.$secret];
+    $this->getJson($statusUrl)->assertUnauthorized();
+    config(['services.log1.inbound.keys.lifecycle-test.scopes' => []]);
+    $this->getJson($statusUrl, $headers)->assertForbidden();
+    config(['services.log1.inbound.keys.lifecycle-test.scopes' => ['transport:read']]);
+    $this->getJson($statusUrl, $headers)->assertJsonPath('data.transport_status', 'awaiting_driver')->assertOk();
+
+    $transition = route('dispatch.transition', $dispatchId);
+    $accept = route('dispatch.accept', $dispatchId);
+    $preTrip = route('dispatch.pre-trip.store');
+    $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))->postJson($accept)->assertForbidden();
+    $this->actingAs($driver);
+    $reservation->update(['status' => 'Cancelled']);
+    $this->postJson($accept)->assertUnprocessable();
+    $reservation->update(['status' => 'Approved']);
+    $this->postJson($accept)->assertJsonPath('dispatch.trip_status', 'Assigned')->assertOk();
+    $this->postJson($accept)->assertUnprocessable();
+    $this->assertDatabaseHas('reservations', ['id' => $reservation->id, 'status' => 'Scheduled']);
+    $this->postJson($transition, ['trip_status' => 'En Route'])->assertUnprocessable();
+    $this->postJson($preTrip, ['dispatch_id' => $dispatchId, 'result' => 'passed', 'checklist_data' => ['cargo_secured' => true]])->assertCreated();
+    $this->postJson($preTrip, ['dispatch_id' => $dispatchId, 'result' => 'passed'])->assertConflict();
+    $checklist = PreTripChecklist::where('dispatch_id', $dispatchId)->firstOrFail();
+    $checklist->update(['result' => 'failed']);
+    $this->postJson($transition, ['trip_status' => 'En Route'])->assertUnprocessable();
+    $checklist->update(['result' => 'passed']);
+    $checklist->update(['driver_id' => null]);
+    $this->postJson($transition, ['trip_status' => 'En Route'])->assertUnprocessable();
+    $checklist->update(['driver_id' => $reservation->driver_id]);
+    $plannedTime = Dispatch::findOrFail($dispatchId)->departure_time;
+    $this->postJson($transition, ['trip_status' => 'En Route'])->assertJsonPath('dispatch.trip_status', 'En Route')->assertOk();
+    $this->assertDatabaseHas('dispatch', ['id' => $dispatchId, 'departure_time' => $plannedTime]);
+    $this->getJson($statusUrl, $headers)->assertJsonPath('data.trip_status', 'En Route')->assertOk()->assertJsonPath('data.started_at', now()->format(DATE_ATOM));
+    $this->postJson($transition, ['trip_status' => 'Completed'])->assertUnprocessable();
+    $this->travelTo(CarbonImmutable::parse('2026-11-12T00:12:00Z'));
+    $this->postJson($transition, ['trip_status' => 'Arrived'])->assertJsonPath('dispatch.trip_status', 'Arrived')->assertOk();
+    $this->travelTo(CarbonImmutable::parse('2026-11-12T00:13:00Z'));
+    $this->postJson($transition, ['trip_status' => 'Completed'])->assertJsonPath('dispatch.trip_status', 'Completed')->assertOk();
+    $this->getJson($statusUrl, $headers)->assertJsonPath('data.transport_status', 'completed')->assertOk()
+        ->assertJsonPath('data.reservation_status', 'Completed')->assertJsonPath('data.trip_status', 'Completed')
+        ->assertJsonPath('data.completed_at', now()->format(DATE_ATOM))->assertJsonPath('data.delivery_proof_status', 'pending');
+
+    $proof = fn () => ['start_odometer' => 100, 'end_odometer' => 101, 'distance' => 1, 'fuel_used' => 0.1,
+        'logbook_photo' => UploadedFile::fake()->image('logbook.png'), 'arrival_proof_photo' => UploadedFile::fake()->image('arrival.png')];
+    $proofUrl = route('trip-logs.store', $dispatchId);
+    $this->post($proofUrl, $proof(), ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('delivery_proof_photo');
+    $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('delivery.png')], ['Accept' => 'application/json'])->assertSuccessful();
+    $this->post($proofUrl, [...$proof(), 'delivery_proof_photo' => UploadedFile::fake()->image('delivery.png')], ['Accept' => 'application/json'])->assertUnprocessable();
+    $this->assertDatabaseCount('trip_logs', 1);
+    $log = TripLog::where('dispatch_id', $dispatchId)->firstOrFail();
+    $this->assertDatabaseHas('audit_logs', ['action' => 'Submitted Trip Log', 'auditable_type' => TripLog::class, 'auditable_id' => $log->id]);
+    Storage::disk('local')->assertExists($log->delivery_proof_photo);
+    expect(Storage::disk('public')->allFiles())->toBe([]);
+    $fileUrl = route('trip-logs.proof', [$log, 'delivery']);
+    $this->getJson(route('trip-logs.show', $log))->assertOk()->assertJsonPath('trip_log.proof_urls.delivery_proof_photo', $fileUrl);
+    $this->get($fileUrl)->assertOk()->assertHeaderContains('Cache-Control', 'no-store');
+    $this->actingAs(User::factory()->create(['role' => 'driver']))->get($fileUrl)->assertForbidden();
+    $this->getJson($statusUrl, $headers)->assertJsonPath('data.delivery_id', $deliveryId)->assertOk()
+        ->assertJsonPath('data.delivery_proof_status', 'recorded')->assertJsonPath('data.proof_recorded_at', now()->format(DATE_ATOM))
+        ->assertDontSee($log->delivery_proof_photo);
+    config(['services.log1.outbound.base_url' => 'https://supply.djnrmhs.com/api/v1/integrations']);
+    $this->getJson($statusUrl, $headers)->assertNotFound();
+    Http::assertNothingSent();
+});
 
 it('denies a Fleet Manager dispatch creation for a Ready LOG 1 route', function () {
     $route = internalRouteDraft(internalRouteReservation(), ['status' => 'Ready For Dispatch']);

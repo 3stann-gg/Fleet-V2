@@ -22,7 +22,7 @@ use Tests\MySqlConcurrency\Support\RouteProvenanceRunCoordinator;
 
 beforeEach(function (): void {
     RouteProvenanceConcurrencyWorker::enableTestCapabilities();
-    $this->routeUser = User::factory()->create(['role' => 'fleet_manager', 'status' => 'active',
+    $this->routeUser = User::factory()->create(['role' => 'dispatcher', 'status' => 'active',
         'name' => 'Synthetic Route Concurrency', 'email' => 'route-'.Str::uuid().'@example.invalid']);
 });
 

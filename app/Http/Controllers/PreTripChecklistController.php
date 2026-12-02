@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Dispatch;
 use App\Models\PreTripChecklist;
+use App\Models\Reservation;
 use App\Services\AuditLogService;
+use App\Support\Log1ReservationIdentity;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -73,15 +75,21 @@ class PreTripChecklistController extends Controller
 
         $checklist = DB::transaction(function () use ($request, $dispatch, $validated): PreTripChecklist {
             $lockedDispatch = Dispatch::query()
-                ->with(['reservation.vehicle', 'reservation.driver'])
                 ->lockForUpdate()
                 ->findOrFail($dispatch->id);
 
+            $reservation = Reservation::with('vehicle')->lockForUpdate()->find($lockedDispatch->reservation_id);
+            $lockedDispatch->setRelation('reservation', $reservation);
+            $this->authorize('completePreTrip', $lockedDispatch);
+            abort_unless($reservation?->vehicle, 422, 'Assign a vehicle before completing the pre-trip checklist.');
+            if (Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                abort_if($lockedDispatch->archived_at || ! in_array($lockedDispatch->trip_status, ['Pending', 'Assigned'], true),
+                    422, 'The LOG 1 pre-trip checklist must be recorded before the trip starts.');
+            }
             if ($lockedDispatch->preTripChecklist()->exists()) {
                 abort(409, 'A pre-trip checklist has already been completed for this dispatch.');
             }
 
-            $reservation = $lockedDispatch->reservation;
             $vehicle = $reservation->vehicle;
 
             $checklist = PreTripChecklist::create([

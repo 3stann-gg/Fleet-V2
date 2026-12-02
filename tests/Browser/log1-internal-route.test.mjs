@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -13,6 +13,8 @@ const project = fileURLToPath(new URL("../../", import.meta.url));
 const fixtureFile = fileURLToPath(new URL("log1-route-fixture.php", import.meta.url));
 const chrome = process.env.FLEET_TEST_CHROME || (process.platform === "win32"
     ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "google-chrome");
+const rehearseMaria = process.env.FLEET_LOG1_MARIADB_REHEARSAL === "1";
+const runFile = promisify(execFile);
 
 async function waitFor(check, label, timeout = 16000) {
     const deadline = Date.now() + timeout;
@@ -184,24 +186,60 @@ function assertNoLocationRequests(requests, origin) {
     assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
 }
 
-test("Chrome displays reservation status, protects internal routes, and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
+test("Chrome completes a patient-free LOG 1 delivery and shows its private proof", { timeout: 300000 }, async () => {
     const parent = await realpath(path.join(project, "storage/framework/testing"));
     const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
     let chromeProcess;
-    let phpProcess;
+    const phpProcesses = [];
+    let databaseContainer;
+    let databaseNetwork;
     const devtools = new DevTools();
     const backend = await freePort();
+    const contender = rehearseMaria ? await freePort() : null;
     const debugPort = await freePort();
     let routeListUnavailable = false;
-    const proxy = http.createServer((request, response) => {
+    let racePath;
+    const races = [];
+    const proxy = http.createServer(async (request, response) => {
         if (routeListUnavailable && request.method === "GET" && request.url === "/route-planning?show_archived=1") {
             response.writeHead(503, { "Content-Type": "application/json" }).end('{"message":"Synthetic route list outage"}');
             return;
         }
-        const forward = http.request({
+        const options = {
             hostname: "127.0.0.1", port: backend, path: request.url, method: request.method,
             headers: { ...request.headers, connection: "close" }, agent: false,
-        }, reply => {
+        };
+        if (rehearseMaria && request.method === "POST" && request.url === racePath) {
+            racePath = null;
+            try {
+                const chunks = [];
+                for await (const chunk of request) chunks.push(chunk);
+                const body = Buffer.concat(chunks);
+                const raceId = randomBytes(8).toString("hex");
+                const replies = await Promise.all([["a", backend], ["b", contender]].map(([side, port]) => new Promise((resolve, reject) => {
+                    const outgoing = http.request({ ...options, port, headers: { ...options.headers, "x-fleet-test-race": raceId + "-" + side } }, async reply => {
+                        try {
+                            const data = [];
+                            for await (const chunk of reply) data.push(chunk);
+                            resolve({ status: reply.statusCode, headers: reply.headers, data: Buffer.concat(data) });
+                        } catch (error) {
+                            reject(error);
+                        }
+                    });
+                    outgoing.on("error", reject);
+                    outgoing.end(body);
+                })));
+                const pids = await Promise.all(["a", "b"].map(side => readFile(path.join(scratch, `race-${raceId}-${side}`), "utf8")));
+                assert.notEqual(pids[0], pids[1]);
+                races.push({ path: request.url, statuses: replies.map(reply => reply.status).sort() });
+                const winner = replies.find(reply => reply.status >= 200 && reply.status < 300) ?? replies[0];
+                response.writeHead(winner.status, winner.headers).end(winner.data);
+            } catch {
+                response.writeHead(502).end("Synthetic race did not complete on two workers");
+            }
+            return;
+        }
+        const forward = http.request(options, reply => {
             response.writeHead(reply.statusCode, reply.headers);
             reply.pipe(response);
         });
@@ -218,17 +256,56 @@ test("Chrome displays reservation status, protects internal routes, and dispatch
     try {
         await Promise.all(["bootstrap", "environment", "app-storage/logs", "app-storage/framework/views",
             "app-storage/framework/sessions", "app-storage/framework/cache/data"].map(dir => mkdir(path.join(scratch, dir), { recursive: true })));
-        const accounts = Object.fromEntries(["dispatcher", "fleet_manager"].map(role => [
+        const accounts = Object.fromEntries(["dispatcher", "fleet_manager", "driver", ...(rehearseMaria ? ["other_driver"] : [])].map(role => [
             role, { email: role + "@fleet-browser.example.invalid", password: "Uat-" + randomBytes(20).toString("hex") },
         ]));
         await writeFile(path.join(scratch, "fleet.sqlite"), "");
-        await writeFile(path.join(scratch, "settings.json"), JSON.stringify({ origin, accounts, key: "base64:" + randomBytes(32).toString("base64") }));
+        const key = "base64:" + randomBytes(32).toString("base64");
+        let maria;
+        if (rehearseMaria) {
+            const id = randomBytes(8).toString("hex");
+            const database = `fleet_log1_rehearsal_${id}`;
+            const password = randomBytes(24).toString("hex");
+            const marker = randomBytes(24).toString("hex");
+            const env = { ...process.env, MARIADB_DATABASE: database, MARIADB_USER: "fleet_rehearsal",
+                MARIADB_PASSWORD: password, MARIADB_ROOT_PASSWORD: randomBytes(24).toString("hex") };
+            const network = `fleet-log1-network-${id}`;
+            await runFile("docker", ["network", "create", network]);
+            databaseNetwork = network;
+            const container = `fleet-log1-maria-${id}`;
+            try {
+                await runFile("docker", ["run", "--detach", "--pull", "never", "--name", container, "--network", network,
+                    "--publish", "127.0.0.1::3306", "--tmpfs", "/var/lib/mysql", "--env", "MARIADB_DATABASE", "--env", "MARIADB_USER",
+                    "--env", "MARIADB_PASSWORD", "--env", "MARIADB_ROOT_PASSWORD", "mariadb:11.8.8", "--skip-log-bin"], { env });
+                databaseContainer = container;
+            } catch {
+                const idResult = await runFile("docker", ["ps", "-aq", "--filter", `name=^/${container}$`]);
+                if (idResult.stdout.trim()) databaseContainer = container;
+                throw new Error("Could not start exact MariaDB 11.8.8 image");
+            }
+            await waitFor(async () => (await runFile("docker", ["exec", container, "sh", "-c",
+                'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -N --protocol=TCP -h 127.0.0.1 -u root -e "SELECT VERSION()"'])).stdout.trim().startsWith("11.8.8-MariaDB"), "MariaDB 11.8.8", 65000);
+            await runFile("docker", ["exec", container, "sh", "-c",
+                'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -u root "$MARIADB_DATABASE" -e "$1"', "sh",
+                `CREATE TABLE rehearsal_guard (marker CHAR(48) NOT NULL); INSERT INTO rehearsal_guard VALUES ('${marker}');`]);
+            const published = (await runFile("docker", ["port", container, "3306/tcp"])).stdout.trim();
+            assert.match(published, /^127\.0\.0\.1:\d+$/);
+            maria = { database, password, marker, port: Number(published.split(":").at(-1)) };
+        }
+        await writeFile(path.join(scratch, "settings.json"), JSON.stringify({ origin, accounts, key, maria }));
         const environment = { ...process.env, FLEET_BROWSER_TEST_ROOT: scratch };
         const php = async action => JSON.parse((await promisify(execFile)("php", [fixtureFile, action], { cwd: project, env: environment })).stdout);
         const routes = await php("seed");
-        phpProcess = spawn("php", ["-S", "127.0.0.1:" + backend, "-t", path.join(project, "public"), fixtureFile], {
-            cwd: project, env: environment, stdio: "ignore", windowsHide: true,
+        if (rehearseMaria) console.log(`${routes.DATABASE_VERSION} InnoDB | Historical dispatch and null timestamps preserved | Incompatible DDL rejected | Partial DDL retried`);
+        const credential = createHash("sha256").update(key).digest("hex");
+        const api = (id, keyId = "browser-rehearsal", kind = "deliveries") => fetch(`${origin}/api/v1/integrations/${kind}/${id}/transport-status`, {
+            headers: keyId ? { "X-API-Key": keyId + "." + credential } : {},
         });
+        for (const port of [backend, contender].filter(Boolean)) {
+            phpProcesses.push(spawn("php", ["-S", "127.0.0.1:" + port, "-t", path.join(project, "public"), fixtureFile], {
+                cwd: project, env: environment, stdio: "ignore", windowsHide: true,
+            }));
+        }
         await waitFor(async () => (await fetch(origin + "/login", { signal: AbortSignal.timeout(2000) })).ok, "isolated PHP server");
         chromeProcess = spawn(chrome, [
             "--headless=new", "--disable-background-networking", "--disable-component-update", "--no-first-run", "--disable-default-apps",
@@ -338,31 +415,149 @@ test("Chrome displays reservation status, protects internal routes, and dispatch
         assertNoLocationRequests(dispatcher.requests.slice(routeWrites), origin);
         console.log("Save and attest estimate HTTP 200 | Planned route kept its status and advanced its estimate revision");
 
+        await dispatcher.fill("#routeStatus", "Ready For Dispatch");
+        const readinessWrites = dispatcher.requests.length;
+        await dispatcher.click("#saveRouteBtn");
+        const ready = await waitFor(() => dispatcher.requests.slice(readinessWrites).find(record =>
+            record.method === "POST" && record.url.pathname === `/route-planning/${routes.OPTIMIZE.route}/transition` && record.status), "Ready transition");
+        assert.equal(ready.status, 200);
         await dispatcher.navigate("/dispatch");
         assert.equal(await dispatcher.dispatch(routes.INVALID.reservation), 422);
         await dispatcher.click("#createDispatchBtn");
         await dispatcher.wait('document.querySelector("#dispatchNumber")?.value.startsWith("DSP-") && ' +
             'Array.from(document.querySelector("#dispatchReservation").options).some(o=>o.value===' +
-            JSON.stringify(String(routes.DISPATCH.reservation)) + ")", "available Ready LOG 1 reservation");
-        await dispatcher.fill("#dispatchReservation", routes.DISPATCH.reservation);
+            JSON.stringify(String(routes.OPTIMIZE.reservation)) + ")", "available Ready LOG 1 reservation");
+        await dispatcher.fill("#dispatchReservation", routes.OPTIMIZE.reservation);
         await dispatcher.wait('document.querySelector("#dispatchDriver")?.value && !document.querySelector("#dispatchForm [type=submit]").disabled', "assigned driver and Save Dispatch");
         assert.deepEqual(await dispatcher.evaluate('({empty:document.querySelector("#dispatchPatient").value==="",readonly:document.querySelector("#dispatchPatient").readOnly})'),
             { empty: true, readonly: true });
         const writes = dispatcher.requests.length;
+        if (rehearseMaria) racePath = "/dispatch";
         await dispatcher.click("#dispatchForm [type=submit]");
         const posted = await waitFor(() => dispatcher.requests.slice(writes).find(record => record.url.pathname === "/dispatch" && record.method === "POST" && record.status !== null), "Save Dispatch response");
         assert.equal(posted.status, 201);
         await dispatcher.wait('document.querySelector("#dispatchTableBody").textContent.includes("Pending")', "Pending dispatch row");
         const manager = await devtools.newPage(origin);
         await login(manager, accounts.fleet_manager, mailLog);
-        assert.equal(await manager.dispatch(routes.DISPATCH.reservation), 403);
+        assert.equal(await manager.dispatch(routes.OPTIMIZE.reservation), 403);
         assert.deepEqual(await php("verify"), {
-            dispatches: [{ reservation_id: routes.DISPATCH.reservation, trip_status: "Pending" }],
+            dispatches: [{ reservation_id: routes.OPTIMIZE.reservation, trip_status: "Pending" }],
             patientName: null,
-            measurement: { status: "Planned", distance: "0.10", minutes: 7, revision: revision + 1,
+            measurement: { status: "Ready For Dispatch", distance: "0.10", minutes: 7, revision: revision + 1,
                 provenanceLinked: true, attestations: 1, audits: 1 },
         });
         console.log("Save Dispatch HTTP 201 | Invalid current evidence HTTP 422 | Unauthorized HTTP 403 | Exactly one Pending row and no patient name");
+
+        const driver = await devtools.newPage(origin);
+        await login(driver, accounts.driver, mailLog);
+        await driver.navigate("/dispatch");
+        const dispatchId = await driver.wait('document.querySelector(".accept-dispatch")?.dataset.id', "assigned driver's Pending dispatch");
+        const other = rehearseMaria ? await devtools.newPage(origin) : null;
+        if (other) {
+            await login(other, accounts.other_driver, mailLog);
+            assert.equal(await other.evaluate(`(async()=> (await fetch('/dispatch/${dispatchId}/accept', {method:'POST', headers:{
+                Accept:'application/json', 'X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content
+            }})).status)()`), 403);
+        }
+        const lifecycle = async (selector, action, status) => {
+            const before = driver.requests.length;
+            await driver.click(selector);
+            if (rehearseMaria && status === 200) racePath = `/dispatch/${dispatchId}/${action}`;
+            await driver.click(action === "accept" ? "#confirmAcceptDispatch" : "#confirmFleetConfirmation");
+            const result = await waitFor(() => driver.requests.slice(before).find(record =>
+                record.method === "POST" && record.url.pathname === `/dispatch/${dispatchId}/${action}` && record.status), selector);
+            assert.equal(result.status, status);
+        };
+        await lifecycle(".accept-dispatch", "accept", 200);
+        await lifecycle(".dispatch-start-trip", "transition", 422);
+        await driver.click('[data-checklist-action="create"][data-checklist-type="pre"]');
+        await driver.fill("#preTripResult", "passed");
+        await driver.evaluate('document.querySelectorAll("[data-pre-check]:enabled").forEach(field=>field.checked=true)');
+        const beforeChecklist = driver.requests.length;
+        if (rehearseMaria) racePath = "/dispatch/pre-trip-checklists";
+        await driver.click("#saveDispatchChecklist");
+        const checklist = await waitFor(() => driver.requests.slice(beforeChecklist).find(record =>
+            record.method === "POST" && record.url.pathname === "/dispatch/pre-trip-checklists" && record.status), "pre-trip submission");
+        assert.equal(checklist.status, 201);
+        if (rehearseMaria) {
+            assert.equal(await php("stale-attestation"), revision + 2);
+            await lifecycle(".dispatch-start-trip", "transition", 422);
+            assert.equal(await php("restore-attestation"), revision + 1);
+        }
+        await lifecycle(".dispatch-start-trip", "transition", 200);
+        if (other) {
+            assert.equal(await other.evaluate(`(async()=> (await fetch('/dispatch/${dispatchId}/transition', {method:'POST', headers:{
+                Accept:'application/json', 'Content-Type':'application/json', 'X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content
+            }, body:JSON.stringify({trip_status:'Arrived'})})).status)()`), 403);
+        }
+        await lifecycle(".dispatch-arrived", "transition", 200);
+        await lifecycle(".dispatch-complete", "transition", 200);
+        if (rehearseMaria) {
+            assert.equal((await api("SYN-BROWSER-OPTIMIZE", null)).status, 401);
+            assert.equal((await api("SYN-BROWSER-OPTIMIZE", "browser-unscoped")).status, 403);
+            assert.equal((await api("syn-browser-optimize")).status, 404);
+            const legacy = await api("284", "browser-rehearsal", "shipments");
+            assert.equal(legacy.status, 200);
+            const { data } = await legacy.json();
+            assert.equal(data.shipment_id, "284");
+            assert.equal(data.transport_status, "completed");
+            assert.equal(data.delivery_proof_status, "pending");
+            assert.equal("patient_name" in data || "started_at" in data, false);
+            const completed = await api("SYN-BROWSER-OPTIMIZE");
+            assert.equal(completed.status, 200);
+            const current = (await completed.json()).data;
+            assert.equal(current.delivery_proof_status, "pending");
+            assert.equal(current.proof_recorded_at, null);
+            assert.match(current.dispatch_number, /^DSP-/);
+            assert.equal(current.reservation_number, "SYN-BROWSER-OPTIMIZE");
+            assert.equal(current.trip_status, "Completed");
+            for (const field of ["started_at", "arrived_at", "completed_at"]) assert.ok(Number.isFinite(Date.parse(current[field])));
+        }
+        await driver.click(".submit-trip-log");
+        assert.equal(await driver.evaluate('!document.querySelector("#tripLogDeliveryPhotoGroup").hidden && document.querySelector("#tripLogDeliveryPhoto").required'), true);
+        await driver.fill("#tripLogStartOdometer", 100);
+        await driver.fill("#tripLogEndOdometer", 101);
+        await driver.fill("#tripLogDistance", 1);
+        await driver.fill("#tripLogFuelUsed", 0.1);
+        await driver.evaluate(`(()=>{
+            const png=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVT0AAAAASUVORK5CYII="), char => char.charCodeAt(0));
+            for (const id of ["tripLogLogbookPhoto","tripLogArrivalPhoto","tripLogDeliveryPhoto"]) {
+                const field=document.getElementById(id);
+                const transfer=new DataTransfer();
+                transfer.items.add(new File([png],id+".png",{type:"image/png"}));
+                field.files=transfer.files;
+                field.dispatchEvent(new Event("change",{bubbles:true}));
+            }
+        })()`);
+        assert.equal(await driver.evaluate('document.querySelector("#tripLogForm").checkValidity()'), true);
+        const beforeProof = driver.requests.length;
+        if (rehearseMaria) racePath = `/trip-logs/${dispatchId}`;
+        await driver.click("#submitTripLog");
+        const proof = await waitFor(() => driver.requests.slice(beforeProof).find(record =>
+            record.method === "POST" && record.url.pathname === `/trip-logs/${dispatchId}` && record.status), "trip log with delivery proof");
+        assert.equal(proof.status, 201);
+        await dispatcher.navigate("/dispatch");
+        await dispatcher.click(".view-trip-log");
+        await dispatcher.wait('document.querySelector(\'img[src$="/proof/delivery"]\')', "authorized proof image");
+        await dispatcher.evaluate('document.querySelector(\'img[src$="/proof/delivery"]\').scrollIntoView()');
+        await dispatcher.wait('Array.from(document.images).some(img=>img.src.includes("/trip-logs/") && img.src.endsWith("/proof/delivery") && img.complete && img.naturalWidth > 0 && img.getClientRects().length)', "visible protected delivery proof");
+        if (rehearseMaria) {
+            const proofPath = await dispatcher.evaluate('new URL(document.querySelector(\'img[src$="/proof/delivery"]\').src).pathname');
+            assert.equal(await other.evaluate(`(async()=> (await fetch(${JSON.stringify(proofPath)}, {headers:{Accept:'application/json'}})).status)()`), 403);
+            const recorded = await api("SYN-BROWSER-OPTIMIZE");
+            assert.equal(recorded.status, 200);
+            const { data } = await recorded.json();
+            assert.deepEqual(Object.keys(data).sort(), ["delivery_id", "reservation_number", "dispatch_number", "transport_status",
+                "reservation_status", "trip_status", "started_at", "arrived_at", "completed_at", "is_archived", "requested_pickup_at",
+                "delivery_proof_status", "proof_recorded_at", "as_of"].sort());
+            assert.equal(data.delivery_id, "SYN-BROWSER-OPTIMIZE");
+            assert.equal(data.delivery_proof_status, "recorded");
+            assert.ok(Number.isFinite(Date.parse(data.proof_recorded_at)));
+            assert.deepEqual(races.map(race => race.statuses), [[201, 422], [200, 422], [201, 409], [200, 422], [200, 422], [200, 422], [201, 422]]);
+            assert.deepEqual(await php("verify-race"), { status: "Completed", chronological: true, checklists: 1, logs: 1, privateFiles: 3, publicFiles: 0 });
+            console.log("Seven two-process races passed | Cross-session writes/private proof denied | Both status API contracts passed | Ledger retry preserved new trip timestamps");
+        }
+        console.log("Driver accepted, pre-trip gate rejected start without checklist, then completed trip and viewed private delivery proof");
     } finally {
         devtools.socket?.close();
         proxy.closeAllConnections();
@@ -370,7 +565,9 @@ test("Chrome displays reservation status, protects internal routes, and dispatch
         offline.closeAllConnections();
         offline.close();
         chromeProcess?.kill();
-        phpProcess?.kill();
+        for (const phpProcess of phpProcesses) phpProcess.kill();
+        if (databaseContainer) await runFile("docker", ["rm", "--force", "--volumes", databaseContainer]);
+        if (databaseNetwork) await runFile("docker", ["network", "rm", databaseNetwork]);
         await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
     }
 });

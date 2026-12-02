@@ -51,7 +51,7 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->report(function (Throwable $failure): ?bool {
-            if (! app()->bound('request') || ! request()->routeIs('integrations.log1.transport-status')) {
+            if (! app()->bound('request') || ! request()->routeIs('integrations.log1.*transport-status')) {
                 return null;
             }
 
@@ -64,7 +64,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (Throwable $failure, Request $request): ?Response {
-            if (! $request->routeIs('integrations.log1.transport-status')) {
+            if (! $request->routeIs('integrations.log1.*transport-status')) {
                 return null;
             }
 

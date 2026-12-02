@@ -1008,6 +1008,9 @@ Route::middleware([
             [TripLogController::class, 'show']
         )->name('trip-logs.show');
 
+        Route::get('/trip-logs/{tripLog}/proof/{kind}', [TripLogController::class, 'proof'])
+            ->whereIn('kind', ['logbook', 'arrival', 'delivery'])->name('trip-logs.proof');
+
         Route::post(
             '/trip-logs/{dispatch}',
             [TripLogController::class, 'store']

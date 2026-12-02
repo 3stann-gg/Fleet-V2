@@ -311,13 +311,13 @@
 
             renderPhoto(
                 logbookContainer,
-                tripLog.logbook_photo,
+                tripLog.proof_urls?.logbook_photo ?? tripLog.logbook_photo,
                 "Logbook photo",
             );
 
             renderPhoto(
                 arrivalContainer,
-                tripLog.arrival_proof_photo,
+                tripLog.proof_urls?.arrival_proof_photo ?? tripLog.arrival_proof_photo,
                 "Proof of arrival",
             );
 
@@ -326,7 +326,7 @@
             } else {
                 renderPhoto(
                     deliveryContainer,
-                    tripLog.delivery_proof_photo,
+                    tripLog.proof_urls?.delivery_proof_photo ?? tripLog.delivery_proof_photo,
                     "Proof of delivery",
                 );
             }
