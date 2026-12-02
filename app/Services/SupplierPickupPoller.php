@@ -84,6 +84,7 @@ final class SupplierPickupPoller
         $this->save($state);
 
         $seen = [];
+        $seenDeliveries = [];
         $total = null;
         try {
             $pageSize = config('services.log2.supplier_pickups.poll_page_size');
@@ -104,7 +105,12 @@ final class SupplierPickupPoller
                     if (isset($seen[$key])) {
                         throw new Log1ApiException('SUPPLIER_PICKUP_SCAN_DUPLICATE_ASN', 'Duplicate ASN during the supplier pickup scan.');
                     }
+                    $deliveryKey = 'delivery:'.$pickup['delivery_id'];
+                    if (isset($seenDeliveries[$deliveryKey])) {
+                        throw new Log1ApiException('SUPPLIER_PICKUP_SCAN_DUPLICATE_DELIVERY', 'Duplicate delivery ID during the supplier pickup scan.');
+                    }
                     $seen[$key] = true;
+                    $seenDeliveries[$deliveryKey] = true;
                 }
 
                 if ($page['last_page'] > $maxPages) {

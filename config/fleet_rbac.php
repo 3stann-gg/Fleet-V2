@@ -266,7 +266,7 @@ return [
             'reservations.approve', 'reservations.reject',
             'reservations.log1_deliveries.view',
             'reservations.log1_deliveries.book',
-            'reservations.supplier_pickups.view', 'reservations.supplier_pickups.contacts.view',
+            'reservations.supplier_pickups.view', 'reservations.supplier_pickups.contacts.view', 'reservations.supplier_pickups.book',
             'dispatch.view', 'dispatch.create', 'dispatch.update', 'dispatch.complete', 'dispatch.archive',
             'dispatch.candidate_comparison.view', 'dispatch.reassignments.review',
             'pretrip.view', 'posttrip.view',

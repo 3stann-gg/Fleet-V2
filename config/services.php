@@ -79,6 +79,13 @@ return [
     'log2' => [
         'supplier_pickups' => [
             'enabled' => env('LOG2_SUPPLIER_PICKUPS_ENABLED', false) === true,
+            'booking_enabled' => env('LOG2_SUPPLIER_PICKUP_BOOKING_ENABLED', false) === true,
+            'status_enabled' => env('LOG2_SUPPLIER_PICKUP_STATUS_ENABLED', false) === true,
+            'destinations' => json_decode((string) env('LOG2_SUPPLIER_PICKUP_DESTINATIONS', '{}'), true),
+            'inbound' => [
+                'keys' => json_decode((string) env('LOG2_SUPPLIER_PICKUP_INBOUND_KEYS', '{}'), true),
+                'trusted_proxies' => array_map('trim', explode(',', (string) env('LOG2_SUPPLIER_PICKUP_INBOUND_TRUSTED_PROXIES', ''))),
+            ],
             'polling_enabled' => env('LOG2_SUPPLIER_PICKUP_POLLING_ENABLED', false) === true,
             'poll_interval_seconds' => (int) env('LOG2_SUPPLIER_PICKUP_POLL_INTERVAL_SECONDS', 120),
             'poll_page_size' => (int) env('LOG2_SUPPLIER_PICKUP_POLL_PAGE_SIZE', 25),

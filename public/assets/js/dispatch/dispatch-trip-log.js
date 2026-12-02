@@ -191,7 +191,7 @@
     }
 
     function requiresDeliveryProof(dispatch) {
-        return ["medical_supply_delivery", "Supply Delivery"].includes(dispatch?.reservation?.request_type);
+        return ["medical_supply_delivery", "Supply Delivery", "supplier_pickup"].includes(dispatch?.reservation?.request_type);
     }
 
     function updateDeliveryPhotoRequirement(dispatch) {
@@ -199,6 +199,9 @@
 
         if (deliveryPhotoGroup) {
             deliveryPhotoGroup.hidden = !isSupplyDelivery;
+            deliveryPhotoGroup.querySelector("label").textContent = dispatch?.reservation?.request_type === "supplier_pickup" ? "Pickup Proof" : "Proof of Delivery";
+            deliveryPhotoGroup.querySelector("small").textContent = dispatch?.reservation?.request_type === "supplier_pickup"
+                ? "Upload a clear photo confirming collection from the supplier." : "Upload a clear photo showing proof of delivery.";
         }
 
         if (deliveryPhotoInput) {
@@ -344,7 +347,7 @@
 
         if (requiresDeliveryProof(currentDispatch) && !deliveryPhotoInput?.files?.length) {
             showMessage(
-                "Please upload the proof of delivery for this Supply Delivery dispatch.",
+                currentDispatch?.reservation?.request_type === "supplier_pickup" ? "Please upload pickup proof." : "Please upload the proof of delivery for this Supply Delivery dispatch.",
                 "error",
             );
 

@@ -13,6 +13,8 @@ class Reservation extends Model
 {
     use HasFactory;
 
+    public const SUPPLIER_PICKUP = 'supplier_pickup';
+
     public const REQUEST_TYPE_LABELS = [
         'emergency_response' => 'Emergency Response',
         'patient_transfer' => 'Patient Transfer',
@@ -141,7 +143,7 @@ class Reservation extends Model
             return 'Not Specified';
         }
 
-        return self::REQUEST_TYPE_LABELS[$this->request_type]
+        return ($this->isSupplierPickup() ? 'Supplier Pickup' : null) ?? self::REQUEST_TYPE_LABELS[$this->request_type]
             ?? self::LEGACY_REQUEST_TYPE_LABELS[$this->request_type]
             ?? $this->request_type;
     }
@@ -181,6 +183,16 @@ class Reservation extends Model
     public function isSupplyDelivery(): bool
     {
         return self::isSupplyDeliveryType($this->request_type);
+    }
+
+    public function isSupplierPickup(): bool
+    {
+        return $this->request_type === self::SUPPLIER_PICKUP;
+    }
+
+    public function requiresTransportProof(): bool
+    {
+        return $this->isSupplierPickup() || $this->isSupplyDelivery();
     }
 
     public static function isSupplyDeliveryType(?string $requestType): bool

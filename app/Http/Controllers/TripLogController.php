@@ -28,6 +28,13 @@ class TripLogController extends Controller
 
     private const PRIVATE_PROOF_PREFIX = 'log1-trip-logs/';
 
+    private const SUPPLIER_PROOF_PREFIX = 'log2-trip-logs/';
+
+    private function isPrivateProof(mixed $path): bool
+    {
+        return is_string($path) && (str_starts_with($path, self::PRIVATE_PROOF_PREFIX) || str_starts_with($path, self::SUPPLIER_PROOF_PREFIX));
+    }
+
     /**
      * Display trip logs.
      */
@@ -99,7 +106,7 @@ class TripLogController extends Controller
 
         $proofUrls = [];
         foreach (self::PROOF_FIELDS as $kind => $field) {
-            if (str_starts_with((string) $tripLog->{$field}, self::PRIVATE_PROOF_PREFIX)) {
+            if ($this->isPrivateProof($tripLog->{$field})) {
                 $proofUrls[$field] = route('trip-logs.proof', [$tripLog, $kind]);
             }
         }
@@ -117,7 +124,7 @@ class TripLogController extends Controller
         $this->authorize('view', $tripLog->dispatch);
         $field = self::PROOF_FIELDS[$kind] ?? null;
         $path = $field === null ? null : $tripLog->{$field};
-        abort_unless(is_string($path) && str_starts_with($path, self::PRIVATE_PROOF_PREFIX), 404);
+        abort_unless($this->isPrivateProof($path), 404);
         $disk = Storage::disk('local');
         abort_unless($disk->exists($path), 404);
 
@@ -266,16 +273,9 @@ class TripLogController extends Controller
         | Proof of delivery is only required for Supply Delivery dispatches.
         |--------------------------------------------------------------------------
         */
-        $isSupplyDelivery = Reservation::isSupplyDeliveryType(
-            $reservation->request_type
-        );
-
-        if (
-            $isSupplyDelivery &&
-            ! $request->hasFile('delivery_proof_photo')
-        ) {
+        if ($reservation->requiresTransportProof() && ! $request->hasFile('delivery_proof_photo')) {
             throw ValidationException::withMessages([
-                'delivery_proof_photo' => 'Proof of delivery is required for Supply Delivery dispatches.',
+                'delivery_proof_photo' => $reservation->isSupplierPickup() ? 'Pickup proof is required.' : 'Proof of delivery is required for Supply Delivery dispatches.',
             ]);
         }
 
@@ -315,17 +315,18 @@ class TripLogController extends Controller
                     $lockedDispatch = Dispatch::lockForUpdate()->findOrFail($dispatch->id);
                     $currentReservation = Reservation::lockForUpdate()->findOrFail($lockedDispatch->reservation_id);
                     abort_unless((int) $currentReservation->driver_id === (int) $driverId, 403);
-                    $privateProof = Log1ReservationIdentity::requiresInternalRouting($currentReservation);
+                    $supplierPickup = $currentReservation->isSupplierPickup();
+                    $privateProof = $supplierPickup || Log1ReservationIdentity::requiresInternalRouting($currentReservation);
                     if ($lockedDispatch->trip_status !== 'Completed' || $lockedDispatch->tripLog()->exists()
                         || ($privateProof && $lockedDispatch->archived_at)) {
                         throw ValidationException::withMessages(['dispatch' => 'This dispatch is no longer eligible for a new trip log.']);
                     }
-                    if ($currentReservation->isSupplyDelivery() && ! $request->hasFile('delivery_proof_photo')) {
-                        throw ValidationException::withMessages(['delivery_proof_photo' => 'Proof of delivery is required for Supply Delivery dispatches.']);
+                    if ($currentReservation->requiresTransportProof() && ! $request->hasFile('delivery_proof_photo')) {
+                        throw ValidationException::withMessages(['delivery_proof_photo' => $supplierPickup ? 'Pickup proof is required.' : 'Proof of delivery is required for Supply Delivery dispatches.']);
                     }
 
                     $disk = $privateProof ? 'local' : 'public';
-                    $directory = $privateProof ? self::PRIVATE_PROOF_PREFIX : 'trip-logs/';
+                    $directory = $supplierPickup ? self::SUPPLIER_PROOF_PREFIX : ($privateProof ? self::PRIVATE_PROOF_PREFIX : 'trip-logs/');
                     foreach (self::PROOF_FIELDS as $kind => $field) {
                         $file = $request->file($field);
                         if ($file === null) {
@@ -347,7 +348,7 @@ class TripLogController extends Controller
                     ]);
                     if ($privateProof) {
                         AuditLogService::log('Dispatch Management', 'Submitted Trip Log',
-                            "Submitted trip log and delivery proof for dispatch {$lockedDispatch->dispatch_number}.", $tripLog);
+                            "Submitted trip log and transport proof for dispatch {$lockedDispatch->dispatch_number}.", $tripLog);
                     }
 
                     return $tripLog;

@@ -14,23 +14,25 @@ use Symfony\Component\HttpFoundation\Response;
 final class AuthenticateLog1IntegrationKey
 {
     /** @param Closure(Request): Response $next */
-    public function handle(Request $request, Closure $next, string $scope): Response
+    public function handle(Request $request, Closure $next, string $scope, string $integration = 'log1'): Response
     {
         $startedAt = hrtime(true);
         $requestId = Log1IntegrationResponse::requestId($request);
 
-        if (config('services.log1.enabled') !== true) {
+        $supplier = $integration === 'log2';
+        $configuration = $supplier ? 'services.log2.supplier_pickups' : 'services.log1';
+        if (config($configuration.($supplier ? '.status_enabled' : '.enabled')) !== true) {
             return Log1IntegrationResponse::prepare(
                 Log1IntegrationResponse::error($request, 404, 'INTEGRATION_UNAVAILABLE', 'Integration is unavailable.'),
                 $requestId,
             );
         }
 
-        $secure = $this->usesHttps($request);
-        $credential = $secure ? $this->authenticate($request->headers->all('X-API-Key')) : null;
+        $secure = $this->usesHttps($request, config($configuration.'.inbound.trusted_proxies', []));
+        $credential = $secure ? $this->authenticate($request->headers->all('X-API-Key'), $configuration.'.inbound.keys') : null;
         $bucket = $credential === null
-            ? 'log1-unauthenticated:'.hash('sha256', (string) $request->server('REMOTE_ADDR'))
-            : 'log1-key:'.$credential['id'];
+            ? $integration.'-unauthenticated:'.hash('sha256', (string) $request->server('REMOTE_ADDR'))
+            : $integration.'-key:'.$credential['id'];
         $limit = $credential === null ? 30 : 60;
 
         if (RateLimiter::hit($bucket, 60) > $limit) {
@@ -46,7 +48,7 @@ final class AuthenticateLog1IntegrationKey
             $response = $next($request);
         }
 
-        Log::info('LOG 1 integration request', [
+        Log::info($supplier ? 'LOG 2 integration request' : 'LOG 1 integration request', [
             'request_id' => $requestId,
             'key_id' => $credential['id'] ?? null,
             'route' => $request->route()->getName(),
@@ -57,7 +59,7 @@ final class AuthenticateLog1IntegrationKey
         return Log1IntegrationResponse::prepare($response, $requestId);
     }
 
-    private function usesHttps(Request $request): bool
+    private function usesHttps(Request $request, array $trustedProxies): bool
     {
         if (in_array(strtolower((string) $request->server('HTTPS')), ['on', '1'], true)) {
             return true;
@@ -65,7 +67,7 @@ final class AuthenticateLog1IntegrationKey
 
         return IpUtils::checkIp(
             (string) $request->server('REMOTE_ADDR'),
-            config('services.log1.inbound.trusted_proxies', []),
+            $trustedProxies,
         ) && $request->isSecure();
     }
 
@@ -73,14 +75,14 @@ final class AuthenticateLog1IntegrationKey
      * @param  list<string>  $headers
      * @return array{id: string, scopes: array} | null
      */
-    private function authenticate(#[SensitiveParameter] array $headers): ?array
+    private function authenticate(#[SensitiveParameter] array $headers, string $keysPath): ?array
     {
         if (count($headers) !== 1 || ! preg_match('/\A([A-Za-z][A-Za-z0-9_-]{0,63})\.([A-Za-z0-9_-]{43,128})\z/', $headers[0], $parts)) {
             return null;
         }
 
         [, $keyId, $secret] = $parts;
-        $keys = config('services.log1.inbound.keys');
+        $keys = config($keysPath);
         $key = is_array($keys) ? ($keys[$keyId] ?? null) : null;
         $digest = $key['digest'] ?? '';
 

@@ -51,11 +51,11 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->report(function (Throwable $failure): ?bool {
-            if (! app()->bound('request') || ! request()->routeIs('integrations.log1.*transport-status')) {
+            if (! app()->bound('request') || ! request()->routeIs('integrations.log1.*transport-status', 'integrations.log2.*transport-status')) {
                 return null;
             }
 
-            Log::error('LOG 1 integration request failed', [
+            Log::error(request()->routeIs('integrations.log2.*') ? 'LOG 2 integration request failed' : 'LOG 1 integration request failed', [
                 'request_id' => Log1IntegrationResponse::requestId(request()),
                 'exception_type' => $failure::class,
             ]);
@@ -64,7 +64,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (Throwable $failure, Request $request): ?Response {
-            if (! $request->routeIs('integrations.log1.*transport-status')) {
+            if (! $request->routeIs('integrations.log1.*transport-status', 'integrations.log2.*transport-status')) {
                 return null;
             }
 

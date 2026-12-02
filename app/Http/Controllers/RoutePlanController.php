@@ -17,6 +17,7 @@ use App\Services\RouteDepartureContextService;
 use App\Services\RouteEstimateProvenanceReadinessService;
 use App\Services\RouteEstimateProvenanceService;
 use App\Services\RouteSaveDiagnosticService;
+use App\Services\SupplierPickupBooking;
 use App\Services\TomTomRoutingService;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -940,6 +941,7 @@ class RoutePlanController extends Controller
                 },
                 function (Connection $connection, RoutePlan $before, RoutePlan $after, array $context): ?AuditLog {
                     if ($after->status === 'Ready For Dispatch') {
+                        SupplierPickupBooking::assertRouteReady($after->reservation, $after);
                         $evidence = $this->internalEstimate->assertReady($after);
                         if ($evidence !== null) {
                             $context['internal_route_evidence'] = $evidence;

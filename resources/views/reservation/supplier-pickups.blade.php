@@ -43,6 +43,9 @@
 
             @isset($message)
                 <div class="card p-3" role="alert">{{ $message }}</div>
+                @if(isset($linked))
+                    <a class="btn-outline mt-3" href="{{ route('reservation.index', ['view_reservation' => $linked->reservation_id]) }}">View Fleet Reservation</a>
+                @endif
             @else
                 <div class="card">
                     <div class="card-header">
@@ -104,11 +107,11 @@
                                         </td>
                                         <td>
                                             <div>Cold chain: {{ match ($pickup['is_cold_chain']) { true => 'Required', false => 'Not required', null => 'Unconfirmed' } }}</div>
-                                            @if($pickup['scheduling_blockers'] === [])
+                                            @if(($bookingBlockers ?? $pickup['scheduling_blockers']) === [])
                                                 <div>No scheduling blockers reported.</div>
                                             @else
                                                 <ul class="mb-0 ps-3">
-                                                    @foreach($pickup['scheduling_blockers'] as $blocker)
+                                                    @foreach(($bookingBlockers ?? $pickup['scheduling_blockers']) as $blocker)
                                                         <li>{{ $blocker }}</li>
                                                     @endforeach
                                                 </ul>
@@ -124,6 +127,29 @@
                         </table>
                     </div>
                 </div>
+                @if(isset($linked))
+                    <a class="btn-outline mt-3" href="{{ route('reservation.index', ['view_reservation' => $linked->reservation_id]) }}">View Fleet Reservation</a>
+                @elseif(isset($reviewToken))
+                    <form class="card p-3 mt-3" method="POST" action="{{ route('reservation.supplier-pickups.book', ['asn' => $pickups[0]['asn_number']]) }}">
+                        @csrf
+                        <h2 class="h5">Book supplier pickup</h2>
+                        <p>Receiving address: {{ $receivingAddress }}</p>
+                        <input type="hidden" name="review_token" value="{{ $reviewToken }}">
+                        <div class="d-flex flex-wrap gap-3 mb-3">
+                            <label>Pickup date <input class="form-control" type="date" name="schedule_date" max="{{ $pickups[0]['expected_arrival_date'] }}" value="{{ old('schedule_date') }}" required></label>
+                            <label>Pickup time ({{ config('app.timezone') }}) <input class="form-control" type="time" name="schedule_time" value="{{ old('schedule_time') }}" required></label>
+                            <label>Priority <select class="form-select" name="priority" required>
+                                <option value="routine" @selected(old('priority') === 'routine')>Routine</option>
+                                <option value="urgent" @selected(old('priority') === 'urgent')>Urgent</option>
+                                <option value="scheduled" @selected(old('priority') === 'scheduled')>Scheduled</option>
+                            </select></label>
+                        </div>
+                        @foreach($errors->all() as $error)
+                            <p role="alert">{{ $error }}</p>
+                        @endforeach
+                        <button class="btn-primary" type="submit">Create Fleet Reservation</button>
+                    </form>
+                @endif
                 @if(isset($paginator) && $paginator->total() > 0)
                     <div class="table-footer">
                         @if($paginator->currentPage() > $paginator->lastPage())

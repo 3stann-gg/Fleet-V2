@@ -49,6 +49,13 @@ final class Log1HttpClient
             && ! in_array($asn, ['.', '..'], true);
     }
 
+    public static function supplierHostConfigured(): bool
+    {
+        $url = config('services.log1.outbound.base_url');
+
+        return is_string($url) && rtrim($url, '/') === self::SUPPLIER_PICKUP_BASE_URL;
+    }
+
     /** @param array<string, int> $query */
     private function supplierRequest(string $path, array $query, string $flag): array|stdClass
     {
@@ -56,8 +63,7 @@ final class Log1HttpClient
             throw new Log1ApiException('INTEGRATION_DISABLED', 'Supplier pickup integration is disabled.');
         }
 
-        $baseUrl = config('services.log1.outbound.base_url');
-        if (! is_string($baseUrl) || rtrim($baseUrl, '/') !== self::SUPPLIER_PICKUP_BASE_URL) {
+        if (! self::supplierHostConfigured()) {
             throw new Log1ApiException('SUPPLIER_PICKUP_API_NOT_CONFIGURED', 'Supplier pickup API configuration is incomplete.');
         }
 

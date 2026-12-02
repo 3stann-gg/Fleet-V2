@@ -17,6 +17,7 @@ use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
 use App\Services\GeminiDispatchExplanationService;
 use App\Services\InternalRouteEstimateAttestationService;
+use App\Services\SupplierPickupBooking;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -894,6 +895,7 @@ class DispatchController extends Controller
                 }
 
                 $routePlan->setRelation('reservation', $reservation);
+                SupplierPickupBooking::assertRouteReady($reservation, $routePlan);
                 app(InternalRouteEstimateAttestationService::class)->assertReady($routePlan);
 
                 /*
@@ -1121,8 +1123,8 @@ class DispatchController extends Controller
                 $dispatch->setRelation('reservation', $reservation);
                 $this->authorize('accept', $dispatch);
 
-                if (Log1ReservationIdentity::requiresInternalRouting($reservation) && $reservation->status !== 'Approved') {
-                    throw new \Exception('Only an Approved LOG 1 reservation can be accepted for dispatch.');
+                if (($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) && $reservation->status !== 'Approved') {
+                    throw new \Exception('Only an Approved integration reservation can be accepted for dispatch.');
                 }
 
                 $driverId =
@@ -1580,7 +1582,7 @@ class DispatchController extends Controller
                 } else {
                     $reservation->load('routePlan');
                 }
-                if ($startingTrip && Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                if ($startingTrip && ($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation))) {
                     $reservation->setRelation('vehicle', Vehicle::lockForUpdate()->find($reservation->vehicle_id));
                     $reservation->setRelation('driver', Driver::lockForUpdate()->find($reservation->driver_id));
                 } else {
@@ -1694,9 +1696,13 @@ class DispatchController extends Controller
                     $newStatus === 'En Route'
                 ) {
                     if ($startingTrip) {
+                        if ($reservation->isSupplierPickup() && $reservation->status !== 'Scheduled') {
+                            throw new \Exception('Only a Scheduled supplier pickup can start a trip.');
+                        }
+                        SupplierPickupBooking::assertRouteReady($reservation, $reservation->routePlan);
                         app(InternalRouteEstimateAttestationService::class)
                             ->assertReadyForTripStart($reservation, $reservation->routePlan);
-                        if (Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                        if ($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                             $checklist = $dispatch->preTripChecklist()->first();
                             if ($dispatch->accepted_at === null || $dispatch->accepted_by === null
                                 || (int) $dispatch->accepted_by !== (int) $reservation->driver?->user_id
@@ -1704,7 +1710,7 @@ class DispatchController extends Controller
                                 || (int) $checklist->checked_by !== (int) $dispatch->accepted_by
                                 || (int) $checklist->vehicle_id !== (int) $reservation->vehicle_id
                                 || (int) $checklist->driver_id !== (int) $reservation->driver_id) {
-                                throw new \Exception('LOG 1 trips require acceptance by the assigned driver and a passing pre-trip checklist for the assigned vehicle and driver.');
+                                throw new \Exception('Integration trips require acceptance by the assigned driver and a passing pre-trip checklist for the assigned vehicle and driver.');
                             }
                         }
                     }
@@ -2898,6 +2904,9 @@ class DispatchController extends Controller
         $this->attachEnergyAdvisory($dispatch);
 
         $reservation = $dispatch->reservation;
+        if ($reservation?->isSupplierPickup()) {
+            $reservation->setAttribute('supplier_pickup_instructions', SupplierPickupBooking::instructions($reservation));
+        }
         if ($reservation?->vehicle) {
             $reservation->setAttribute(
                 'current_suitability_review',

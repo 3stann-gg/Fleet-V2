@@ -11,3 +11,7 @@ Route::get('v1/integrations/shipments/{shipmentId}/transport-status', Integratio
 Route::get('v1/integrations/deliveries/{deliveryId}/transport-status', [IntegrationTransportStatusController::class, 'delivery'])
     ->middleware(AuthenticateLog1IntegrationKey::class.':transport:read')
     ->name('integrations.log1.delivery-transport-status');
+
+Route::get('v1/integrations/supplier-pickups/{asn}/transport-status', [IntegrationTransportStatusController::class, 'supplierPickup'])
+    ->middleware(AuthenticateLog1IntegrationKey::class.':supplier-pickups:read,log2')
+    ->name('integrations.log2.supplier-pickup-transport-status');
