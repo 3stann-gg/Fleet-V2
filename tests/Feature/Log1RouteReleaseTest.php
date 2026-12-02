@@ -2,6 +2,7 @@
 
 use App\Models\Reservation;
 use App\Services\AuditLogService;
+use App\Services\InternalRouteAttestationSchema;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -37,12 +38,16 @@ function releaseLink(Reservation $reservation): void
 it('resumes attestation constraint installation when the table already exists', function () {
     Schema::table('internal_route_estimate_attestations', fn ($table) => $table->dropUnique('ir_att_route_rev_uq'));
 
+    $schema = new InternalRouteAttestationSchema;
+    expect($schema->installed(DB::connection()))->toBeFalse();
+
     $migration = require database_path('migrations/2026_12_01_124844_create_internal_route_estimate_attestations_table.php');
     $migration->up();
     $migration->up();
 
     expect(Schema::hasIndex('internal_route_estimate_attestations', ['route_plan_id', 'estimate_revision'], 'unique'))->toBeTrue()
-        ->and(Schema::getForeignKeys('internal_route_estimate_attestations'))->toHaveCount(4);
+        ->and(Schema::getForeignKeys('internal_route_estimate_attestations'))->toHaveCount(4)
+        ->and($schema->installed(DB::connection()))->toBeTrue();
 });
 
 it('rejects incomplete and ambiguous historical bookings until they are reconciled', function () {

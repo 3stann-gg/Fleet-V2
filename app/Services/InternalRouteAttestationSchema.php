@@ -87,8 +87,12 @@ final class InternalRouteAttestationSchema
         $this->require($columns->count() === count($types));
         foreach ($types as $name => $type) {
             $column = $columns[$name] ?? null;
+            $actualType = $column['type'] ?? '';
+            if ($type === 'bigint unsigned') {
+                $actualType = preg_replace('/\Abigint\([1-9][0-9]{0,2}\) unsigned\z/', 'bigint unsigned', $actualType);
+            }
             $nullable = in_array($name, ['attested_by_user_id', 'created_at', 'updated_at'], true);
-            $this->require($column !== null && $column['type'] === $type
+            $this->require($column !== null && $actualType === $type
                 && ($name === 'id' && $sqlite || $column['nullable'] === $nullable));
         }
         $this->require($columns['id']['auto_increment']);
