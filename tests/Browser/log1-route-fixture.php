@@ -175,4 +175,22 @@ foreach (['OPTIMIZE' => '09:15:00', 'DISPATCH' => '10:15:00', 'INVALID' => '11:1
     }
     $fixtures[$case] = ['reservation' => $reservation->id, 'route' => $route->id];
 }
+$pending = Reservation::create([
+    'reservation_number' => 'SYN-BROWSER-STATUS',
+    'request_type' => 'medical_supply_delivery',
+    'department' => 'Logistics',
+    'pickup_location' => 'Synthetic Campus Warehouse',
+    'destination' => 'Synthetic Campus',
+    'priority' => 'urgent',
+    'status' => 'Pending',
+    'schedule_date' => now()->addDays(5)->toDateString(),
+    'schedule_time' => '12:15:00',
+]);
+$pending->forceFill(['log1_delivery_identity' => Log1ReservationIdentity::digest('log1-staging', 'SYN-BROWSER-STATUS')])->save();
+DB::table('log1_delivery_reservations')->insert([
+    'source' => 'log1-staging', 'delivery_id' => 'SYN-BROWSER-STATUS', 'reservation_id' => $pending->id,
+    'receiving_point' => 'Synthetic Ward Receiving Point', 'intent_digest' => str_repeat('a', 64),
+]);
+$fixtures['RESERVATION_STATUS'] = $pending->id;
+
 echo json_encode($fixtures, JSON_THROW_ON_ERROR);

@@ -184,7 +184,7 @@ function assertNoLocationRequests(requests, origin) {
     assert.equal(requests.filter(({ url }) => url.pathname === "/route-planning/traffic-route").length, 0);
 }
 
-test("Chrome protects internal routes, submits an attestation, and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
+test("Chrome displays reservation status, protects internal routes, and dispatches a patient-free LOG 1 delivery", { timeout: 240000 }, async () => {
     const parent = await realpath(path.join(project, "storage/framework/testing"));
     const scratch = await mkdtemp(path.join(parent, "log1-browser-"));
     let chromeProcess;
@@ -242,6 +242,45 @@ test("Chrome protects internal routes, submits an attestation, and dispatches a 
         const dispatcher = await devtools.newPage(origin);
         const mailLog = path.join(scratch, "app-storage/logs/laravel.log");
         await login(dispatcher, accounts.dispatcher, mailLog);
+        await dispatcher.navigate("/reservation");
+        assert.equal(await dispatcher.evaluate('document.querySelectorAll("#viewReservationStatusSummary").length'), 1);
+        await dispatcher.evaluate(`(() => {
+            const duplicate = document.createElement("span");
+            duplicate.id = "viewReservationStatusSummary";
+            duplicate.hidden = true;
+            document.body.prepend(duplicate);
+        })()`);
+        await dispatcher.click(`tr[data-id="${routes.RESERVATION_STATUS}"] .view-reservation`);
+        await dispatcher.wait('document.querySelector("#viewReservationModal.show")', "Reservation Details");
+        const readStatusBadge = `(() => {
+            const modal = document.querySelector("#viewReservationModal");
+            const badge = modal.querySelector("#viewReservationStatusSummary");
+            const text = document.createRange();
+            text.selectNodeContents(badge);
+            const rect = text.getBoundingClientRect();
+            const style = getComputedStyle(badge);
+            const foreground = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return { label: badge.textContent.trim(), apiStatus: modal.currentReservation?.status,
+                visible: badge.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+                    rect.width > 0 && rect.height > 0 && badge.contains(foreground) &&
+                    style.color !== "rgba(0, 0, 0, 0)" && style.color !== style.backgroundColor,
+                count: document.querySelectorAll("#viewReservationStatusSummary").length };
+        })()`;
+        const expectedBadge = { label: "Pending", apiStatus: "Pending", visible: true, count: 2 };
+        assert.deepEqual(await dispatcher.evaluate(readStatusBadge), expectedBadge);
+        assert.equal(await dispatcher.evaluate('document.getElementById("viewReservationStatusSummary").textContent'), "");
+        assert.ok(dispatcher.requests.some(request => request.method === "GET" &&
+            request.url.pathname === "/reservation/" + routes.RESERVATION_STATUS && request.status === 200));
+        await dispatcher.evaluate(`(async () => {
+            const selector = "#viewReservationModal #viewReservationStatusSummary";
+            const badge = document.querySelector(selector);
+            await loadReservations();
+            if (document.querySelector(selector) !== badge) {
+                throw new Error("The list refresh replaced the open status badge");
+            }
+        })()`);
+        assert.deepEqual(await dispatcher.evaluate(readStatusBadge), expectedBadge);
+        console.log("Reservation Details | API HTTP 200 Pending | Visible modal badge despite a competing ID, before and after list refresh");
         await dispatcher.navigate("/route-planning");
         const row = 'tr[data-route-id="' + routes.OPTIMIZE.route + '"]';
         const start = dispatcher.requests.length;

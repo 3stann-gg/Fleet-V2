@@ -93,10 +93,11 @@ function initViewReservationModal() {
         setText("viewReservationContact", reservation.contact_number);
         setText("viewReservationNotes", reservation.notes);
 
-        const statusElement = document.getElementById("viewReservationStatusSummary");
+        const statusElement = modal.querySelector("#viewReservationStatusSummary");
         if (statusElement) {
-            setText("viewReservationStatusSummary", reservation.status);
-            statusElement.className = `status-badge ${getReservationStatusClass(reservation.status)}`;
+            const status = String(reservation.status ?? "").trim();
+            statusElement.textContent = status || NOT_PROVIDED;
+            statusElement.className = `status-badge ${getReservationStatusClass(status)}`;
         }
 
         const editButton = document.getElementById(
