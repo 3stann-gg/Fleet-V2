@@ -12,15 +12,6 @@ function initViewReservationModal() {
     modal.dataset.viewReservationModalInitialized = "true";
 
     const NOT_PROVIDED = "Not provided";
-    const statusClassMap = {
-        Pending: "pending",
-        Approved: "approved",
-        Scheduled: "scheduled",
-        Completed: "completed",
-        Rejected: "rejected",
-        Cancelled: "cancelled",
-    };
-
     const setText = (id, value) => {
         const element = document.getElementById(id);
 
@@ -103,6 +94,10 @@ function initViewReservationModal() {
         setText("viewReservationNotes", reservation.notes);
 
         const statusElement = document.getElementById("viewReservationStatusSummary");
+        if (statusElement) {
+            setText("viewReservationStatusSummary", reservation.status);
+            statusElement.className = `status-badge ${getReservationStatusClass(reservation.status)}`;
+        }
 
         const editButton = document.getElementById(
             "editReservationFromViewBtn",

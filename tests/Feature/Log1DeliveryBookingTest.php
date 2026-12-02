@@ -203,6 +203,9 @@ it('creates one minimal Fleet reservation on the dispatcher-selected schedule', 
 
     $reservation = Reservation::sole();
     $response->assertJsonPath('reservation_number', $reservation->reservation_number);
+    $this->getJson(route('reservation.show', $reservation))->assertOk()
+        ->assertJsonPath('reservation.status', 'Pending')
+        ->assertJsonPath('reservation.request_type', 'medical_supply_delivery');
     $this->assertDatabaseHas('reservations', [
         'id' => $reservation->id, 'request_type' => 'medical_supply_delivery', 'requested_by' => $dispatcher->id,
         'department' => 'Fleet Operations', 'status' => 'Pending', 'priority' => 'urgent',
