@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Dispatch;
 use App\Models\Reservation;
 use App\Models\TripLog;
+use App\Services\Log1DeliveryBooking;
+use App\Services\Log1DeliveryClient;
 use App\Support\Log1IntegrationResponse;
+use App\Support\Log1ReservationIdentity;
 use App\Support\Log1ShipmentId;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -27,18 +30,39 @@ final class IntegrationTransportStatusController extends Controller
             return $this->notFound($request);
         }
 
+        return $this->statusResponse($request, $shipmentId, $reservationId);
+    }
+
+    public function delivery(Request $request, string $deliveryId, Log1DeliveryBooking $booking): JsonResponse
+    {
+        if (! Log1DeliveryClient::validDeliveryId($deliveryId)) {
+            return Log1IntegrationResponse::error($request, 400, 'INVALID_REQUEST', 'Invalid delivery ID.');
+        }
+        $source = $booking->source();
+        if ($source === null || ! $booking->storageReady()) {
+            return $this->notFound($request);
+        }
+
+        return $this->statusResponse($request, $deliveryId, null, $source);
+    }
+
+    private function statusResponse(Request $request, string $identifier, ?string $reservationId, ?string $source = null): JsonResponse
+    {
+        $delivery = $source !== null;
         $dispatches = Dispatch::query()
             ->select(['id', 'reservation_id', 'dispatch_number', 'trip_status'])
             ->whereNull('archived_at');
+        if ($delivery) {
+            $dispatches->addSelect(['started_at', 'arrived_at', 'completed_at']);
+        }
 
         $tripLogs = TripLog::query()
             ->select(['dispatch_id', 'submitted_at'])
             ->selectRaw('CASE WHEN LENGTH(TRIM(delivery_proof_photo)) > 0 THEN 1 ELSE 0 END AS proof_recorded');
 
-        $bookings = Reservation::query()
+        $query = Reservation::query()
             ->leftJoinSub($dispatches, 'active_dispatch', 'active_dispatch.reservation_id', '=', 'reservations.id')
             ->leftJoinSub($tripLogs, 'dispatch_proof', 'dispatch_proof.dispatch_id', '=', 'active_dispatch.id')
-            ->where('reservations.shipment_id', $shipmentId)
             ->whereIn('reservations.request_type', ['medical_supply_delivery', 'Supply Delivery'])
             ->select([
                 'reservations.id', 'reservations.reservation_number', 'reservations.request_type', 'reservations.status',
@@ -47,13 +71,25 @@ final class IntegrationTransportStatusController extends Controller
                 'dispatch_proof.proof_recorded', 'dispatch_proof.submitted_at as proof_recorded_at',
             ])
             ->withCasts(['proof_recorded_at' => 'datetime'])
-            ->useWritePdo()
-            ->orderByRaw('CASE WHEN reservations.id = ? THEN 0 ELSE 1 END', [$reservationId])
+            ->useWritePdo();
+        if ($delivery) {
+            $query->where('reservations.log1_delivery_identity', Log1ReservationIdentity::digest($source, $identifier))
+                ->whereExists(fn ($link) => $link->selectRaw('1')->from('log1_delivery_reservations')
+                    ->whereColumn('reservation_id', 'reservations.id')
+                    ->where('source', $source)->where('delivery_id', $identifier))
+                ->addSelect(['active_dispatch.started_at', 'active_dispatch.arrived_at', 'active_dispatch.completed_at'])
+                ->withCasts(['started_at' => 'datetime', 'arrived_at' => 'datetime', 'completed_at' => 'datetime']);
+        } else {
+            $query->where('reservations.shipment_id', $identifier)
+                ->orderByRaw('CASE WHEN reservations.id = ? THEN 0 ELSE 1 END', [$reservationId]);
+        }
+
+        $bookings = $query
             ->limit(2)
             ->get();
 
         $booking = $bookings->first();
-        if ($booking === null || (string) $booking->getKey() !== $reservationId || ! $booking->isSupplyDelivery()) {
+        if ($booking === null || (! $delivery && (string) $booking->getKey() !== $reservationId) || ! $booking->isSupplyDelivery()) {
             return $this->notFound($request);
         }
 
@@ -64,16 +100,23 @@ final class IntegrationTransportStatusController extends Controller
 
         $proofStatus = match (true) {
             $transportStatus !== 'completed' => 'not_yet_due',
-            (bool) $booking->proof_recorded => 'recorded',
+            (bool) $booking->proof_recorded && (! $delivery || $booking->proof_recorded_at !== null) => 'recorded',
             default => 'pending',
         };
 
         return response()->json([
             'data' => [
-                'shipment_id' => $shipmentId,
+                ($delivery ? 'delivery_id' : 'shipment_id') => $identifier,
                 'reservation_number' => $booking->reservation_number,
                 'dispatch_number' => $booking->dispatch_number,
                 'transport_status' => $transportStatus,
+                ...($delivery ? [
+                    'reservation_status' => $booking->status,
+                    'trip_status' => $booking->trip_status,
+                    'started_at' => $booking->started_at?->format(DATE_ATOM),
+                    'arrived_at' => $booking->arrived_at?->format(DATE_ATOM),
+                    'completed_at' => $transportStatus === 'completed' ? $booking->completed_at?->format(DATE_ATOM) : null,
+                ] : []),
                 'is_archived' => $booking->archived_at !== null,
                 'requested_pickup_at' => $this->requestedPickupAt($booking),
                 'delivery_proof_status' => $proofStatus,

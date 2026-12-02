@@ -17,6 +17,7 @@ use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
 use App\Services\GeminiDispatchExplanationService;
 use App\Services\InternalRouteEstimateAttestationService;
+use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
@@ -299,6 +300,8 @@ class DispatchController extends Controller
             ),
             'canUpdate' => $user->hasPermission('dispatch.update')
                     && ! $user->hasRole('driver'),
+            'canCompletePreTrip' => $user->hasRole('driver') && $user->hasPermission('pretrip.complete'),
+            'canCompletePostTrip' => $user->hasRole('driver') && $user->hasPermission('posttrip.complete'),
             'canArchive' => $user->hasPermission('dispatch.archive'),
             'canBulkArchive' => $user->hasPermission('dispatch.archive'),
             'canRestore' => $user->hasPermission('dispatch.archive'),
@@ -1094,13 +1097,7 @@ class DispatchController extends Controller
                 $request,
                 $dispatch
             ) {
-                $dispatch = Dispatch::with([
-                    'reservation.vehicle',
-                    'reservation.driver',
-                    'reservation.routePlan',
-                ])
-                    ->lockForUpdate()
-                    ->findOrFail($dispatch->id);
+                $dispatch = Dispatch::lockForUpdate()->findOrFail($dispatch->id);
 
                 if ($dispatch->archived_at) {
                     throw new \Exception(
@@ -1114,12 +1111,18 @@ class DispatchController extends Controller
                     );
                 }
 
-                $reservation = $dispatch->reservation;
-
+                $reservation = Reservation::with(['vehicle', 'driver', 'routePlan'])
+                    ->lockForUpdate()->find($dispatch->reservation_id);
                 if (! $reservation) {
                     throw new \Exception(
                         'Reservation associated with this dispatch was not found.'
                     );
+                }
+                $dispatch->setRelation('reservation', $reservation);
+                $this->authorize('accept', $dispatch);
+
+                if (Log1ReservationIdentity::requiresInternalRouting($reservation) && $reservation->status !== 'Approved') {
+                    throw new \Exception('Only an Approved LOG 1 reservation can be accepted for dispatch.');
                 }
 
                 $driverId =
@@ -1256,6 +1259,8 @@ class DispatchController extends Controller
                 'message' => 'Dispatch accepted successfully.',
                 'dispatch' => $result,
             ]);
+        } catch (AuthorizationException $exception) {
+            throw $exception;
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -1554,23 +1559,32 @@ class DispatchController extends Controller
 
                 $startingTrip = $isLifecycleTransition && $dispatch->trip_status === 'Assigned'
                     && $validated['trip_status'] === 'En Route';
-                if ($startingTrip) {
-                    // Route writers acquire the route before the reservation. Read evidence after both locks.
-                    $routePlan = RoutePlan::where('reservation_id', $dispatch->reservation_id)->lockForUpdate()->first();
-                    $reservation = Reservation::lockForUpdate()->find($dispatch->reservation_id);
-                    $dispatch->setRelation('reservation', $reservation);
-                    $reservation?->setRelation('routePlan', $routePlan);
-                    $reservation?->load(['vehicle', 'driver']);
-                    $this->authorize('update', $dispatch);
-                } else {
-                    $dispatch->load(['reservation.vehicle', 'reservation.driver', 'reservation.routePlan']);
-                    $reservation = $dispatch->reservation;
-                }
+                $completingTrip = $isLifecycleTransition && $dispatch->trip_status === 'Arrived'
+                    && $validated['trip_status'] === 'Completed';
+                // Route writers lock the route before the reservation. Follow that order when reading evidence or completing the route.
+                $routePlan = $startingTrip || $completingTrip
+                    ? RoutePlan::where('reservation_id', $dispatch->reservation_id)->lockForUpdate()->first()
+                    : null;
+                $reservation = Reservation::lockForUpdate()->find($dispatch->reservation_id);
 
                 if (! $reservation) {
                     throw new \Exception(
                         'Reservation associated with this dispatch was not found.'
                     );
+                }
+
+                $dispatch->setRelation('reservation', $reservation);
+                $this->authorize('update', $dispatch);
+                if ($startingTrip || $completingTrip) {
+                    $reservation->setRelation('routePlan', $routePlan);
+                } else {
+                    $reservation->load('routePlan');
+                }
+                if ($startingTrip && Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                    $reservation->setRelation('vehicle', Vehicle::lockForUpdate()->find($reservation->vehicle_id));
+                    $reservation->setRelation('driver', Driver::lockForUpdate()->find($reservation->driver_id));
+                } else {
+                    $reservation->load(['vehicle', 'driver']);
                 }
 
                 /*
@@ -1682,6 +1696,17 @@ class DispatchController extends Controller
                     if ($startingTrip) {
                         app(InternalRouteEstimateAttestationService::class)
                             ->assertReadyForTripStart($reservation, $reservation->routePlan);
+                        if (Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                            $checklist = $dispatch->preTripChecklist()->first();
+                            if ($dispatch->accepted_at === null || $dispatch->accepted_by === null
+                                || (int) $dispatch->accepted_by !== (int) $reservation->driver?->user_id
+                                || $checklist === null || ! in_array($checklist->result, ['passed', 'passed_with_remarks'], true)
+                                || (int) $checklist->checked_by !== (int) $dispatch->accepted_by
+                                || (int) $checklist->vehicle_id !== (int) $reservation->vehicle_id
+                                || (int) $checklist->driver_id !== (int) $reservation->driver_id) {
+                                throw new \Exception('LOG 1 trips require acceptance by the assigned driver and a passing pre-trip checklist for the assigned vehicle and driver.');
+                            }
+                        }
                     }
                     $this->validateTripResourcesAvailable(
                         $reservation
@@ -1704,6 +1729,15 @@ class DispatchController extends Controller
 
                 if ($isLifecycleTransition) {
                     $dispatchUpdates['trip_status'] = $newStatus;
+                    $actualTimestamp = match ($newStatus) {
+                        'En Route' => 'started_at',
+                        'Arrived' => 'arrived_at',
+                        'Completed' => 'completed_at',
+                        default => null,
+                    };
+                    if ($actualTimestamp !== null) {
+                        $dispatchUpdates[$actualTimestamp] = now();
+                    }
                 }
 
                 $dispatch->update($dispatchUpdates);
@@ -2950,6 +2984,10 @@ class DispatchController extends Controller
                 ?->toDateTimeString(),
 
             'accepted_by' => $dispatch->accepted_by,
+
+            'started_at' => $dispatch->started_at?->toDateTimeString(),
+            'arrived_at' => $dispatch->arrived_at?->toDateTimeString(),
+            'completed_at' => $dispatch->completed_at?->toDateTimeString(),
 
             'vehicle_id' => $dispatch->reservation?->vehicle_id,
 

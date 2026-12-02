@@ -190,12 +190,12 @@
         currentDispatch = null;
     }
 
-    function updateDeliveryPhotoRequirement(dispatch) {
-        const requestType = String(dispatch?.reservation?.request_type || "")
-            .trim()
-            .toLowerCase();
+    function requiresDeliveryProof(dispatch) {
+        return ["medical_supply_delivery", "Supply Delivery"].includes(dispatch?.reservation?.request_type);
+    }
 
-        const isSupplyDelivery = requestType === "supply delivery";
+    function updateDeliveryPhotoRequirement(dispatch) {
+        const isSupplyDelivery = requiresDeliveryProof(dispatch);
 
         if (deliveryPhotoGroup) {
             deliveryPhotoGroup.hidden = !isSupplyDelivery;
@@ -342,15 +342,7 @@
             return;
         }
 
-        const requestType = String(
-            currentDispatch?.reservation?.request_type || "",
-        )
-            .trim()
-            .toLowerCase();
-
-        const isSupplyDelivery = requestType === "supply delivery";
-
-        if (isSupplyDelivery && !deliveryPhotoInput?.files?.length) {
+        if (requiresDeliveryProof(currentDispatch) && !deliveryPhotoInput?.files?.length) {
             showMessage(
                 "Please upload the proof of delivery for this Supply Delivery dispatch.",
                 "error",

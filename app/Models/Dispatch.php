@@ -41,11 +41,17 @@ class Dispatch extends Model
         'archived_by',
         'accepted_at',
         'accepted_by',
+        'started_at',
+        'arrived_at',
+        'completed_at',
     ];
 
     protected $casts = [
         'archived_at' => 'datetime',
         'accepted_at' => 'datetime',
+        'started_at' => 'datetime',
+        'arrived_at' => 'datetime',
+        'completed_at' => 'datetime',
     ];
 
     public function reservation(): BelongsTo

@@ -11,12 +11,15 @@ use App\Models\Vehicle;
 use App\Services\InternalRouteEstimateAttestationService;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 $project = dirname(__DIR__, 2);
 $scratch = realpath((string) getenv('FLEET_BROWSER_TEST_ROOT'));
@@ -42,6 +45,10 @@ if (PHP_SAPI === 'cli-server') {
 }
 
 $fixture = json_decode(file_get_contents($scratch.'/settings.json'), true, flags: JSON_THROW_ON_ERROR);
+$maria = $fixture['maria'] ?? null;
+$credential = 'browser-rehearsal.'.hash('sha256', $fixture['key']);
+$timestampMigration = '2026_12_02_000001_add_actual_trip_timestamps_to_dispatch';
+$timestampPath = 'database/migrations/'.$timestampMigration.'.php';
 $settings = [
     'APP_ENV' => 'testing', 'APP_DEBUG' => 'false', 'APP_KEY' => $fixture['key'], 'APP_PREVIOUS_KEYS' => '',
     'APP_URL' => $fixture['origin'], 'APP_TIMEZONE' => 'Asia/Manila', 'APP_MAINTENANCE_DRIVER' => 'file',
@@ -55,6 +62,18 @@ $settings = [
     'FLEET_ROUTE_PLANNED_PROOF_ISSUANCE_ENABLED' => 'false', 'FLEET_ROUTE_PLANNED_APPLY_ENABLED' => 'false',
     'FLEET_ROUTE_PLANNED_SAVE_ENABLED' => 'false', 'FLEET_ROUTE_PROVENANCE_RECORDING_ENABLED' => 'false',
 ];
+if ($maria !== null) {
+    if (! preg_match('/\Afleet_log1_rehearsal_[a-f0-9]{16}\z/', $maria['database'])
+        || ! is_int($maria['port']) || $maria['port'] < 1024 || $maria['port'] > 65535
+        || ! preg_match('/\A[a-f0-9]{48}\z/', $maria['password']) || ! preg_match('/\A[a-f0-9]{48}\z/', $maria['marker'])) {
+        throw new RuntimeException('The disposable MariaDB connection is invalid.');
+    }
+    $settings = array_replace($settings, [
+        'DB_CONNECTION' => 'mariadb', 'DB_HOST' => '127.0.0.1', 'DB_PORT' => (string) $maria['port'],
+        'DB_DATABASE' => $maria['database'], 'DB_USERNAME' => 'fleet_rehearsal', 'DB_PASSWORD' => $maria['password'], 'DB_SOCKET' => '',
+        'LOG1_INTEGRATION_ENABLED' => 'true', 'LOG1_API_BASE_URL' => 'https://supply-staging-hims2.hostforgeplatforms.com/api/v1/integrations',
+    ]);
+}
 foreach (['CONFIG', 'ROUTES', 'PACKAGES', 'SERVICES', 'EVENTS'] as $cache) {
     $settings["APP_{$cache}_CACHE"] = $scratch.'/bootstrap/'.strtolower($cache).'.php';
 }
@@ -68,12 +87,14 @@ $app->useEnvironmentPath($scratch.'/environment');
 $app->useStoragePath($scratch.'/app-storage');
 $app->addAbsoluteCachePathPrefix(substr($scratch, 0, 3));
 $app->make(Kernel::class)->bootstrap();
-if (! $app->environment('testing') || config('database.default') !== 'sqlite' || config('database.connections.sqlite.url')
-    || config('database.connections.sqlite.database') !== $settings['DB_DATABASE']) {
+$connection = config('database.connections.'.$settings['DB_CONNECTION']);
+if (! $app->environment('testing') || config('database.default') !== $settings['DB_CONNECTION'] || $connection['url']
+    || $connection['database'] !== $settings['DB_DATABASE'] || ($maria !== null && ($connection['host'] !== '127.0.0.1'
+        || (int) $connection['port'] !== $maria['port'] || $connection['username'] !== 'fleet_rehearsal' || $connection['unix_socket'] !== ''))) {
     throw new RuntimeException('The application database escaped the browser test sandbox.');
 }
 config([
-    'database.connections' => ['sqlite' => config('database.connections.sqlite')],
+    'database.connections' => [$settings['DB_CONNECTION'] => $connection],
     'logging.channels.single.path' => $scratch.'/app-storage/logs/laravel.log',
     'mail.mailers.log.channel' => 'single',
     'view.compiled' => $scratch.'/app-storage/framework/views',
@@ -82,13 +103,81 @@ config([
     'cache.stores.file.lock_path' => $scratch.'/app-storage/framework/cache/data',
     'services.log1.internal_route_facilities' => [],
 ]);
-if (realpath(DB::selectOne('PRAGMA database_list')->file) !== realpath($scratch.'/fleet.sqlite')) {
+if ($maria !== null) {
+    $identity = DB::selectOne('SELECT VERSION() AS version, DATABASE() AS db, @@default_storage_engine AS engine');
+    if (! preg_match('/\A11\.8\.8-MariaDB\b/', $identity->version) || $identity->db !== $maria['database']
+        || $identity->engine !== 'InnoDB' || DB::table('rehearsal_guard')->value('marker') !== $maria['marker']) {
+        throw new RuntimeException('The active database is outside the disposable MariaDB instance.');
+    }
+    config(['services.log1.inbound.keys' => [
+        'browser-rehearsal' => ['digest' => hash('sha256', explode('.', $credential, 2)[1]), 'scopes' => ['transport:read'],
+            'expires_at' => now()->addHour()->timestamp, 'revoked' => false],
+        'browser-unscoped' => ['digest' => hash('sha256', explode('.', $credential, 2)[1]), 'scopes' => [],
+            'expires_at' => now()->addHour()->timestamp, 'revoked' => false],
+    ]]);
+} elseif (realpath(DB::selectOne('PRAGMA database_list')->file) !== realpath($scratch.'/fleet.sqlite')) {
     throw new RuntimeException('The active database escaped the browser test sandbox.');
 }
 Http::preventStrayRequests();
 
 if (PHP_SAPI === 'cli-server') {
+    if ($maria !== null && str_starts_with($_SERVER['REQUEST_URI'], '/api/v1/integrations/')) {
+        $_SERVER['HTTPS'] = 'on';
+        config(['services.log1.inbound.shipment_links' => ['284' => (string) Reservation::where('shipment_id', '284')->value('id')]]);
+    }
+    $race = $_SERVER['HTTP_X_FLEET_TEST_RACE'] ?? '';
+    if ($maria !== null && preg_match('/\A([a-f0-9]{16})-(a|b)\z/', $race, $matches)) {
+        $table = $_SERVER['REQUEST_URI'] === '/dispatch' ? 'reservations' : 'dispatch';
+        DB::connection()->beforeExecuting(function (string $sql) use ($table, $matches, $scratch): void {
+            if (! str_contains($sql, 'from `'.$table.'`') || ! str_ends_with($sql, 'for update')) {
+                return;
+            }
+            $barrier = $scratch.'/race-'.$matches[1];
+            file_put_contents($barrier.'-'.$matches[2], (string) getmypid());
+            $deadline = microtime(true) + 8;
+            $peer = $barrier.'-'.($matches[2] === 'a' ? 'b' : 'a');
+            do {
+                if (is_file($peer) && (int) file_get_contents($peer) !== getmypid()) {
+                    return;
+                }
+                usleep(20000);
+                clearstatcache(true, $peer);
+            } while (microtime(true) < $deadline);
+
+            throw new RuntimeException('Independent workers did not meet at the lifecycle row lock.');
+        });
+    }
     $app->handleRequest(Request::capture());
+
+    return;
+}
+
+if ($maria !== null && ($argv[1] ?? '') === 'verify-race') {
+    $dispatch = DB::table('dispatch')->where('dispatch_number', '!=', 'SYN-HISTORICAL')->sole();
+    DB::table('migrations')->where('migration', $timestampMigration)->delete();
+    if (Artisan::call('migrate', ['--path' => [$timestampPath], '--force' => true]) !== 0
+        || (array) DB::table('dispatch')->where('id', $dispatch->id)->sole() !== (array) $dispatch
+        || DB::table('migrations')->where('migration', $timestampMigration)->count() !== 1) {
+        throw new RuntimeException('Retry after DDL committed did not preserve live trip timestamps.');
+    }
+    echo json_encode([
+        'status' => $dispatch->trip_status,
+        'chronological' => $dispatch->started_at !== null && $dispatch->arrived_at !== null && $dispatch->completed_at !== null
+            && $dispatch->started_at <= $dispatch->arrived_at && $dispatch->arrived_at <= $dispatch->completed_at,
+        'checklists' => DB::table('pre_trip_checklists')->where('dispatch_id', $dispatch->id)->count(),
+        'logs' => DB::table('trip_logs')->where('dispatch_id', $dispatch->id)->count(),
+        'privateFiles' => count(Storage::disk('local')->allFiles('log1-trip-logs')),
+        'publicFiles' => count(Storage::disk('public')->allFiles('log1-trip-logs')),
+    ], JSON_THROW_ON_ERROR);
+
+    return;
+}
+
+if ($maria !== null && in_array($argv[1] ?? '', ['stale-attestation', 'restore-attestation'], true)) {
+    $route = RoutePlan::where('route_number', 'SYN-BROWSER-OPTIMIZE')->sole();
+    $revision = DB::table('internal_route_estimate_attestations')->where('route_plan_id', $route->id)->sole()->estimate_revision;
+    $route->forceFill(['estimate_revision' => $revision + (int) ($argv[1] === 'stale-attestation')])->save();
+    echo json_encode($route->estimate_revision, JSON_THROW_ON_ERROR);
 
     return;
 }
@@ -98,7 +187,7 @@ if (($argv[1] ?? '') === 'verify') {
     $attestations = DB::table('internal_route_estimate_attestations')->where('route_plan_id', $estimated->id)->get();
     $provenance = DB::table('route_estimate_provenances')->where('route_plan_id', $estimated->id)->where('current_marker', 1)->first();
     echo json_encode([
-        'dispatches' => DB::table('dispatch')->get(['reservation_id', 'trip_status']),
+        'dispatches' => DB::table('dispatch')->where('dispatch_number', '!=', 'SYN-HISTORICAL')->get(['reservation_id', 'trip_status']),
         'patientName' => Reservation::where('reservation_number', 'SYN-BROWSER-DISPATCH')->value('patient_name'),
         'measurement' => [
             'status' => $estimated->status,
@@ -117,12 +206,19 @@ if (($argv[1] ?? '') === 'verify') {
 
     return;
 }
-if (($argv[1] ?? '') !== 'seed' || Artisan::call('migrate', ['--force' => true, '--no-interaction' => true]) !== 0) {
+if (($argv[1] ?? '') !== 'seed') {
+    throw new RuntimeException('Unknown isolated browser fixture action.');
+}
+$migrationOptions = ['--force' => true, '--no-interaction' => true];
+if ($maria !== null) {
+    $migrationOptions['--path'] = array_values(array_diff(glob('database/migrations/*.php'), [$timestampPath]));
+}
+if (Artisan::call('migrate', $migrationOptions) !== 0) {
     throw new RuntimeException('Could not migrate the disposable browser database.');
 }
 
 foreach ($fixture['accounts'] as $role => $account) {
-    User::factory()->create(['role' => $role, 'status' => 'active', 'email' => $account['email'],
+    User::factory()->create(['role' => $role === 'other_driver' ? 'driver' : $role, 'status' => 'active', 'email' => $account['email'],
         'password' => Hash::make($account['password']), 'email_verified_at' => now(), 'department' => 'Logistics']);
 }
 $dispatcher = User::where('role', 'dispatcher')->firstOrFail();
@@ -135,12 +231,20 @@ $vehicle = Vehicle::create([
     'readiness_status' => 'ready',
 ]);
 $driver = Driver::create([
+    'user_id' => User::where('email', $fixture['accounts']['driver']['email'])->firstOrFail()->id,
     'first_name' => 'Synthetic', 'last_name' => 'Driver', 'license_number' => 'SYN-BROWSER', 'license_class' => 'Professional',
     'clutch_authorization' => 'AT', 'license_expiry' => now()->addYear()->toDateString(), 'contact_number' => '09000000000',
     'email' => 'driver@fleet-browser.example.invalid', 'assigned_vehicle_id' => $vehicle->id, 'status' => 'Available',
 ]);
 $driver->licenseCodes()->create(['code' => 'B']);
 DriverVehicleQualification::create(['driver_id' => $driver->id, 'vehicle_type' => $vehicle->vehicle_type]);
+if ($maria !== null) {
+    $otherDriver = $driver->replicate()->fill([
+        'user_id' => User::where('email', $fixture['accounts']['other_driver']['email'])->sole()->id,
+        'license_number' => 'SYN-OTHER-BROWSER', 'email' => 'other-driver@fleet-browser.example.invalid', 'assigned_vehicle_id' => null,
+    ]);
+    $otherDriver->save();
+}
 $fixtures = [];
 foreach (['OPTIMIZE' => '09:15:00', 'DISPATCH' => '10:15:00', 'INVALID' => '11:15:00'] as $case => $time) {
     $number = 'SYN-BROWSER-'.$case;
@@ -192,5 +296,39 @@ DB::table('log1_delivery_reservations')->insert([
     'receiving_point' => 'Synthetic Ward Receiving Point', 'intent_digest' => str_repeat('a', 64),
 ]);
 $fixtures['RESERVATION_STATUS'] = $pending->id;
+
+if ($maria !== null) {
+    $legacy = $pending->replicate(['log1_delivery_identity'])->fill([
+        'reservation_number' => 'SYN-HISTORICAL', 'shipment_id' => '284', 'status' => 'Completed', 'patient_name' => 'Private synthetic fixture',
+    ]);
+    $legacy->save();
+    DB::table('dispatch')->insert([
+        'dispatch_number' => 'SYN-HISTORICAL', 'reservation_id' => $legacy->id,
+        'dispatch_date' => now()->subYear()->toDateString(), 'departure_time' => '07:00:00', 'trip_status' => 'Completed',
+        'created_at' => now()->subYear(), 'updated_at' => now()->subYear(),
+    ]);
+    $historical = (array) DB::table('dispatch')->where('dispatch_number', 'SYN-HISTORICAL')->sole();
+    $options = ['--path' => [$timestampPath], '--force' => true];
+    foreach (['VARCHAR(255) NULL', 'TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP'] as $type) {
+        DB::statement('ALTER TABLE dispatch ADD started_at '.$type);
+        try {
+            Artisan::call('migrate', $options);
+            throw new LogicException('Retry accepted an incompatible timestamp column.');
+        } catch (RuntimeException $exception) {
+            if (! str_contains($exception->getMessage(), 'Existing dispatch.started_at is incompatible')
+                || Schema::hasColumn('dispatch', 'arrived_at') || DB::table('migrations')->where('migration', $timestampMigration)->exists()) {
+                throw $exception;
+            }
+        }
+        Schema::table('dispatch', fn (Blueprint $table) => $table->dropColumn('started_at'));
+    }
+    Schema::table('dispatch', fn (Blueprint $table) => $table->timestamp('started_at')->nullable());
+    if (Artisan::call('migrate', $options) !== 0
+        || (array) DB::table('dispatch')->where('id', $historical['id'])->sole() !== $historical + ['started_at' => null, 'arrived_at' => null, 'completed_at' => null]
+        || DB::table('migrations')->where('migration', $timestampMigration)->count() !== 1) {
+        throw new RuntimeException('The timestamp migration failed to preserve the historical dispatch.');
+    }
+    $fixtures['DATABASE_VERSION'] = $identity->version;
+}
 
 echo json_encode($fixtures, JSON_THROW_ON_ERROR);

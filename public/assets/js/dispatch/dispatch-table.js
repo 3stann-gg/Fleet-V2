@@ -276,6 +276,8 @@ function renderDispatchTable(dispatches) {
     const role = window.FleetRBAC?.getRole?.() || window.FLEET_RBAC?.role || "";
     const canUpdate =
         window.FleetRBAC?.hasPermission?.("dispatch", "canUpdate") === true;
+    const canCompletePreTrip = window.FLEET_RBAC?.dispatch?.canCompletePreTrip === true;
+    const canCompletePostTrip = window.FLEET_RBAC?.dispatch?.canCompletePostTrip === true;
     const canArchive =
         window.FleetRBAC?.hasPermission?.("dispatch", "canArchive") === true;
     const canBulkArchive =
@@ -518,7 +520,7 @@ function renderDispatchTable(dispatches) {
                                             title="View Pre-Trip Checklist" aria-label="View pre-trip checklist">
                                             <i class="ph ph-clipboard-text" aria-hidden="true"></i>
                                         </button>`
-                                    : canEdit && !["Completed", "Cancelled"].includes(status)
+                                    : canCompletePreTrip && !dispatch.archived_at && ["Pending", "Assigned"].includes(status)
                                       ? `
                                         <button type="button" class="action-btn"
                                             data-checklist-action="create" data-checklist-type="pre"
@@ -540,7 +542,7 @@ function renderDispatchTable(dispatches) {
                                             title="View Post-Trip Checklist" aria-label="View post-trip checklist">
                                             <i class="ph ph-clipboard-text" aria-hidden="true"></i>
                                         </button>`
-                                    : canEdit && status === "Completed"
+                                    : canCompletePostTrip && !dispatch.archived_at && status === "Completed"
                                       ? `
                                         <button type="button" class="action-btn"
                                             data-checklist-action="create" data-checklist-type="post"
