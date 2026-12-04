@@ -95,6 +95,19 @@ return [
         ],
     ],
 
+    'finance' => [
+        'enabled' => env('FINANCE_INTEGRATION_ENABLED', false) === true,
+        'budget_read_enabled' => env('FINANCE_BUDGET_READ_ENABLED', false) === true,
+        'expense_write_enabled' => env('FINANCE_EXPENSE_WRITE_ENABLED', false) === true,
+        'outbound' => [
+            'base_url' => env('FINANCE_API_BASE_URL'),
+            'key' => env('FINANCE_OUTBOUND_API_KEY'),
+            'timeout' => env('FINANCE_API_TIMEOUT_SECONDS', 10),
+            'connect_timeout' => env('FINANCE_API_CONNECT_TIMEOUT_SECONDS', 5),
+        ],
+        'cost_center_code' => env('FINANCE_COST_CENTER_CODE'),
+    ],
+
     'admin_seed' => [
         'password' => env('ADMIN_SEED_PASSWORD'),
     ],

@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Services\FinanceHttpClient;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -17,7 +19,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Keep Finance headers and bodies out of shared HTTP instrumentation and events.
+        $this->app->when(FinanceHttpClient::class)
+            ->needs(Factory::class)
+            ->give(fn (): Factory => new Factory);
     }
 
     /**

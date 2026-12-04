@@ -65,7 +65,7 @@
                   <option value="vehicles">Vehicle Costs</option>
                   <option value="departments">Department Costs</option>
                   <option value="trips">Trip Costs</option>
-                  <option value="budget">Budget Analysis</option>
+                  <option value="budget" @selected($financeBudgetOverview['requested'] && ! in_array($financeBudgetOverview['state'], ['disabled', 'unauthorized'], true))>Budget Analysis</option>
                   <option value="trends">Cost Trends</option>
                   <option value="energy">Energy Analytics</option>
                 </select>
@@ -363,6 +363,12 @@
 
               <!-- Budget view -->
               <div data-cost-view="budget" hidden aria-hidden="true">
+                <x-finance-budget-overview
+                  :state="$financeBudgetOverview['state']"
+                  :fiscal-year="$financeBudgetOverview['year']"
+                  :budgets="$financeBudgetOverview['budgets']"
+                />
+
                 <div class="cost-budget-panel">
                   <div class="cost-budget-actions">
                       @if($costAnalysisPermissions['canManageBudget'] ?? false)
