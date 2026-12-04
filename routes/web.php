@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\ChargingLogController;
+use App\Http\Controllers\Clinical1\TransportPreviewController;
 use App\Http\Controllers\CostAnalysisController;
 use App\Http\Controllers\CostBudgetController;
 use App\Http\Controllers\DashboardController;
@@ -269,6 +270,16 @@ Route::middleware([
     |--------------------------------------------------------------------------
     */
     Route::middleware('fleet.module:reservations')->group(function () {
+
+        Route::prefix('reservation/clinical1-transport')
+            ->name('reservation.clinical1-transport.')
+            ->middleware('can:reservations.clinical1_transport.view')
+            ->group(function () {
+                Route::get('/', [TransportPreviewController::class, 'index'])->name('index');
+                Route::get('/{externalId}', [TransportPreviewController::class, 'show'])
+                    ->whereUuid('externalId')
+                    ->name('show');
+            });
 
         Route::get('/reservation/supplier-pickups', SupplierPickupPreviewController::class)
             ->middleware(['can:reservations.supplier_pickups.view', 'throttle:supplier-pickups'])

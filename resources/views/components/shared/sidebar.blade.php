@@ -303,7 +303,7 @@
                         <li>
                             <a
                                 href="{{ route('reservation.index') }}"
-                                class="nav-link {{ request()->routeIs('reservation.*') ? 'active' : '' }}"
+                                class="nav-link {{ request()->routeIs('reservation.*') && ! request()->routeIs('reservation.clinical1-transport.*') ? 'active' : '' }}"
                                 data-page="reservations"
                                 data-tooltip="Reservations"
                             >
@@ -313,6 +313,20 @@
                                     Reservations
                                 </span>
                             </a>
+                            @if(config('clinical1.enabled') === true && config('clinical1.preview_enabled') === true)
+                                @can('reservations.clinical1_transport.view')
+                                    <ul class="list-unstyled mb-0">
+                                        <li>
+                                            <a href="{{ route('reservation.clinical1-transport.index') }}"
+                                                class="nav-link {{ request()->routeIs('reservation.clinical1-transport.*') ? 'active' : '' }}"
+                                                data-tooltip="Clinical 1 Patient Transport">
+                                                <i class="ph-fill ph-first-aid" aria-hidden="true"></i>
+                                                <span class="nav-label">Clinical 1 Patient Transport</span>
+                                            </a>
+                                        </li>
+                                    </ul>
+                                @endcan
+                            @endif
                         </li>
                     @endif
 
