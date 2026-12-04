@@ -144,6 +144,13 @@ async function initCostAnalysisPage() {
 
     costAnalysisPageInitialized = true;
 
+    const analysisView = document.getElementById("costAnalysisView");
+    if (analysisView && typeof showCostAnalysisView === "function") {
+        const syncAnalysisView = () => showCostAnalysisView(analysisView.value);
+        analysisView.addEventListener("change", syncAnalysisView);
+        syncAnalysisView();
+    }
+
     const costSettings = await loadCostAnalysisSettings();
 
     const dateRangeSelect = document.getElementById("costDateRange");
