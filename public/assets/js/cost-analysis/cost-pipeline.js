@@ -3,6 +3,7 @@
 ========================================== */
 
 let isRefreshingCostAnalysis = false;
+let isCostFilterRefreshPending = false;
 let costAnalysisState = {
   sources: null,
   normalized: [],
@@ -708,7 +709,13 @@ function renderTrendsKpis(filtered, range, filters, allNormalized) {
  * Central Cost Analysis pipeline.
  */
 async function refreshCostAnalysis(options = {}) {
-  if (isRefreshingCostAnalysis) return;
+  const filters = getCostFilterValues();
+  showCostAnalysisView(filters.analysisView);
+
+  if (isRefreshingCostAnalysis) {
+      if (options.reason === "filter") isCostFilterRefreshPending = true;
+      return;
+  }
   isRefreshingCostAnalysis = true;
 
   try {
@@ -718,7 +725,6 @@ async function refreshCostAnalysis(options = {}) {
       const range = getResolvedCostDateRange();
       if (!range) return;
 
-      const filters = getCostFilterValues();
       costAnalysisState.range = range;
       costAnalysisState.filters = filters;
       costAnalysisState.analysisView = filters.analysisView;
@@ -779,8 +785,6 @@ async function refreshCostAnalysis(options = {}) {
       const deptRows = buildDepartmentAggregates(filtered);
       const monthly = buildMonthlyTotals(filtered, range);
       const categoryCounts = buildCategoryCounts(filtered);
-
-      showCostAnalysisView(filters.analysisView);
 
       if (filters.analysisView === "vehicles") {
           renderVehicleViewKpis(vehicleRows, filtered);
@@ -1019,6 +1023,10 @@ async function refreshCostAnalysis(options = {}) {
   } finally {
       queueMicrotask(() => {
           isRefreshingCostAnalysis = false;
+          if (isCostFilterRefreshPending) {
+              isCostFilterRefreshPending = false;
+              refreshCostAnalysis({ resetTablePage: true, reason: "filter" }).catch(() => {});
+          }
       });
   }
 }
