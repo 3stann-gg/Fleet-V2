@@ -1,5 +1,7 @@
 # Clinic 1 patient transport integration
 
+For Phase 3A operational mapping, the Phase 4A status client, and staging instructions, see the [staging runbook](CLINICAL1-STAGING-RUNBOOK.md).
+
 ## Phase 1 audit
 
 | Source reviewed | Revision |
@@ -47,8 +49,9 @@ Fleet allows a nonblank opaque reference of up to 191 characters without control
 | `CLINICAL1_PREVIEW_ENABLED` | `false`. Enables the permission-gated preview when the master switch is on. |
 | `CLINICAL1_INBOUND_KEYS` | `{}`. JSON keyring indexed by key ID. Each entry contains lowercase SHA-256 `digest`, integer Unix `expires_at`, and boolean `revoked`. |
 | `CLINICAL1_INBOUND_TRUSTED_PROXIES` | Empty. For TLS termination, list explicit IPs or non-wildcard CIDRs of Fleet’s direct peers. They must replace forwarded scheme headers. Direct HTTPS also works. |
-| `CLINICAL1_STATUS_WEBHOOK_ENABLED` | `false`. Reserved. |
-| `CLINICAL1_API_BASE_URL`, `CLINICAL1_WEBHOOK_API_KEY`, `CLINICAL1_WEBHOOK_SIGNING_SECRET` | Empty. Reserved for the future outbound sender. |
+| `CLINICAL1_VERIFIED_ZONES`, `CLINICAL1_VERIFIED_VEHICLES` | `{}`. Approved facility mappings and vehicle verification for read-only review. |
+| `CLINICAL1_STATUS_WEBHOOK_ENABLED` | `false`. Gates the standalone status client. |
+| `CLINICAL1_API_BASE_URL`, `CLINICAL1_WEBHOOK_API_KEY`, `CLINICAL1_WEBHOOK_SIGNING_SECRET` | Empty. Provider HTTPS origin, webhook API key, and distinct HMAC signing secret. |
 
 Generate a fresh 32-byte random secret in an approved secret manager and encode it as lowercase hex or unpadded base64url. Pick an ID with the `clinical1_` prefix and a 1–54 character suffix of letters, digits, underscores, or hyphens. Store the lowercase SHA-256 digest of the **encoded secret alone** in the Fleet keyring, with an approved expiration and `revoked: false`. Exchange `<key-id>.<encoded-secret>` through the approved secret-sharing channel. Clinic 1 stores it as the VRDS outbound token. The audited provider initializes it from `INTEGRATION_VRDS_OUTBOUND_TOKEN` during partner setup and supports updating the persisted token via its partner rotation command. Keep credentials out of the repo, shell arguments, application logs, and tickets.
 
@@ -67,7 +70,7 @@ Body fields are `event_id` and `external_id` (required strings of up to 191 char
 
 The provider uses a unique partner and event-ID pair to replay the original recorded status and body, then adds the current request ID. Event deduplication prefers `X-Event-Id` when present and otherwise uses the signed body’s `event_id`. It does not compare payloads for duplicate event IDs. For Phase 3, coordinate a signed-body event identity with the provider and preserve the same event ID across retries. An unknown `external_id` returns `404`; an unsupported status returns `422`; a forbidden transition returns `409`. Repeating the current status is allowed and can update vehicle or ETA details.
 
-Allowed lifecycle progression is `REQUESTED → ACCEPTED → DISPATCHED → ARRIVED → COMPLETED`. The provider also permits `CANCELLED` from `REQUESTED`, `ACCEPTED`, and `DISPATCHED`. `COMPLETED` and `CANCELLED` are terminal. This phase has no outbound sender, schedule, or job.
+Allowed lifecycle progression is `REQUESTED → ACCEPTED → DISPATCHED → ARRIVED → COMPLETED`. The provider also permits `CANCELLED` from `REQUESTED`, `ACCEPTED`, and `DISPATCHED`. `COMPLETED` and `CANCELLED` are terminal. The Phase 4A client has no delivery trigger, worker, or scheduler.
 
 Provider source at the audited revision. [Signature middleware](https://github.com/kairveb/patientcare/blob/04dd28d7da075d088d717d6760dad5adf91049f9/app/Http/Middleware/VerifyIntegrationWebhookSignature.php) · [Webhook controller](https://github.com/kairveb/patientcare/blob/04dd28d7da075d088d717d6760dad5adf91049f9/app/Http/Controllers/Api/V1/IntegrationWebhookController.php) · [VRDS integration tests](https://github.com/kairveb/patientcare/blob/04dd28d7da075d088d717d6760dad5adf91049f9/tests/Feature/VRDSTransportIntegrationTest.php)
 

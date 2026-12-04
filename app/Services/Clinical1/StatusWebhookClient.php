@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Services\Clinical1;
+
+use App\Exceptions\Clinical1\StatusWebhookFailure;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+use Throwable;
+
+final class StatusWebhookClient
+{
+    private const PATH = '/api/v1/integrations/vrds/webhooks/dispatch-status';
+
+    public function deliver(StatusEvent $event): void
+    {
+        if (config('clinical1.enabled') !== true || config('clinical1.status_webhook_enabled') !== true) {
+            throw new StatusWebhookFailure('Clinical 1 status delivery is disabled.');
+        }
+
+        $origin = $this->origin();
+        $apiKey = config('clinical1.webhook_api_key');
+        $secret = config('clinical1.webhook_signing_secret');
+        if (! is_string($apiKey) || trim($apiKey) === '' || preg_match('/[\r\n]/', $apiKey) === 1
+            || ! is_string($secret) || trim($secret) === '') {
+            throw new StatusWebhookFailure('Clinical 1 webhook credentials are not configured.');
+        }
+
+        $body = $event->body();
+        $timestamp = (string) now()->timestamp;
+        try {
+            $response = Http::acceptJson()
+                ->withoutRedirecting()
+                ->connectTimeout(5)
+                ->timeout(15)
+                ->withHeaders([
+                    'X-Partner-Code' => 'vrds',
+                    'X-Integration-Key' => $apiKey,
+                    'X-Webhook-Timestamp' => $timestamp,
+                    'X-Webhook-Signature' => hash_hmac('sha256', $timestamp.'.'.$body, $secret),
+                ])
+                ->withBody($body, 'application/json')
+                ->post($origin.self::PATH);
+        } catch (ConnectionException) {
+            throw new StatusWebhookFailure('Clinical 1 webhook connection failed.', retryable: true);
+        } catch (Throwable) {
+            throw new StatusWebhookFailure('Clinical 1 webhook transport failed.');
+        }
+
+        $code = $response->status();
+        if ($code !== 200) {
+            throw new StatusWebhookFailure('Clinical 1 webhook returned HTTP '.$code.'.',
+                retryable: in_array($code, [408, 429], true) || $response->serverError());
+        }
+
+        $payload = strlen($response->body()) <= 8192 ? json_decode($response->body(), true, 8) : null;
+        $acknowledgement = $payload['request_id'] ?? null;
+        if (($payload['success'] ?? null) !== true || ($payload['data']['status'] ?? null) !== $event->status
+            || ! is_string($acknowledgement) || trim($acknowledgement) === '' || strlen($acknowledgement) > 191) {
+            throw new StatusWebhookFailure('Clinical 1 webhook returned an invalid acknowledgement.');
+        }
+    }
+
+    private function origin(): string
+    {
+        $origin = config('clinical1.api_base_url');
+        if (! is_string($origin)
+            || ! preg_match('~\Ahttps://[a-z0-9.-]+(?::[1-9][0-9]{0,4})?/?\z~i', $origin)
+            || filter_var($origin, FILTER_VALIDATE_URL) === false
+            || (parse_url($origin, PHP_URL_PORT) ?? 443) > 65535) {
+            throw new StatusWebhookFailure('Clinical 1 webhook requires a configured HTTPS origin.');
+        }
+
+        return rtrim($origin, '/');
+    }
+}

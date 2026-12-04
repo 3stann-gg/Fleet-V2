@@ -2,6 +2,7 @@
 
 namespace App\Models\Clinical1;
 
+use App\Models\Reservation;
 use Database\Factories\Clinical1\DispatchReceiptFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -27,12 +28,11 @@ final class DispatchReceipt extends Model
         return ['needs' => 'array', 'passenger_count' => 'integer'];
     }
 
-    public function operationalReview(): string
+    public function linkedReservation(): ?Reservation
     {
-        if (in_array('OUTSIDE', [$this->pickup_zone, $this->destination_zone], true)) {
-            return 'Unconfirmed outside location. The zone code does not supply an address.';
-        }
-
-        return 'Possible internal transfer. Pickup and destination are unconfirmed.';
+        return Reservation::query()
+            ->join('clinical1_reservation_links', 'clinical1_reservation_links.reservation_id', '=', 'reservations.id')
+            ->where('clinical1_reservation_links.receipt_id', $this->getKey())
+            ->first(['reservations.id', 'reservations.reservation_number', 'reservations.driver_id', 'reservations.department']);
     }
 }

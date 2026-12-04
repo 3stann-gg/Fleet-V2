@@ -12,6 +12,7 @@ use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
 use App\Services\ReservationAssignmentEligibilityService;
+use App\Services\ReservationCreationValidator;
 use App\Services\ReservationNumberAllocator;
 use App\Services\ReservationSettings;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -412,7 +413,7 @@ class ReservationController extends Controller
     /**
      * Store a newly created reservation.
      */
-    public function store(Request $request)
+    public function store(Request $request, ReservationCreationValidator $reservationValidator)
     {
         $this->authorize('create', Reservation::class);
 
@@ -434,122 +435,7 @@ class ReservationController extends Controller
         if ($isEmergencyRequest) {
             $request->merge($emergencyValues);
         }
-        ['minimum' => $minimumDate, 'maximum' => $maximumDate] =
-            $this->reservationSettings->scheduleDateRange($reservationSettings, $isEmergencyRequest);
-
-        $validator = Validator::make(
-            $request->all(),
-            [
-                'reservation_number' => [
-                    'nullable',
-                    'string',
-                    'max:50',
-                    'unique:reservations,reservation_number',
-                ],
-                'patient_name' => [
-                    'nullable',
-                    'string',
-                    'max:255',
-                    Rule::requiredIf(function () use ($request) {
-                        return Reservation::requiresPatientName(
-                            $request->input('request_type')
-                        );
-                    }),
-                ],
-                'request_type' => [
-                    'required',
-                    Rule::in(Reservation::supportedRequestTypes()),
-                ],
-                'shipment_id' => [
-                    'nullable',
-                    'integer',
-                ],
-                'vehicle_id' => [
-                    'nullable',
-                    'exists:vehicles,id',
-                ],
-                'driver_id' => [
-                    'nullable',
-                    'exists:drivers,id',
-                ],
-                'pickup_location' => [
-                    'nullable',
-                    'string',
-                    'max:255',
-                    Rule::requiredIf(function () use ($request) {
-                        return ! Reservation::isSupplyDeliveryType(
-                            $request->input('request_type')
-                        );
-                    }),
-                ],
-                'pickup_hospital_id' => [
-                    'nullable',
-                    'integer',
-                    Rule::exists('hospital_facilities', 'id')
-                        ->where(function ($query) {
-                            $query->where('status', true);
-                        }),
-                ],
-                'destination' => [
-                    'nullable',
-                    'string',
-                    'max:255',
-                    Rule::requiredIf(function () use ($request) {
-                        return ! Reservation::isSupplyDeliveryType(
-                            $request->input('request_type')
-                        );
-                    }),
-                ],
-                'destination_hospital_id' => [
-                    'nullable',
-                    'integer',
-                    Rule::exists('hospital_facilities', 'id')
-                        ->where(function ($query) {
-                            $query->where('status', true);
-                        }),
-                ],
-                'schedule_date' => [
-                    'required',
-                    'date',
-                    'after_or_equal:'.$minimumDate,
-                    'before_or_equal:'.$maximumDate,
-                ],
-                'schedule_time' => [
-                    'required',
-                ],
-                'priority' => [
-                    'required',
-                    Rule::in(Reservation::supportedPriorities()),
-                ],
-                'status' => [
-                    'nullable',
-                    'in:Pending,Approved',
-                ],
-                'contact_number' => [
-                    'nullable',
-                    'string',
-                    'max:50',
-                ],
-                'required_capabilities' => ['nullable', 'array'],
-                'required_capabilities.*' => [
-                    'integer',
-                    Rule::exists('vehicle_capabilities', 'id'),
-                ],
-                'notes' => [
-                    'nullable',
-                    'string',
-                ],
-            ],
-            [
-                'schedule_date.after_or_equal' => $reservationSettings['allowSameDay']
-                        ? 'Reservation date cannot be earlier than today.'
-                        : 'Same-day reservations are disabled. Please select a future date.',
-
-                'schedule_date.before_or_equal' => 'Reservation date cannot be more than '.
-                    $reservationSettings['maxAdvanceDays'].
-                    ' days in advance.',
-            ]
-        );
+        $validator = $reservationValidator->make($request->all(), $isEmergencyRequest, $reservationSettings);
 
         if ($validator->fails()) {
             return response()->json([
