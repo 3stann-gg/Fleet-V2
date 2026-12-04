@@ -7,15 +7,18 @@ use App\Models\FuelLog;
 use App\Models\Maintenance;
 use App\Models\Vehicle;
 use App\Services\EnergyAnalyticsService;
-use Illuminate\Http\Request;
+use App\Services\FinanceBudgetService;
+use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class CostAnalysisController extends Controller
 {
     use AuthorizesRequests;
 
-    public function index(Request $request)
+    public function index(Request $request, FinanceBudgetService $financeBudget): View
     {
         $user = $request->user();
 
@@ -25,24 +28,25 @@ class CostAnalysisController extends Controller
         );
 
         $costAnalysisPermissions = [
-            'role' =>
-                $user->role,
+            'role' => $user->role,
 
-            'canView' =>
-                $user->hasPermission('cost_analysis.view'),
+            'canView' => $user->hasPermission('cost_analysis.view'),
 
-            'canManageBudget' =>
-                $user->canModuleAction(
-                    'cost_analysis',
-                    'manage'
-                ),
+            'canManageBudget' => $user->canModuleAction(
+                'cost_analysis',
+                'manage'
+            ),
         ];
 
         return view(
             'cost-analysis.index',
-            compact(
-                'costAnalysisPermissions'
-            )
+            [
+                'costAnalysisPermissions' => $costAnalysisPermissions,
+                'financeBudgetOverview' => $financeBudget->overview(
+                    $user,
+                    $request->query->has('finance_fiscal_year') ? ($request->query('finance_fiscal_year') ?? '') : null,
+                ),
+            ]
         );
     }
 
@@ -177,7 +181,7 @@ class CostAnalysisController extends Controller
         ]);
     }
 
-    public function energyAnalytics(Request $request, EnergyAnalyticsService $analytics): \Illuminate\Http\JsonResponse
+    public function energyAnalytics(Request $request, EnergyAnalyticsService $analytics): JsonResponse
     {
         abort_unless($request->user()?->hasPermission('cost_analysis.view'), 403);
 

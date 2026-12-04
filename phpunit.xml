@@ -53,5 +53,13 @@
         <server name="LOG1_INBOUND_KEYS" value="{}"/>
         <server name="LOG1_INBOUND_SHIPMENT_LINKS" value="{}"/>
         <server name="LOG1_INBOUND_TRUSTED_PROXIES" value=""/>
+        <server name="FINANCE_INTEGRATION_ENABLED" value="false" force="true"/>
+        <server name="FINANCE_BUDGET_READ_ENABLED" value="false" force="true"/>
+        <server name="FINANCE_EXPENSE_WRITE_ENABLED" value="false" force="true"/>
+        <server name="FINANCE_API_BASE_URL" value="" force="true"/>
+        <server name="FINANCE_OUTBOUND_API_KEY" value="" force="true"/>
+        <server name="FINANCE_COST_CENTER_CODE" value="" force="true"/>
+        <server name="FINANCE_API_TIMEOUT_SECONDS" value="10" force="true"/>
+        <server name="FINANCE_API_CONNECT_TIMEOUT_SECONDS" value="5" force="true"/>
     </php>
 </phpunit>
