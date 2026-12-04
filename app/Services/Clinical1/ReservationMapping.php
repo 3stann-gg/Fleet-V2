@@ -5,9 +5,12 @@ namespace App\Services\Clinical1;
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\ReservationCreationValidator;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 final class ReservationMapping
 {
@@ -26,6 +29,39 @@ final class ReservationMapping
      */
     public function assess(DispatchReceipt $receipt): array
     {
+        return $this->evaluate($receipt, []);
+    }
+
+    /**
+     * @param  array{schedule_date?: string, schedule_time?: string, priority?: string}  $proposal
+     * @return array{request_ref: string, external_id: string, assessment: array}
+     */
+    public function review(string $externalId, User $reviewer, array $proposal): array
+    {
+        abort_unless(config('clinical1.enabled') === true && config('clinical1.preview_enabled') === true, 404);
+        abort_unless($reviewer->status === 'active' && $reviewer->canViewModule('reservations'), 403);
+        $gate = Gate::forUser($reviewer);
+        $gate->authorize('reservations.clinical1_transport.view');
+        $gate->authorize('create', Reservation::class);
+
+        if (array_diff(array_keys($proposal), ['schedule_date', 'schedule_time', 'priority']) !== []) {
+            throw ValidationException::withMessages(['proposal' => 'Only a proposed date, time, and Fleet priority are accepted for review.']);
+        }
+
+        $receipt = DispatchReceipt::query()->where('external_id', $externalId)->firstOrFail();
+
+        return [
+            'request_ref' => $receipt->request_ref,
+            'external_id' => $receipt->external_id,
+            'assessment' => $this->evaluate($receipt, $proposal),
+        ];
+    }
+
+    /**
+     * @return array{pickup: ?HospitalFacility, destination: ?HospitalFacility, blockers: array<string, string>, vehicle_verified: bool, linked_reservation: ?Reservation}
+     */
+    private function evaluate(DispatchReceipt $receipt, array $proposal): array
+    {
         $pickup = $this->facility($receipt->pickup_zone);
         $destination = $this->facility($receipt->destination_zone);
         $linked = $receipt->linkedReservation();
@@ -41,6 +77,10 @@ final class ReservationMapping
         if ($linked !== null) {
             $blockers['linked_reservation'] = 'This receipt already has a Fleet reservation linkage.';
         }
+        if ($receipt->status !== 'REQUESTED') {
+            $blockers['lifecycle'] = 'Only a REQUESTED receipt is eligible for reservation review.';
+        }
+        $blockers['privacy_approval'] = 'Reference-based reservation creation requires operational and privacy approval.';
 
         $slugs = ['patient_transport'];
         foreach (self::NEED_CAPABILITIES as $need => $slug) {
@@ -59,8 +99,8 @@ final class ReservationMapping
             $blockers['vehicle'] = 'No vehicle has verified passenger seating and all required capabilities. Fleet capabilities require manual confirmation.';
         }
 
-        $validation = $this->reservationValidation->make([
-            'request_type' => 'patient_transfer',
+        $validation = $this->reservationValidation->makeForClinical1($receipt, [
+            ...$proposal,
             'pickup_hospital_id' => $pickup?->getKey(),
             'pickup_location' => $pickup?->name,
             'destination_hospital_id' => $destination?->getKey(),
@@ -72,17 +112,18 @@ final class ReservationMapping
             $blocker = match ($field) {
                 'pickup_location', 'pickup_hospital_id' => 'pickup',
                 'destination', 'destination_hospital_id' => 'destination',
-                'patient_name' => 'reservation_patient_name',
                 'schedule_date', 'schedule_time' => 'schedule',
                 'priority' => 'reservation_priority',
                 default => $field,
             };
             $blockers[$blocker] ??= match ($blocker) {
-                'reservation_patient_name' => 'Fleet currently requires a patient name for this reservation type. An approved privacy-preserving workflow is required.',
                 'schedule' => 'A Fleet reviewer must confirm a date and time within the current reservation settings.',
                 'reservation_priority' => 'A Fleet reviewer must confirm the reservation priority. The reported Clinic 1 priority is preserved on the receipt.',
                 default => $validation->first($field),
             };
+        }
+        if (! isset($blockers['schedule']) && now()->format('Y-m-d H:i') >= $proposal['schedule_date'].' '.$proposal['schedule_time']) {
+            $blockers['schedule'] = 'The proposed start must be in the future.';
         }
 
         return [

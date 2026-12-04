@@ -21,7 +21,7 @@ it('assesses unknown or external zones without guessing a location or a passenge
         ->and($assessment['destination'])->toBeNull()
         ->and($assessment['vehicle_verified'])->toBeFalse()
         ->and(array_keys($assessment['blockers']))->toContain('pickup', 'destination', 'passenger_count', 'vehicle',
-            'schedule', 'reservation_patient_name', 'reservation_priority');
+            'schedule', 'privacy_approval', 'reservation_priority');
     $this->assertDatabaseCount('reservations', 0);
 });
 
@@ -55,7 +55,7 @@ it('requires verified active zone mappings and checks all capabilities on one re
     expect($assessment['pickup']?->id)->toBe($er->id)
         ->and($assessment['destination']?->id)->toBe($ward->id)
         ->and($assessment['vehicle_verified'])->toBeTrue()
-        ->and(array_keys($assessment['blockers']))->toBe(['internal_transfer', 'reservation_patient_name', 'schedule', 'reservation_priority']);
+        ->and(array_keys($assessment['blockers']))->toBe(['internal_transfer', 'privacy_approval', 'schedule', 'reservation_priority']);
 
     $vehicle->capabilities()->detach(VehicleCapability::where('slug', 'oxygen_equipment_available')->value('id'));
     expect($mapper->assess($receipt)['vehicle_verified'])->toBeFalse();
