@@ -40,6 +40,7 @@ final class HarnessSafetyPolicy
         '--prepare-only',
         '--smoke-only',
         '--business-only',
+        '--clinical1-only',
         '--prepare-and-smoke',
         '--prepare-and-occurrence',
         '--prepare-and-route-provenance',

@@ -2,6 +2,7 @@
 
 use Illuminate\Contracts\Console\Kernel;
 use Tests\MySqlConcurrency\Support\BusinessConcurrencyWorker;
+use Tests\MySqlConcurrency\Support\Clinical1ReceiptWorker;
 use Tests\MySqlConcurrency\Support\HarnessEnvironment;
 use Tests\MySqlConcurrency\Support\HarnessSafetyPolicy;
 use Tests\MySqlConcurrency\Support\IsolatedMySqlEnvironment;
@@ -50,7 +51,9 @@ try {
     IsolatedMySqlEnvironment::assertExternalLockOwner();
     IsolatedMySqlEnvironment::assertSafe();
 
-    $result = (new BusinessConcurrencyWorker)->run($action, $payload);
+    $result = $action === 'clinical1-receive'
+        ? (new Clinical1ReceiptWorker)->run($payload)
+        : (new BusinessConcurrencyWorker)->run($action, $payload);
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR).PHP_EOL);
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Concurrency worker refused or failed: '.$exception->getMessage().PHP_EOL);

@@ -94,6 +94,12 @@ final class HarnessEnvironment
     }
 
     /** @return array<int, string> */
+    public static function clinical1TestCommand(string $projectRoot): array
+    {
+        return self::testCommand($projectRoot, $projectRoot.'/tests/MySqlConcurrency/Clinical1ReceiptConcurrencyTest.php');
+    }
+
+    /** @return array<int, string> */
     public static function businessTestCommand(string $projectRoot): array
     {
         $command = self::testCommand(

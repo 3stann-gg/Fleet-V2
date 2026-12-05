@@ -94,7 +94,7 @@ try {
             fwrite(STDOUT, "Occurrence tests completed and the disposable schema was restored to the legacy baseline.\n");
         }
 
-        if ($mode !== '--prepare-and-occurrence' && ! in_array($mode, ['--smoke-only', '--business-only'], true)) {
+        if ($mode !== '--prepare-and-occurrence' && ! in_array($mode, ['--smoke-only', '--business-only', '--clinical1-only'], true)) {
             $connection = DB::connection(IsolatedMySqlEnvironment::CONNECTION);
 
             if (! $connection instanceof Connection) {
@@ -140,15 +140,19 @@ try {
                 'MYSQL_CONCURRENCY_PARENT_LOCK_NAME' => HarnessSafetyPolicy::lockName((string) config('mysql-concurrency.instance_id')),
                 'MYSQL_CONCURRENCY_PARENT_LOCK_OWNER' => (string) $ownerId,
             ]);
-            $command = $mode === '--business-only'
-                ? HarnessEnvironment::businessTestCommand($projectRoot)
-                : HarnessEnvironment::smokeTestCommand($projectRoot);
+            $command = match ($mode) {
+                '--business-only' => HarnessEnvironment::businessTestCommand($projectRoot),
+                '--clinical1-only' => HarnessEnvironment::clinical1TestCommand($projectRoot),
+                default => HarnessEnvironment::smokeTestCommand($projectRoot),
+            };
             $process = new Process($command, $projectRoot, $environment);
             $process->setTimeout(120);
             $exitCode = $process->run(fn (string $type, string $output) => fwrite($type === Process::ERR ? STDERR : STDOUT, $output));
 
             if ($mode === '--business-only') {
                 HarnessSafetyPolicy::assertSuccessfulBusinessTestExitCode($exitCode);
+            } elseif ($mode === '--clinical1-only' && $exitCode !== 0) {
+                throw new RuntimeException('Clinical 1 MySQL receipt tests failed.');
             } else {
                 HarnessSafetyPolicy::assertSuccessfulSmokeTestExitCode($exitCode);
             }
