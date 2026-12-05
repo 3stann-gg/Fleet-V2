@@ -69,6 +69,14 @@ it('refuses delivery when disabled, misconfigured or pointed somewhere other tha
     ['clinical1.webhook_signing_secret', ''], ['clinical1.webhook_api_key', "bad\r\nheader"],
 ]);
 
+it('refuses a different HTTPS host in production before transmitting credentials', function (): void {
+    Http::fake();
+    $this->app->instance('env', 'production');
+
+    expect(fn () => app(StatusWebhookClient::class)->deliver($this->event))->toThrow(StatusWebhookFailure::class, 'approved production origin');
+    Http::assertNothingSent();
+});
+
 it('rejects redirects, permanent response errors and invalid acknowledgements safely', function (int $code, mixed $payload, bool $retryable): void {
     Http::fake([$this->url => Http::response($payload, $code, ['Location' => 'https://redirect.example.invalid/'])]);
 

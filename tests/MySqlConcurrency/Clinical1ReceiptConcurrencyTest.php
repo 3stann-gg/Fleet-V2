@@ -1,7 +1,12 @@
 <?php
 
 use App\Models\Clinical1\DispatchReceipt;
+use App\Models\HospitalFacility;
+use App\Models\User;
+use App\Models\Vehicle;
+use App\Models\VehicleCapability;
 use App\Services\Clinical1\ReceiveDispatchRequest;
+use Database\Seeders\VehicleCapabilitySeeder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -84,3 +89,39 @@ it('rolls back receipt identity claims and enforces all three MySQL unique const
         ->and($retry->external_id)->toBe($persisted->external_id)
         ->and($scope->count())->toBe(1);
 });
+
+it('serializes duplicate manual creation and holds cancellation during a creation race', function (string $competing): void {
+    (new VehicleCapabilitySeeder)->run();
+    $actor = User::factory()->create(['role' => 'dispatcher', 'status' => 'active']);
+    $receipt = DispatchReceipt::factory()->create(['needs' => [], 'priority' => 'ROUTINE']);
+    $pickup = HospitalFacility::create(['name' => 'Synthetic ER', 'address' => '1 Test Road', 'status' => true]);
+    $destination = HospitalFacility::create(['name' => 'Synthetic Ward', 'address' => '2 Test Road', 'status' => true]);
+    $vehicle = Vehicle::create([
+        'plate_number' => 'RACE-'.Str::random(8), 'vehicle_type' => 'Ambulance', 'brand' => 'Synthetic', 'model' => 'Test',
+        'year_model' => 2020, 'fuel_type' => 'Diesel', 'capacity' => 4, 'status' => 'Available', 'readiness_status' => 'ready',
+    ]);
+    $vehicle->capabilities()->attach(VehicleCapability::where('slug', 'patient_transport')->value('id'));
+    $configuration = [
+        'clinical1.enabled' => true, 'clinical1.preview_enabled' => true, 'clinical1.reservation_creation_enabled' => true,
+        'clinical1.verified_zones' => ['ER' => $pickup->id, 'WARD' => $destination->id],
+        'clinical1.verified_routes' => ['ER>WARD' => true],
+        'clinical1.verified_vehicles' => [$vehicle->id => ['passenger_seats' => 4, 'capabilities' => ['patient_transport']]],
+    ];
+    $context = 'clinical1-operate-'.Str::uuid();
+    DatabaseBarrier::reset($context);
+    $processes = [];
+    foreach (['first' => 'create', 'second' => $competing] as $participant => $action) {
+        $processes[$participant] = HarnessEnvironment::workerCommand(base_path(), 'clinical1-operate', [
+            'barrier' => $context, 'participant' => $participant, 'configuration' => $configuration, 'action' => $action,
+            'external_id' => $receipt->external_id, 'reviewer_id' => $actor->id,
+            'proposal' => ['schedule_date' => today()->addDay()->toDateString(), 'schedule_time' => '10:00', 'priority' => 'routine'],
+        ]);
+    }
+    $results = collect((new ConcurrentProcessRunner)->run($processes))
+        ->map(fn (array $process): array => json_decode($process['output'], true, flags: JSON_THROW_ON_ERROR));
+    expect($results->pluck('status')->sort()->values()->all())->toBe([201, 409])
+        ->and($results->pluck('connection_id')->unique()->count())->toBe(2)
+        ->and($receipt->fresh()->status)->toBe('REQUESTED')
+        ->and(DB::table('clinical1_reservation_links')->where('receipt_id', $receipt->id)->count())->toBe(1)
+        ->and(DB::table('reservations')->where('requested_by', $actor->id)->count())->toBe(1);
+})->with(['create', 'cancel']);

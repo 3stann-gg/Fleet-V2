@@ -39,7 +39,9 @@ function applyEditReservationPatientRequirement() {
         return;
     }
     const requestType = document.getElementById("editReservationType")?.value;
-    const required = [
+    const clinic1 = patientInput.form?.dataset.clinical1ReferenceBased === "true";
+    patientInput.readOnly = clinic1;
+    const required = !clinic1 && [
         "emergency_response",
         "patient_transfer",
         "laboratory_specimen_transport",
@@ -133,6 +135,7 @@ function applyEditReservationEmergencyBehavior(settings) {
         }
         if (form) {
             delete form.dataset.emergencyActive;
+    form.dataset.clinical1ReferenceBased = getRowData(row, "clinical1ReferenceBased");
         }
         applyReservationEditRbac();
     }
@@ -455,7 +458,7 @@ async function initEditReservationModal() {
     const supplierOption = form.querySelector('#editReservationType option[value="supplier_pickup"]');
     if (supplierOption) supplierOption.disabled = supplierOption.hidden = !supplierPickup;
     const type = form.querySelector("#editReservationType");
-    if (type) type.disabled = supplierPickup;
+    if (type) type.disabled = supplierPickup || form.dataset.clinical1ReferenceBased === "true";
     setValue("editReservationType", getRowData(row, "requestType"));
     void window.ReservationCapabilityFields?.render(
         "editReservationRequiredCapabilities",
@@ -709,7 +712,7 @@ async function initEditReservationModal() {
           isValid = false;
       }
 
-      const requiresPatientName = [
+      const requiresPatientName = reservationPatient?.form?.dataset.clinical1ReferenceBased !== "true" && [
           "emergency_response",
           "patient_transfer",
           "laboratory_specimen_transport",

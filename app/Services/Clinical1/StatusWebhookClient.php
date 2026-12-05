@@ -13,6 +13,11 @@ final class StatusWebhookClient
 
     public function deliver(StatusEvent $event): void
     {
+        $this->deliverPayload($event->body(), $event->status);
+    }
+
+    public function deliverPayload(string $body, string $status): void
+    {
         if (config('clinical1.enabled') !== true || config('clinical1.status_webhook_enabled') !== true) {
             throw new StatusWebhookFailure('Clinical 1 status delivery is disabled.');
         }
@@ -25,7 +30,6 @@ final class StatusWebhookClient
             throw new StatusWebhookFailure('Clinical 1 webhook credentials are not configured.');
         }
 
-        $body = $event->body();
         $timestamp = (string) now()->timestamp;
         try {
             $response = Http::acceptJson()
@@ -54,7 +58,7 @@ final class StatusWebhookClient
 
         $payload = strlen($response->body()) <= 8192 ? json_decode($response->body(), true, 8) : null;
         $acknowledgement = $payload['request_id'] ?? null;
-        if (($payload['success'] ?? null) !== true || ($payload['data']['status'] ?? null) !== $event->status
+        if (($payload['success'] ?? null) !== true || ($payload['data']['status'] ?? null) !== $status
             || ! is_string($acknowledgement) || trim($acknowledgement) === '' || strlen($acknowledgement) > 191) {
             throw new StatusWebhookFailure('Clinical 1 webhook returned an invalid acknowledgement.');
         }
@@ -70,6 +74,11 @@ final class StatusWebhookClient
             throw new StatusWebhookFailure('Clinical 1 webhook requires a configured HTTPS origin.');
         }
 
-        return rtrim($origin, '/');
+        $origin = rtrim($origin, '/');
+        if (app()->isProduction() && strcasecmp($origin, 'https://patientaccess.djnrmhs.com') !== 0) {
+            throw new StatusWebhookFailure('The Clinic 1 webhook requires the approved production origin.');
+        }
+
+        return $origin;
     }
 }

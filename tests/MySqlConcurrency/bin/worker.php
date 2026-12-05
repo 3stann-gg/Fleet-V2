@@ -51,9 +51,11 @@ try {
     IsolatedMySqlEnvironment::assertExternalLockOwner();
     IsolatedMySqlEnvironment::assertSafe();
 
-    $result = $action === 'clinical1-receive'
-        ? (new Clinical1ReceiptWorker)->run($payload)
-        : (new BusinessConcurrencyWorker)->run($action, $payload);
+    $result = match ($action) {
+        'clinical1-receive' => (new Clinical1ReceiptWorker)->run($payload),
+        'clinical1-operate' => (new Clinical1ReceiptWorker)->operate($payload),
+        default => (new BusinessConcurrencyWorker)->run($action, $payload),
+    };
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR).PHP_EOL);
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Concurrency worker refused or failed: '.$exception->getMessage().PHP_EOL);

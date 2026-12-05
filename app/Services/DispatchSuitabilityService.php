@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
+use App\Services\Clinical1\VehicleRequirements;
 use Illuminate\Support\Collection;
 
 class DispatchSuitabilityService
@@ -152,6 +153,11 @@ class DispatchSuitabilityService
             $blockingConcerns->push($capability['message']);
         } else {
             $reasons->push($capability['message']);
+        }
+
+        $receipt = $reservation->clinical1Receipt();
+        if ($receipt !== null && ! VehicleRequirements::matches($receipt, $vehicle)) {
+            $blockingConcerns->push('The vehicle lacks verified Clinic 1 seating, readiness, or transport capabilities.');
         }
 
         $readiness = $this->readinessCheck($vehicle);

@@ -31,15 +31,15 @@ it('blocks preview access and hides the link from staff without the dedicated pe
     $this->actingAs(User::factory()->create(['role' => 'it_admin']));
     $this->get(route('reservation.clinical1-transport.index'))->assertForbidden();
     $this->get(route('reservation.clinical1-transport.show', $receipt->external_id))->assertForbidden();
-    $this->get(route('reservation.index'))->assertOk()->assertDontSeeText('Clinical 1 Patient Transport');
+    $this->get(route('reservation.index'))->assertOk()->assertDontSeeText('Clinic 1 Transport');
 });
 
 it('hides navigation and blocks direct routes when either preview flag is off', function (string $flag): void {
     $receipt = DispatchReceipt::factory()->create();
     $this->actingAs(User::factory()->create(['role' => 'dispatcher']));
-    $this->get(route('reservation.index'))->assertOk()->assertSeeText('Clinical 1 Patient Transport');
+    $this->get(route('reservation.index'))->assertOk()->assertSeeText('Clinic 1 Transport');
     config([$flag => false]);
-    $this->get(route('reservation.index'))->assertOk()->assertDontSeeText('Clinical 1 Patient Transport');
+    $this->get(route('reservation.index'))->assertOk()->assertDontSeeText('Clinic 1 Transport');
     $this->get(route('reservation.clinical1-transport.index'))->assertNotFound();
     $this->get(route('reservation.clinical1-transport.show', $receipt->external_id))->assertNotFound();
 })->with(['clinical1.enabled', 'clinical1.preview_enabled']);

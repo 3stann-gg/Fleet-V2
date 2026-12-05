@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Clinical1\DispatchReceipt;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -55,7 +56,7 @@ class Reservation extends Model
         'is_emergency',
     ];
 
-    protected $hidden = ['log1_delivery_identity'];
+    protected $hidden = ['log1_delivery_identity', 'clinical1Receipts'];
 
     protected $fillable = [
         'reservation_number',
@@ -279,6 +280,20 @@ class Reservation extends Model
             HospitalFacility::class,
             'destination_hospital_id'
         );
+    }
+
+    public function clinical1Receipts(): BelongsToMany
+    {
+        return $this->belongsToMany(DispatchReceipt::class, 'clinical1_reservation_links', 'reservation_id', 'receipt_id');
+    }
+
+    public function clinical1Receipt(): ?DispatchReceipt
+    {
+        if ($this->request_type !== 'patient_transfer' || ! $this->exists) {
+            return null;
+        }
+
+        return $this->loadMissing('clinical1Receipts')->clinical1Receipts->first();
     }
 
     public function requiredCapabilities(): BelongsToMany

@@ -6,6 +6,7 @@ use App\Models\Dispatch;
 use App\Models\PreTripChecklist;
 use App\Models\Reservation;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\ReservationMapping;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -82,7 +83,16 @@ class PreTripChecklistController extends Controller
             $lockedDispatch->setRelation('reservation', $reservation);
             $this->authorize('completePreTrip', $lockedDispatch);
             abort_unless($reservation?->vehicle, 422, 'Assign a vehicle before completing the pre-trip checklist.');
-            if ($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+            if ($reservation->clinical1Receipt() !== null) {
+                abort_unless(config('clinical1.enabled') === true && config('clinical1.reservation_creation_enabled') === true,
+                    422, 'Clinic 1 reservation operations are disabled.');
+                try {
+                    app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
+                } catch (\RuntimeException) {
+                    abort(422, 'Clinic 1 requires a ready route between the verified facilities.');
+                }
+            }
+            if ($reservation->clinical1Receipt() !== null || $reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                 abort_if($lockedDispatch->archived_at || ! in_array($lockedDispatch->trip_status, ['Pending', 'Assigned'], true),
                     422, 'The integration pre-trip checklist must be recorded before the trip starts.');
             }

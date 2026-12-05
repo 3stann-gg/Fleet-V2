@@ -5,31 +5,27 @@ namespace App\Services\Clinical1;
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
+use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\ReservationCreationValidator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 final class ReservationMapping
 {
     private const ON_SITE_ZONES = ['ER', 'WARD', 'MAIN_ENTRANCE'];
 
-    private const NEED_CAPABILITIES = [
-        'stretcher_required' => 'stretcher_equipped',
-        'oxygen_support' => 'oxygen_equipment_available',
-        'wheelchair' => 'wheelchair_accessible',
-    ];
-
     public function __construct(private readonly ReservationCreationValidator $reservationValidation) {}
 
     /**
-     * @return array{pickup: ?HospitalFacility, destination: ?HospitalFacility, blockers: array<string, string>, vehicle_verified: bool, linked_reservation: ?Reservation}
+     * @return array{pickup: ?HospitalFacility, destination: ?HospitalFacility, blockers: array<string, string>, vehicle_verified: bool, linked_reservation: ?Reservation, validated: array}
      */
-    public function assess(DispatchReceipt $receipt): array
+    public function assess(DispatchReceipt $receipt, array $proposal = []): array
     {
-        return $this->evaluate($receipt, []);
+        return $this->evaluate($receipt, $proposal);
     }
 
     /**
@@ -58,7 +54,7 @@ final class ReservationMapping
     }
 
     /**
-     * @return array{pickup: ?HospitalFacility, destination: ?HospitalFacility, blockers: array<string, string>, vehicle_verified: bool, linked_reservation: ?Reservation}
+     * @return array{pickup: ?HospitalFacility, destination: ?HospitalFacility, blockers: array<string, string>, vehicle_verified: bool, linked_reservation: ?Reservation, validated: array}
      */
     private function evaluate(DispatchReceipt $receipt, array $proposal): array
     {
@@ -70,7 +66,8 @@ final class ReservationMapping
             ...$this->locationBlockers($receipt->destination_zone, $destination, 'Destination'),
         ];
 
-        if (in_array($receipt->pickup_zone, self::ON_SITE_ZONES, true)
+        $verifiedRoute = $this->routeVerified($receipt, $pickup, $destination);
+        if (! $verifiedRoute && in_array($receipt->pickup_zone, self::ON_SITE_ZONES, true)
             && in_array($receipt->destination_zone, self::ON_SITE_ZONES, true)) {
             $blockers['internal_transfer'] = 'Possible internal transfer. Confirm whether this request needs a Fleet vehicle.';
         }
@@ -80,35 +77,39 @@ final class ReservationMapping
         if ($receipt->status !== 'REQUESTED') {
             $blockers['lifecycle'] = 'Only a REQUESTED receipt is eligible for reservation review.';
         }
-        $blockers['privacy_approval'] = 'Reference-based reservation creation requires operational and privacy approval.';
-
-        $slugs = ['patient_transport'];
-        foreach (self::NEED_CAPABILITIES as $need => $slug) {
-            if (($receipt->needs[$need] ?? false) === true) {
-                $slugs[] = $slug;
-            }
+        if (config('clinical1.reservation_creation_enabled') !== true) {
+            $blockers['privacy_approval'] = 'Reference-based reservation creation requires operational and privacy approval.';
         }
+        if (config('clinical1.reservation_creation_enabled') === true && $receipt->priority === 'EMERGENCY') {
+            $blockers['emergency'] = 'Use the approved manual clinical escalation procedure for emergency requests.';
+        }
+
+        $slugs = VehicleRequirements::capabilities($receipt);
         $capabilities = VehicleCapability::query()->whereIn('slug', $slugs)->pluck('id')->all();
         $validCount = $receipt->passenger_count >= 1 && $receipt->passenger_count <= 20;
         if (! $validCount) {
             $blockers['passenger_count'] = 'Confirm a passenger count between 1 and 20.';
         }
         $vehicleVerified = $validCount && count($capabilities) === count($slugs)
-            && $this->hasVerifiedVehicle($receipt->passenger_count, $slugs);
+            && $this->hasVerifiedVehicle($receipt);
         if (! $vehicleVerified) {
             $blockers['vehicle'] = 'No vehicle has verified passenger seating and all required capabilities. Fleet capabilities require manual confirmation.';
         }
 
         $validation = $this->reservationValidation->makeForClinical1($receipt, [
-            ...$proposal,
+            ...array_intersect_key($proposal, array_flip(['schedule_date', 'schedule_time', 'priority'])),
             'pickup_hospital_id' => $pickup?->getKey(),
             'pickup_location' => $pickup?->name,
             'destination_hospital_id' => $destination?->getKey(),
             'destination' => $destination?->name,
             'required_capabilities' => $capabilities,
-        ])->errors();
+        ]);
+        $errors = $validation->errors();
+        if (Reservation::canonicalPriority($proposal['priority'] ?? null) === 'emergency') {
+            $blockers['reservation_priority'] = 'Use the approved manual clinical escalation procedure for emergency requests.';
+        }
 
-        foreach ($validation->keys() as $field) {
+        foreach ($errors->keys() as $field) {
             $blocker = match ($field) {
                 'pickup_location', 'pickup_hospital_id' => 'pickup',
                 'destination', 'destination_hospital_id' => 'destination',
@@ -119,7 +120,7 @@ final class ReservationMapping
             $blockers[$blocker] ??= match ($blocker) {
                 'schedule' => 'A Fleet reviewer must confirm a date and time within the current reservation settings.',
                 'reservation_priority' => 'A Fleet reviewer must confirm the reservation priority. The reported Clinic 1 priority is preserved on the receipt.',
-                default => $validation->first($field),
+                default => $errors->first($field),
             };
         }
         if (! isset($blockers['schedule']) && now()->format('Y-m-d H:i') >= $proposal['schedule_date'].' '.$proposal['schedule_time']) {
@@ -132,7 +133,112 @@ final class ReservationMapping
             'blockers' => $blockers,
             'vehicle_verified' => $vehicleVerified,
             'linked_reservation' => $linked,
+            'validated' => $blockers === [] ? $validation->validated() : [],
         ];
+    }
+
+    public static function assertOperationsEnabled(Reservation $reservation): void
+    {
+        if ($reservation->clinical1Receipt() !== null
+            && (config('clinical1.enabled') !== true || config('clinical1.reservation_creation_enabled') !== true)) {
+            throw new RuntimeException('Clinic 1 reservation operations are disabled.');
+        }
+    }
+
+    public function assertApproval(Reservation $reservation): void
+    {
+        if ($this->routeEndpoints($reservation) !== []
+            && now()->format('Y-m-d H:i') >= $reservation->schedule_date?->toDateString().' '.substr((string) $reservation->schedule_time, 0, 5)) {
+            throw new RuntimeException('The confirmed Clinic 1 departure must still be in the future.');
+        }
+    }
+
+    /** Apply verified endpoints to the ordinary Fleet route plan. */
+    public function bindRoute(Reservation $reservation, array $values): array
+    {
+        $expected = $this->routeEndpoints($reservation);
+        if ($expected === []) {
+            return $values;
+        }
+
+        if (($values['stops'] ?? []) !== []) {
+            throw new RuntimeException('Clinic 1 requires a direct route between the verified facilities.');
+        }
+        foreach (array_diff_key($expected, array_flip(['origin', 'destination'])) as $field => $coordinate) {
+            if (isset($values[$field]) && ! $this->sameCoordinate($values[$field], $coordinate)) {
+                throw new RuntimeException('Clinic 1 route coordinates must match the verified facilities.');
+            }
+        }
+
+        return [...$values, ...$expected];
+    }
+
+    public function assertDispatchRoute(Reservation $reservation, ?RoutePlan $route): void
+    {
+        $expected = $this->routeEndpoints($reservation);
+        if ($expected === []) {
+            return;
+        }
+
+        if ($route === null || $route->status !== 'Ready For Dispatch' || $route->stops()->exists()
+            || (int) $route->reservation_id !== (int) $reservation->id
+            || $route->departure_date?->toDateString() !== $reservation->schedule_date?->toDateString()
+            || substr((string) $route->departure_time, 0, 5) !== substr((string) $reservation->schedule_time, 0, 5)) {
+            throw new RuntimeException('Clinic 1 dispatch requires a ready direct route on the verified reservation schedule.');
+        }
+        foreach ($expected as $field => $value) {
+            if (in_array($field, ['origin', 'destination'], true)
+                ? $route->{$field} !== $value
+                : ! $this->sameCoordinate($route->{$field}, $value)) {
+                throw new RuntimeException('Clinic 1 dispatch route no longer matches the verified facilities.');
+            }
+        }
+    }
+
+    private function routeEndpoints(Reservation $reservation): array
+    {
+        $receipt = $reservation->clinical1Receipt();
+        if ($receipt === null) {
+            return [];
+        }
+        self::assertOperationsEnabled($reservation);
+
+        $pickup = $this->facility($receipt->pickup_zone);
+        $destination = $this->facility($receipt->destination_zone);
+        if (! $this->routeVerified($receipt, $pickup, $destination)
+            || $pickup->id !== (int) $reservation->pickup_hospital_id
+            || $destination->id !== (int) $reservation->destination_hospital_id
+            || ! $this->coordinatesAvailable($pickup) || ! $this->coordinatesAvailable($destination)) {
+            throw new RuntimeException('Clinic 1 requires approved facility IDs and coordinates for this route.');
+        }
+
+        return [
+            'origin' => $pickup->name,
+            'origin_latitude' => $pickup->latitude,
+            'origin_longitude' => $pickup->longitude,
+            'destination' => $destination->name,
+            'destination_latitude' => $destination->latitude,
+            'destination_longitude' => $destination->longitude,
+        ];
+    }
+
+    private function routeVerified(DispatchReceipt $receipt, ?HospitalFacility $pickup, ?HospitalFacility $destination): bool
+    {
+        $routes = config('clinical1.verified_routes');
+
+        return is_array($routes) && ($routes[$receipt->pickup_zone.'>'.$receipt->destination_zone] ?? false) === true
+            && $pickup !== null && $destination !== null && $pickup->id !== $destination->id;
+    }
+
+    private function coordinatesAvailable(HospitalFacility $facility): bool
+    {
+        return is_numeric($facility->latitude) && abs((float) $facility->latitude) <= 90
+            && is_numeric($facility->longitude) && abs((float) $facility->longitude) <= 180;
+    }
+
+    private function sameCoordinate(mixed $stored, string $expected): bool
+    {
+        return is_numeric($stored) && number_format((float) $stored, 7, '.', '') === $expected;
     }
 
     private function facility(string $zone): ?HospitalFacility
@@ -162,24 +268,12 @@ final class ReservationMapping
         return [];
     }
 
-    /** @param list<string> $slugs */
-    private function hasVerifiedVehicle(int $passengerCount, array $slugs): bool
+    private function hasVerifiedVehicle(DispatchReceipt $receipt): bool
     {
         $roster = config('clinical1.verified_vehicles');
-        if (! is_array($roster) || $roster === []) {
-            return false;
-        }
 
-        $roster = array_filter($roster, static function ($verification, $vehicleId) use ($passengerCount, $slugs): bool {
-            return is_int($vehicleId) && $vehicleId > 0 && is_array($verification)
-                && is_int($verification['passenger_seats'] ?? null) && $verification['passenger_seats'] >= $passengerCount
-                && is_array($verification['capabilities'] ?? null)
-                && collect($slugs)->every(fn (string $slug): bool => in_array($slug, $verification['capabilities'], true));
-        }, ARRAY_FILTER_USE_BOTH);
-
-        return Vehicle::query()->with('capabilities')->whereKey(array_keys($roster))
-            ->whereNull('archived_at')->where('status', 'Available')->where('capacity', '>=', $passengerCount)
-            ->get()->contains(fn (Vehicle $vehicle): bool => $vehicle->isOperationallyReady()
-                && $vehicle->capabilityAdvisory($slugs)['state'] === 'suitable');
+        return is_array($roster) && Vehicle::query()->with('capabilities')
+            ->whereKey(array_filter(array_keys($roster), 'is_int'))
+            ->get()->contains(fn (Vehicle $vehicle): bool => VehicleRequirements::matches($receipt, $vehicle));
     }
 }

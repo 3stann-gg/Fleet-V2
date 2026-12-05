@@ -321,7 +321,7 @@
                                                 class="nav-link {{ request()->routeIs('reservation.clinical1-transport.*') ? 'active' : '' }}"
                                                 data-tooltip="Clinical 1 Patient Transport">
                                                 <i class="ph-fill ph-first-aid" aria-hidden="true"></i>
-                                                <span class="nav-label">Clinical 1 Patient Transport</span>
+                                                <span class="nav-label">Clinic 1 Transport</span>
                                             </a>
                                         </li>
                                     </ul>

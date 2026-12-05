@@ -2,10 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\Clinical1\DispatchReceipt;
 use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
+use App\Services\Clinical1\VehicleRequirements;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -67,11 +69,13 @@ class ReservationAssignmentEligibilityService
         $requiredCapabilities = VehicleCapability::query()
             ->whereKey($requiredCapabilityIds)
             ->get();
+        $receipt = $exceptReservationId === null ? null : Reservation::find($exceptReservationId)?->clinical1Receipt();
         $message = $this->ineligibilityReason(
             $vehicle,
             $driver,
             $requestedAt,
             $requiredCapabilities,
+            $receipt,
         );
 
         if ($message !== null) {
@@ -100,6 +104,7 @@ class ReservationAssignmentEligibilityService
     ): Collection {
         $requestedAt = $this->requestedAt($scheduleDate, $scheduleTime);
         $existingVehicleId = $existingReservation?->vehicle_id;
+        $receipt = $existingReservation?->clinical1Receipt();
         $requiredCapabilities = VehicleCapability::query()
             ->whereKey($requiredCapabilityIds)
             ->get();
@@ -122,6 +127,7 @@ class ReservationAssignmentEligibilityService
                 $durationHours,
                 $existingReservation,
                 $requiredCapabilities,
+                $receipt,
             ): Vehicle {
                 $eligibleDrivers = collect();
                 $firstReason = null;
@@ -132,6 +138,7 @@ class ReservationAssignmentEligibilityService
                         $driver,
                         $requestedAt,
                         $requiredCapabilities,
+                        $receipt,
                     );
 
                     if ($reason === null) {
@@ -155,7 +162,7 @@ class ReservationAssignmentEligibilityService
                         && $existingReservation->schedule_date?->toDateString() === $requestedAt->toDateString()
                         && substr((string) $existingReservation->schedule_time, 0, 5) === $requestedAt->format('H:i');
 
-                    if ($reason === null || $isExistingUnchangedPair) {
+                    if ($reason === null || ($receipt === null && $isExistingUnchangedPair)) {
                         $driver->setAttribute('reservation_eligible', $reason === null);
                         $driver->setAttribute('reservation_eligibility_message', $reason);
                         $driver->setAttribute('reservation_existing_assignment', $isExistingUnchangedPair);
@@ -188,7 +195,12 @@ class ReservationAssignmentEligibilityService
         Driver $driver,
         CarbonInterface $requestedAt,
         Collection $requiredCapabilities,
+        ?DispatchReceipt $receipt,
     ): ?string {
+        if ($receipt !== null && ! VehicleRequirements::matches($receipt, $vehicle)) {
+            return 'The vehicle lacks verified Clinic 1 seating, readiness, or transport capabilities.';
+        }
+
         if ($vehicle->archived_at !== null) {
             return 'Selected vehicle is archived.';
         }

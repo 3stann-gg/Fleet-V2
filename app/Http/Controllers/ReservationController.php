@@ -10,11 +10,14 @@ use App\Models\Shipment;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\ReservationMapping;
+use App\Services\Clinical1\StatusOutbox;
 use App\Services\FleetNotificationService;
 use App\Services\ReservationAssignmentEligibilityService;
 use App\Services\ReservationCreationValidator;
 use App\Services\ReservationNumberAllocator;
 use App\Services\ReservationSettings;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -111,6 +114,15 @@ class ReservationController extends Controller
 
             unset($validated['status']);
 
+            $referenceBased = $reservation->clinical1Receipt() !== null;
+            if ($referenceBased) {
+                abort_unless($reservation->status === 'Pending' && config('clinical1.enabled') === true
+                    && config('clinical1.reservation_creation_enabled') === true, 409);
+                $validated = array_intersect_key($validated, array_flip(['vehicle_id', 'driver_id']));
+                $isEmergencyRequest = false;
+                $syncCapabilities = false;
+            }
+
             if ($reservation->isSupplierPickup()) {
                 // The reviewed provider locations and booked slot stay bound to the supplier pickup.
                 $validated = array_intersect_key($validated, array_flip(['vehicle_id', 'driver_id', 'required_capabilities']));
@@ -139,7 +151,7 @@ class ReservationController extends Controller
                 || substr((string) $targetScheduleTime, 0, 5) !== substr((string) $reservation->schedule_time, 0, 5)
                 || $sortedTargetCapabilityIds !== $currentCapabilityIds;
 
-            if ($assignmentChanged) {
+            if ($assignmentChanged || $referenceBased) {
                 $this->validateVehicleAndDriverAvailability(
                     $targetVehicleId,
                     $targetDriverId,
@@ -210,6 +222,10 @@ class ReservationController extends Controller
                 );
             }
 
+            if ($status === 'approved') {
+                app(ReservationMapping::class)->assertApproval($reservation);
+            }
+
             if ($requireNoDispatch && $reservation->dispatch) {
                 throw new \Exception('This reservation already has a dispatch.');
             }
@@ -226,6 +242,7 @@ class ReservationController extends Controller
 
             $oldValues = $this->getReservationAuditValues($reservation);
             $reservation->update(['status' => ucfirst($status)]);
+            app(StatusOutbox::class)->recordApproval($reservation);
 
             return [
                 'reservation' => $reservation,
@@ -243,7 +260,7 @@ class ReservationController extends Controller
 
         $user = $request->user();
 
-        $query = Reservation::with([
+        $query = Reservation::withExists('clinical1Receipts as clinical1_reference_based')->with([
             'vehicle',
             'driver',
             'requester',
@@ -813,6 +830,10 @@ class ReservationController extends Controller
         }
 
         $user = $request->user();
+
+        if ($reservation->clinical1Receipt() !== null) {
+            return $this->updateClinical1Assignment($request, $reservation);
+        }
 
         $reservationSettings =
             $this->getReservationSettings();
@@ -1601,6 +1622,10 @@ class ReservationController extends Controller
                 $vehicle,
                 $driver
             ) {
+                $reservation = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
+                if ($reservation->clinical1Receipt() !== null) {
+                    throw new \RuntimeException('Use manual Clinic 1 assignment for the linked reservation.');
+                }
                 $reservation->update([
                     'vehicle_id' => $vehicle->id,
                     'driver_id' => $driver->id,
@@ -2343,6 +2368,33 @@ class ReservationController extends Controller
             'success' => true,
             'facilities' => $facilities,
         ]);
+    }
+
+    private function updateClinical1Assignment(Request $request, Reservation $reservation): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('reservations.manage_all'), 403);
+        abort_unless(config('clinical1.enabled') === true && config('clinical1.reservation_creation_enabled') === true, 404);
+        $pair = $request->validate([
+            'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
+            'driver_id' => ['required', 'integer', 'exists:drivers,id'],
+        ]);
+
+        try {
+            $result = $this->updateReservationUnderLock($reservation, $pair, false, true, false);
+        } catch (QueryException $exception) {
+            report($exception);
+
+            return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
+        } catch (\RuntimeException $exception) {
+            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
+        } catch (\Exception $exception) {
+            return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
+        }
+
+        $reservation = $result['reservation'];
+        $this->logReservationUpdate($reservation, $result['oldAuditValues'], $result['newAuditValues']);
+
+        return response()->json(['success' => true, 'message' => 'Clinic 1 transport assignment updated.', 'reservation' => $reservation]);
     }
 
     private function syncRequiredCapabilities(Reservation $reservation, array $caps): void
