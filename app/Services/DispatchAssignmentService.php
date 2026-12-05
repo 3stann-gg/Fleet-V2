@@ -11,6 +11,8 @@ class DispatchAssignmentService
 {
     public function __construct(
         private DispatchSuitabilityService $suitabilityService,
+        private ReservationAssignmentEligibilityService $eligibility,
+        private ReservationSettings $settings,
     ) {}
 
     /** @return array{vehicle: Vehicle, driver: Driver} */
@@ -60,6 +62,14 @@ class DispatchAssignmentService
 
             throw new RuntimeException(
                 $reason ?: 'The selected vehicle and driver pair is not suitable for this dispatch.'
+            );
+        }
+
+        if ($reservation->clinical1Receipt() !== null) {
+            $this->eligibility->validateAndLock(
+                $vehicleId, $driverId, $reservation->schedule_date->toDateString(), (string) $reservation->schedule_time,
+                $this->settings->current()['defaultDurationHours'], $reservation->id,
+                $reservation->requiredCapabilities->modelKeys(),
             );
         }
 

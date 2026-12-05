@@ -6,6 +6,7 @@ use App\Models\Reservation;
 use Database\Factories\Clinical1\DispatchReceiptFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 final class DispatchReceipt extends Model
 {
@@ -28,11 +29,14 @@ final class DispatchReceipt extends Model
         return ['needs' => 'array', 'passenger_count' => 'integer'];
     }
 
+    public function reservations(): BelongsToMany
+    {
+        return $this->belongsToMany(Reservation::class, 'clinical1_reservation_links', 'receipt_id', 'reservation_id')
+            ->select(['reservations.id', 'reservations.reservation_number', 'reservations.driver_id', 'reservations.department', 'reservations.status']);
+    }
+
     public function linkedReservation(): ?Reservation
     {
-        return Reservation::query()
-            ->join('clinical1_reservation_links', 'clinical1_reservation_links.reservation_id', '=', 'reservations.id')
-            ->where('clinical1_reservation_links.receipt_id', $this->getKey())
-            ->first(['reservations.id', 'reservations.reservation_number', 'reservations.driver_id', 'reservations.department']);
+        return $this->reservations()->first();
     }
 }

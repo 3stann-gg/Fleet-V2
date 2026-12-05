@@ -90,6 +90,6 @@ it('uses one durable audited link per receipt and per Fleet reservation', functi
 
     config(['clinical1.enabled' => true, 'clinical1.preview_enabled' => true]);
     $this->withoutVite()->actingAs($reviewer)->get(route('reservation.clinical1-transport.show', $first->external_id))
-        ->assertOk()->assertSeeText($first->external_id)->assertSeeText('Scheduling blocked')
+        ->assertOk()->assertSeeText($first->external_id)->assertSeeText('Linked to Fleet')
         ->assertSeeText('Linked Fleet reservation')->assertSeeText('SYN-CL1-FIRST');
 });

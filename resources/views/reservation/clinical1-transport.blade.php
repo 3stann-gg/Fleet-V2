@@ -8,7 +8,7 @@
             <div class="page-header">
                 <div>
                     <h1>Clinical 1 Patient Transport</h1>
-                    <p>Read-only receipts. Follow the existing manual dispatch and emergency escalation procedures.</p>
+                    <p>Review transport requests and follow the existing manual dispatch and emergency escalation procedures.</p>
                 </div>
                 @isset($receipt)
                     <a href="{{ route('reservation.clinical1-transport.index', absolute: false) }}" class="btn-outline text-decoration-none">
@@ -59,7 +59,7 @@
                         </dd>
                         <dt class="col-sm-4">Operational eligibility</dt>
                         <dd class="col-sm-8">
-                            {{ $assessment['blockers'] === [] ? 'Ready for manual review' : 'Scheduling blocked' }}
+                            {{ $linkedReservation ? 'Linked to Fleet' : ($canCreate ? 'Ready for Fleet scheduling review' : 'Scheduling blocked') }}
                             @if($assessment['vehicle_verified'])
                                 <div>A vehicle matches the recorded seating and capability requirements. Confirm availability and assignment separately.</div>
                             @endif
@@ -76,10 +76,60 @@
                         @endif
                         @if($linkedReservationNumber !== null)
                             <dt class="col-sm-4">Linked Fleet reservation</dt>
-                            <dd class="col-sm-8">{{ $linkedReservationNumber }}</dd>
+                            <dd class="col-sm-8">
+                                {{ $linkedReservationNumber }}
+                                <a class="btn-outline btn-sm ms-2"
+                                   href="{{ route('reservation.index', ['view_reservation' => $linkedReservation->id], absolute: false) }}">View Linked Reservation</a>
+                            </dd>
+                            <dt class="col-sm-4">Fleet reservation status</dt>
+                            <dd class="col-sm-8">{{ $linkedReservation->status }}</dd>
+                            @if($fleetTripStatus)
+                                <dt class="col-sm-4">Fleet trip status</dt>
+                                <dd class="col-sm-8">{{ $fleetTripStatus }}</dd>
+                            @endif
                         @endif
+                        <dt class="col-sm-4">Cancellation review</dt>
+                        <dd class="col-sm-8">{{ $cancellationReview }}</dd>
                     </dl>
                 </div>
+                @if(session('status'))
+                    <p class="alert alert-success mt-3" role="status">{{ session('status') }}</p>
+                @endif
+                @if($errors->any())
+                    <ul class="alert alert-danger mt-3 ps-4" role="alert">
+                        @foreach($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                @endif
+                @if($canCreate)
+                    <form class="card p-3 mt-3" method="POST"
+                          action="{{ route('reservation.clinical1-transport.reservation.store', $receipt->external_id, absolute: false) }}">
+                        @csrf
+                        <h2 class="h5">Create Reservation</h2>
+                        <p>Confirm the schedule and priority. Fleet creates a pending reservation without assigning a vehicle or driver.</p>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md">
+                                <label for="clinical1-schedule-date" class="form-label">Schedule date</label>
+                                <input id="clinical1-schedule-date" type="date" name="schedule_date" value="{{ old('schedule_date') }}" class="form-control" required>
+                            </div>
+                            <div class="col-md">
+                                <label for="clinical1-schedule-time" class="form-label">Schedule time ({{ config('app.timezone') }})</label>
+                                <input id="clinical1-schedule-time" type="time" name="schedule_time" value="{{ old('schedule_time') }}" class="form-control" required>
+                            </div>
+                            <div class="col-md">
+                                <label for="clinical1-priority" class="form-label">Fleet priority</label>
+                                <select id="clinical1-priority" name="priority" class="form-select" required>
+                                    <option value="">Choose priority</option>
+                                    @foreach(['urgent' => 'Urgent', 'routine' => 'Routine', 'scheduled' => 'Scheduled'] as $value => $label)
+                                        <option value="{{ $value }}" @selected(old('priority', strtolower($receipt->priority)) === $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        <div><button class="btn-primary" type="submit">Create Reservation</button></div>
+                    </form>
+                @endif
             @else
                 <div class="card">
                     <div class="table-responsive">
@@ -90,7 +140,9 @@
                                     <th scope="col">Priority</th>
                                     <th scope="col">Pickup and destination</th>
                                     <th scope="col">Passengers</th>
+                                    <th scope="col">Requirements</th>
                                     <th scope="col">Receipt status</th>
+                                    <th scope="col">Fleet reservation</th>
                                     <th scope="col">Received</th>
                                     <th scope="col">Details</th>
                                 </tr>
@@ -105,7 +157,22 @@
                                         <td>{{ $item->priority }}</td>
                                         <td>{{ $item->pickup_zone }} &rarr; {{ $item->destination_zone }}</td>
                                         <td>{{ $item->passenger_count }}</td>
+                                        <td>
+                                            @forelse(array_keys(array_filter($item->needs)) as $need)
+                                                <div>{{ str($need)->headline() }}</div>
+                                            @empty
+                                                None reported
+                                            @endforelse
+                                        </td>
                                         <td>{{ $item->status }}</td>
+                                        <td>
+                                            @if($linkedReservations[$item->id])
+                                                {{ $linkedReservations[$item->id]->reservation_number }}
+                                                <div>{{ $linkedReservations[$item->id]->status }}</div>
+                                            @else
+                                                Review details
+                                            @endif
+                                        </td>
                                         <td><time datetime="{{ $item->created_at->toIso8601String() }}">{{ $item->created_at->format('M j, Y g:i A T') }}</time></td>
                                         <td>
                                             <a href="{{ route('reservation.clinical1-transport.show', ['externalId' => $item->external_id], absolute: false) }}"
@@ -113,7 +180,7 @@
                                         </td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="7">No Clinic 1 transport requests received.</td></tr>
+                                    <tr><td colspan="9">No Clinic 1 transport requests received.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

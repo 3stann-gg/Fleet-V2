@@ -279,6 +279,9 @@ Route::middleware([
                 Route::get('/{externalId}', [TransportPreviewController::class, 'show'])
                     ->whereUuid('externalId')
                     ->name('show');
+                Route::post('/{externalId}/reservation', [TransportPreviewController::class, 'store'])
+                    ->whereUuid('externalId')
+                    ->name('reservation.store');
             });
 
         Route::get('/reservation/supplier-pickups', SupplierPickupPreviewController::class)

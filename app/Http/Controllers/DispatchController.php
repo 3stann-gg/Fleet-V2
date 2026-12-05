@@ -11,6 +11,7 @@ use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\StatusOutbox;
 use App\Services\DispatchAssignmentService;
 use App\Services\DispatchRecommendationService;
 use App\Services\DispatchSuitabilityService;
@@ -747,7 +748,7 @@ class DispatchController extends Controller
             'driver.qualifications',
             'requiredCapabilities',
             'routePlan.stops',
-        ])
+        ])->withExists('clinical1Receipts as clinical1_reference_based')
             ->where('status', 'Approved')
             ->whereHas('routePlan', function ($query) {
                 $query->where(
@@ -894,6 +895,9 @@ class DispatchController extends Controller
                     );
                 }
 
+                if ($reservation->clinical1Receipt() !== null) {
+                    abort_unless(config('clinical1.enabled') === true && config('clinical1.reservation_creation_enabled') === true, 409);
+                }
                 $routePlan->setRelation('reservation', $reservation);
                 SupplierPickupBooking::assertRouteReady($reservation, $routePlan);
                 app(InternalRouteEstimateAttestationService::class)->assertReady($routePlan);
@@ -954,6 +958,10 @@ class DispatchController extends Controller
                     throw new \Exception(
                         'No driver is assigned to this reservation.'
                     );
+                }
+
+                if ($reservation->clinical1Receipt() !== null && ! isset($pair)) {
+                    $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
                 }
 
                 $dispatchNumber = $validated['dispatch_number']
@@ -1696,6 +1704,12 @@ class DispatchController extends Controller
                     $newStatus === 'En Route'
                 ) {
                     if ($startingTrip) {
+                        if ($reservation->clinical1Receipt() !== null) {
+                            if ($reservation->status !== 'Scheduled' || ! $reservation->vehicle_id || ! $reservation->driver_id) {
+                                throw new \RuntimeException('A scheduled Clinic 1 reservation with an eligible vehicle and driver is required.');
+                            }
+                            $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
+                        }
                         if ($reservation->isSupplierPickup() && $reservation->status !== 'Scheduled') {
                             throw new \Exception('Only a Scheduled supplier pickup can start a trip.');
                         }
@@ -1786,6 +1800,7 @@ class DispatchController extends Controller
                     $this->setTripResourcesOnEnRoute(
                         $reservation
                     );
+                    app(StatusOutbox::class)->recordTripStart($reservation, $dispatch);
                 }
                 // En Route → Arrived
                 if (
