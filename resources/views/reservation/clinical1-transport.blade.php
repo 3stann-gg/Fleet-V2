@@ -88,8 +88,20 @@
                                 <dd class="col-sm-8">{{ $fleetTripStatus }}</dd>
                             @endif
                         @endif
+                        @if($receipt->pickup_arrived_at || $receipt->boarded_at)
+                            <dt class="col-sm-4">Pickup arrival</dt>
+                            <dd class="col-sm-8">{{ $receipt->pickup_arrived_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
+                            <dt class="col-sm-4">Boarding</dt>
+                            <dd class="col-sm-8">{{ $receipt->boarded_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
+                        @endif
+                        @if($milestonesDispatch)
+                            <dt class="col-sm-4">Dispatch milestones</dt>
+                            <dd class="col-sm-8"><a href="{{ route('dispatch.clinical1.show', $milestonesDispatch, absolute: false) }}">Open pickup and boarding</a></dd>
+                        @endif
                         <dt class="col-sm-4">Cancellation review</dt>
-                        <dd class="col-sm-8">{{ $cancellationReview }}</dd>
+                        <dd class="col-sm-8">
+                            {{ $receipt->cancelled_at ? 'Cancelled' : ($receipt->boarded_at ? 'Unavailable after boarding' : ($receipt->cancellation_requested_at ? 'Pending driver-confirmed stop' : $cancellationReview)) }}
+                        </dd>
                     </dl>
                 </div>
                 @if(session('status'))

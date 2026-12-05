@@ -2,10 +2,11 @@
 
 namespace Tests\MySqlConcurrency\Support;
 
-use App\Http\Controllers\Clinical1\DispatchRequestController;
+use App\Models\Dispatch;
 use App\Models\User;
 use App\Services\Clinical1\CreateReservation;
 use App\Services\Clinical1\ReceiveDispatchRequest;
+use App\Services\Clinical1\TransportLifecycle;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -18,10 +19,17 @@ final class Clinical1ReceiptWorker
         $connectionId = (int) DB::selectOne('SELECT CONNECTION_ID() AS id')->id;
         DatabaseBarrier::arriveAndWait($input['barrier'], $input['participant'], 2);
 
-        if ($input['action'] === 'cancel') {
-            return ['connection_id' => $connectionId, 'status' => app(DispatchRequestController::class)->cancel()->getStatusCode()];
-        }
         try {
+            if ($input['action'] === 'cancel') {
+                $ack = app(TransportLifecycle::class)->cancel($input['external_id'], $input['reference'], $input['reason'] ?? null);
+
+                return ['connection_id' => $connectionId, 'status' => $ack['status'] === 'CANCELLATION_PENDING' ? 202 : 200];
+            }
+            if ($input['action'] === 'board') {
+                app(TransportLifecycle::class)->confirm(Dispatch::findOrFail($input['dispatch_id']), User::findOrFail($input['reviewer_id']), 'boarding');
+
+                return ['connection_id' => $connectionId, 'status' => 200];
+            }
             app(CreateReservation::class)->create($input['external_id'], User::findOrFail($input['reviewer_id']), $input['proposal']);
 
             return ['connection_id' => $connectionId, 'status' => 201];

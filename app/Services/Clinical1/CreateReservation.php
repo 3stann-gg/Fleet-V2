@@ -29,6 +29,7 @@ final class CreateReservation
 
         return DB::transaction(function () use ($externalId, $reviewer, $proposal): Reservation {
             $receipt = DispatchReceipt::query()->where('external_id', $externalId)->lockForUpdate()->firstOrFail();
+            abort_if($receipt->cancelled_at !== null, 409, 'This Clinic 1 receipt was cancelled.');
             abort_if($receipt->linkedReservation() !== null, 409, 'This receipt already has a Fleet reservation.');
 
             $assessment = $this->mapping->assess($receipt, $proposal);

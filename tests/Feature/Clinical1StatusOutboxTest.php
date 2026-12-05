@@ -1,13 +1,14 @@
 <?php
 
 use App\Models\Clinical1\DispatchReceipt;
-use App\Models\Dispatch;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Services\Clinical1\StatusEvent;
 use App\Services\Clinical1\StatusOutbox;
 use App\Services\Clinical1\StatusWebhookClient;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 beforeEach(function (): void {
     $this->receipt = DispatchReceipt::factory()->create();
@@ -21,7 +22,7 @@ beforeEach(function (): void {
         'reviewed_by' => User::factory()->create()->id,
     ]);
     config(['clinical1.enabled' => true, 'clinical1.status_outbox_enabled' => true,
-        'clinical1.status_webhook_enabled' => true, 'clinical1.api_base_url' => 'https://clinic.example.invalid',
+        'clinical1.status_webhook_enabled' => true, 'clinical1.lifecycle_delivery_approved' => true, 'clinical1.api_base_url' => 'https://clinic.example.invalid',
         'clinical1.webhook_api_key' => 'synthetic-key', 'clinical1.webhook_signing_secret' => 'synthetic-signing-secret']);
     Http::preventStrayRequests();
     $this->outbox = app(StatusOutbox::class);
@@ -30,17 +31,22 @@ beforeEach(function (): void {
         $this->reservation->update(['status' => 'Approved']);
         $this->outbox->recordApproval($this->reservation);
     };
-    $this->dispatch = Dispatch::create([
-        'dispatch_number' => 'SYN-OUTBOX-DSP', 'reservation_id' => $this->reservation->id,
-        'dispatch_date' => today()->addDay()->toDateString(), 'departure_time' => '10:00', 'trip_status' => 'Pending',
-    ]);
+    $this->pickup = function (): void {
+        $event = new StatusEvent((string) Str::uuid(), $this->receipt->external_id, 'ACCEPTED', 'DISPATCHED');
+        DB::table('clinical1_status_outbox')->insert([
+            'receipt_id' => $this->receipt->id, 'event_id' => $event->eventId, 'status' => $event->status,
+            'body' => $event->body(), 'available_at' => now(), 'delivered_at' => now(),
+        ]);
+        $this->receipt->forceFill(['pickup_arrived_at' => now()])->save();
+        $this->outbox->recordPickupArrival($this->receipt);
+    };
 });
 
-it('enqueues only real linked approval and trip start and rolls back with the source transition', function (): void {
+it('enqueues real approval and waits for a provider-confirmed dispatched predecessor before recording pickup', function (): void {
     Http::fake();
     $this->outbox->recordApproval($this->reservation);
-    $this->dispatch->update(['trip_status' => 'Assigned']);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
+    $this->receipt->forceFill(['pickup_arrived_at' => now()])->save();
+    $this->outbox->recordPickupArrival($this->receipt);
     $this->assertDatabaseCount('clinical1_status_outbox', 0);
 
     DB::beginTransaction();
@@ -52,12 +58,10 @@ it('enqueues only real linked approval and trip start and rolls back with the so
     $this->reservation->refresh();
     ($this->approve)();
     $this->outbox->recordApproval($this->reservation);
-    $this->dispatch->update(['trip_status' => 'En Route', 'started_at' => now()]);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
-    $this->dispatch->update(['trip_status' => 'Arrived']);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
-    expect(DB::table('clinical1_status_outbox')->orderBy('id')->pluck('status')->all())->toBe(['ACCEPTED', 'DISPATCHED']);
+    expect(DB::table('clinical1_status_outbox')->pluck('status')->all())->toBe(['ACCEPTED']);
+    ($this->pickup)();
+    $this->outbox->recordPickupArrival($this->receipt);
+    expect(DB::table('clinical1_status_outbox')->orderBy('id')->pluck('status')->all())->toBe(['ACCEPTED', 'DISPATCHED', 'ARRIVED']);
     Http::assertNothingSent();
 });
 
@@ -65,11 +69,9 @@ it('keeps delivery disabled until both switches are enabled and retries exact si
     $this->freezeTime();
     Http::fakeSequence()->pushStatus(503)->push([
         'success' => true, 'data' => ['status' => 'ACCEPTED'], 'request_id' => 'synthetic-1',
-    ])->push(['success' => true, 'data' => ['status' => 'DISPATCHED'], 'request_id' => 'synthetic-2']);
+    ])->push(['success' => true, 'data' => ['status' => 'ARRIVED'], 'request_id' => 'synthetic-2']);
     ($this->approve)();
-    $this->dispatch->update(['trip_status' => 'Assigned']);
-    $this->dispatch->update(['trip_status' => 'En Route', 'started_at' => now()]);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
+    ($this->pickup)();
 
     config(['clinical1.status_webhook_enabled' => false]);
     expect($this->outbox->deliverNext($this->client))->toBeFalse();
@@ -90,7 +92,7 @@ it('keeps delivery disabled until both switches are enabled and retries exact si
         $timestamp = $request->header('X-Webhook-Timestamp')[0];
         expect($request->header('X-Webhook-Signature'))->toBe([hash_hmac('sha256', $timestamp.'.'.$request->body(), 'synthetic-signing-secret')]);
     }
-    expect(DB::table('clinical1_status_outbox')->whereNotNull('delivered_at')->count())->toBe(2);
+    expect(DB::table('clinical1_status_outbox')->whereNotNull('delivered_at')->count())->toBe(3);
 });
 
 it('withholds unsupported statuses and rejects stored payloads outside the signed event contract', function (): void {
@@ -101,7 +103,7 @@ it('withholds unsupported statuses and rejects stored payloads outside the signe
     expect($this->outbox->deliverNext($this->client))->toBeTrue()
         ->and(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('reconciliation_required');
     DB::table('clinical1_status_outbox')->where('id', $event->id)->update([
-        'status' => 'ARRIVED', 'failed_at' => null, 'failure_code' => null,
+        'status' => 'DISPATCHED', 'failed_at' => null, 'failure_code' => null,
     ]);
     expect($this->outbox->deliverNext($this->client))->toBeFalse();
     Http::assertNothingSent();
@@ -110,9 +112,7 @@ it('withholds unsupported statuses and rejects stored payloads outside the signe
 it('dead letters permanent or exhausted failures without sending successors', function (bool $retryable): void {
     Http::fake(fn () => Http::response('synthetic private upstream reply', $retryable ? 503 : 409));
     ($this->approve)();
-    $this->dispatch->update(['trip_status' => 'Assigned']);
-    $this->dispatch->update(['trip_status' => 'En Route', 'started_at' => now()]);
-    $this->outbox->recordTripStart($this->reservation, $this->dispatch);
+    ($this->pickup)();
     $attempts = $retryable ? 5 : 1;
     for ($i = 0; $i < $attempts; $i++) {
         expect($this->outbox->deliverNext($this->client))->toBeTrue();
@@ -127,13 +127,13 @@ it('dead letters permanent or exhausted failures without sending successors', fu
     $this->artisan('clinical1:deliver-status --inspect')->expectsOutputToContain($event->event_id)->assertSuccessful();
     $this->artisan('clinical1:deliver-status', ['--reconcile-acknowledged' => $event->event_id])->assertFailed();
     $this->artisan('clinical1:deliver-status', [
-        '--reconcile-acknowledged' => $event->event_id, '--confirmed-status' => 'DISPATCHED', '--evidence-ref' => 'SYN-CHANGE',
+        '--reconcile-acknowledged' => $event->event_id, '--confirmed-status' => 'ARRIVED', '--evidence-ref' => 'SYN-CHANGE',
     ])->assertFailed();
     $this->artisan('clinical1:deliver-status', [
         '--reconcile-acknowledged' => $event->event_id, '--confirmed-status' => 'ACCEPTED', '--evidence-ref' => 'SYN-CHANGE',
     ])->assertSuccessful();
     Http::assertSentCount($attempts);
     expect(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('operator_reconciled');
-    Http::fake(fn () => Http::response(['success' => true, 'data' => ['status' => 'DISPATCHED'], 'request_id' => 'synthetic-reconciled']));
+    Http::fake(fn () => Http::response(['success' => true, 'data' => ['status' => 'ARRIVED'], 'request_id' => 'synthetic-reconciled']));
     expect($this->outbox->deliverNext($this->client))->toBeTrue();
 })->with([true, false]);

@@ -19,14 +19,19 @@ final class DispatchReceipt extends Model
 
     protected $fillable = [
         'external_id', 'idempotency_digest', 'reference_digest', 'payload_digest',
-        'request_ref', 'priority', 'pickup_zone', 'destination_zone', 'needs', 'passenger_count',
+        'request_ref', 'priority', 'pickup_zone', 'destination_zone', 'needs', 'passenger_count', 'location_refs',
     ];
 
-    protected $hidden = ['idempotency_digest', 'reference_digest', 'payload_digest'];
+    protected $hidden = ['idempotency_digest', 'reference_digest', 'payload_digest', 'location_refs', 'cancellation_reason_code'];
 
     protected function casts(): array
     {
-        return ['needs' => 'array', 'passenger_count' => 'integer'];
+        return [
+            'needs' => 'array', 'passenger_count' => 'integer', 'location_refs' => 'array',
+            'pickup_arrived_at' => 'datetime', 'boarded_at' => 'datetime', 'cancelled_at' => 'datetime',
+            'cancellation_requested_at' => 'datetime', 'driver_stop_confirmed_at' => 'datetime',
+            'cancellation_notification_queued' => 'boolean',
+        ];
     }
 
     public function reservations(): BelongsToMany

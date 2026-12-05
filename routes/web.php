@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\ChargingLogController;
+use App\Http\Controllers\Clinical1\TransportMilestoneController;
 use App\Http\Controllers\Clinical1\TransportPreviewController;
 use App\Http\Controllers\CostAnalysisController;
 use App\Http\Controllers\CostBudgetController;
@@ -440,6 +441,12 @@ Route::middleware([
             '/dispatch/{dispatch}/accept',
             [DispatchController::class, 'accept']
         )->name('dispatch.accept');
+
+        Route::get('/dispatch/{dispatch}/clinical1', [TransportMilestoneController::class, 'show'])
+            ->name('dispatch.clinical1.show');
+        Route::post('/dispatch/{dispatch}/clinical1/{milestone}', [TransportMilestoneController::class, 'store'])
+            ->whereIn('milestone', ['pickup-arrival', 'boarding', 'safe-stop'])
+            ->name('dispatch.clinical1.store');
 
         Route::post(
             '/dispatch/{dispatch}/transition',

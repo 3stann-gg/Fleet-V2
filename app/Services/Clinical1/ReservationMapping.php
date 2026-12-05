@@ -58,8 +58,8 @@ final class ReservationMapping
      */
     private function evaluate(DispatchReceipt $receipt, array $proposal): array
     {
-        $pickup = $this->facility($receipt->pickup_zone);
-        $destination = $this->facility($receipt->destination_zone);
+        $pickup = $this->facility($receipt->pickup_zone, $receipt->location_refs['origin'] ?? null);
+        $destination = $this->facility($receipt->destination_zone, $receipt->location_refs['destination'] ?? null);
         $linked = $receipt->linkedReservation();
         $blockers = [
             ...$this->locationBlockers($receipt->pickup_zone, $pickup, 'Pickup'),
@@ -69,12 +69,15 @@ final class ReservationMapping
         $verifiedRoute = $this->routeVerified($receipt, $pickup, $destination);
         if (! $verifiedRoute && in_array($receipt->pickup_zone, self::ON_SITE_ZONES, true)
             && in_array($receipt->destination_zone, self::ON_SITE_ZONES, true)) {
-            $blockers['internal_transfer'] = 'Possible internal transfer. Confirm whether this request needs a Fleet vehicle.';
+            $blockers['internal_transfer'] = 'Possible internal transfer. Fleet only handles external transport.';
+        }
+        if (! $verifiedRoute && ! isset($blockers['internal_transfer']) && $pickup !== null && $destination !== null) {
+            $blockers['external_route'] = 'The request requires a verified directional route between distinct sites.';
         }
         if ($linked !== null) {
             $blockers['linked_reservation'] = 'This receipt already has a Fleet reservation linkage.';
         }
-        if ($receipt->status !== 'REQUESTED') {
+        if ($receipt->cancelled_at !== null || $receipt->status !== 'REQUESTED') {
             $blockers['lifecycle'] = 'Only a REQUESTED receipt is eligible for reservation review.';
         }
         if (config('clinical1.reservation_creation_enabled') !== true) {
@@ -139,7 +142,11 @@ final class ReservationMapping
 
     public static function assertOperationsEnabled(Reservation $reservation): void
     {
-        if ($reservation->clinical1Receipt() !== null
+        $receipt = $reservation->clinical1Receipt();
+        if ($receipt?->cancelled_at !== null || $receipt?->cancellation_requested_at !== null) {
+            throw new RuntimeException('This Clinic 1 transport has a cancellation disposition.');
+        }
+        if ($receipt !== null
             && (config('clinical1.enabled') !== true || config('clinical1.reservation_creation_enabled') !== true)) {
             throw new RuntimeException('Clinic 1 reservation operations are disabled.');
         }
@@ -203,8 +210,8 @@ final class ReservationMapping
         }
         self::assertOperationsEnabled($reservation);
 
-        $pickup = $this->facility($receipt->pickup_zone);
-        $destination = $this->facility($receipt->destination_zone);
+        $pickup = $this->facility($receipt->pickup_zone, $receipt->location_refs['origin'] ?? null);
+        $destination = $this->facility($receipt->destination_zone, $receipt->location_refs['destination'] ?? null);
         if (! $this->routeVerified($receipt, $pickup, $destination)
             || $pickup->id !== (int) $reservation->pickup_hospital_id
             || $destination->id !== (int) $reservation->destination_hospital_id
@@ -226,8 +233,20 @@ final class ReservationMapping
     {
         $routes = config('clinical1.verified_routes');
 
-        return is_array($routes) && ($routes[$receipt->pickup_zone.'>'.$receipt->destination_zone] ?? false) === true
-            && $pickup !== null && $destination !== null && $pickup->id !== $destination->id;
+        $origin = $receipt->location_refs['origin'] ?? null;
+        $end = $receipt->location_refs['destination'] ?? null;
+        $external = ($receipt->pickup_zone === 'OUTSIDE') !== ($receipt->destination_zone === 'OUTSIDE');
+        $locations = config('clinical1.external_locations');
+        $pickupSite = is_array($locations) && is_array($locations[$origin] ?? null) ? ($locations[$origin]['site_ref'] ?? null) : null;
+        $destinationSite = is_array($locations) && is_array($locations[$end] ?? null) ? ($locations[$end]['site_ref'] ?? null) : null;
+
+        return $external && $origin !== null && $end !== null && is_array($routes)
+            && is_string($pickupSite) && filled($pickupSite) && is_string($destinationSite) && filled($destinationSite)
+            && strcasecmp(trim($pickupSite), trim($destinationSite)) !== 0
+            && ($routes[$origin.'>'.$end] ?? false) === true
+            && $pickup !== null && $destination !== null && $pickup->id !== $destination->id
+            && $this->coordinatesAvailable($pickup) && $this->coordinatesAvailable($destination)
+            && ($pickup->latitude !== $destination->latitude || $pickup->longitude !== $destination->longitude);
     }
 
     private function coordinatesAvailable(HospitalFacility $facility): bool
@@ -241,24 +260,37 @@ final class ReservationMapping
         return is_numeric($stored) && number_format((float) $stored, 7, '.', '') === $expected;
     }
 
-    private function facility(string $zone): ?HospitalFacility
+    private function facility(string $zone, ?string $reference): ?HospitalFacility
     {
-        $mappings = config('clinical1.verified_zones');
-        $facilityId = is_array($mappings) ? ($mappings[$zone] ?? null) : null;
-        if (! in_array($zone, self::ON_SITE_ZONES, true) || ! is_int($facilityId) || $facilityId < 1) {
+        $locations = config('clinical1.external_locations');
+        $entry = is_array($locations) ? ($locations[$reference] ?? null) : null;
+        $facilityId = is_array($entry) && ($entry['zone'] ?? null) === $zone ? ($entry['facility_id'] ?? null) : null;
+        if ($zone !== 'OUTSIDE' && $reference === null) {
+            $zones = config('clinical1.verified_zones');
+            $facilityId = is_array($zones) ? ($zones[$zone] ?? null) : null;
+        }
+
+        if (! is_int($facilityId) || $facilityId < 1) {
             return null;
         }
 
         $facility = HospitalFacility::query()->where('status', true)->find($facilityId);
 
-        return filled($facility?->name) && filled($facility?->address) ? $facility : null;
+        if (! filled($facility?->name) || ! filled($facility?->address)) {
+            return null;
+        }
+        if ($zone === 'OUTSIDE' && (! filled($facility->city) || ! filled($facility->province))) {
+            return null;
+        }
+
+        return $facility;
     }
 
     /** @return array<string, string> */
     private function locationBlockers(string $zone, ?HospitalFacility $facility, string $endpoint): array
     {
         $key = strtolower($endpoint);
-        if ($zone === 'OUTSIDE') {
+        if ($zone === 'OUTSIDE' && $facility === null) {
             return [$key => 'Unconfirmed outside location. '.$endpoint.' requires a complete, verified address.'];
         }
         if ($facility === null) {
