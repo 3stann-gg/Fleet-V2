@@ -5,12 +5,14 @@ namespace App\Services\Clinical1;
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
+use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\ReservationCreationValidator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 final class ReservationMapping
 {
@@ -64,9 +66,7 @@ final class ReservationMapping
             ...$this->locationBlockers($receipt->destination_zone, $destination, 'Destination'),
         ];
 
-        $routes = config('clinical1.verified_routes');
-        $verifiedRoute = is_array($routes) && ($routes[$receipt->pickup_zone.'>'.$receipt->destination_zone] ?? false) === true
-            && $pickup !== null && $destination !== null && $pickup->id !== $destination->id;
+        $verifiedRoute = $this->routeVerified($receipt, $pickup, $destination);
         if (! $verifiedRoute && in_array($receipt->pickup_zone, self::ON_SITE_ZONES, true)
             && in_array($receipt->destination_zone, self::ON_SITE_ZONES, true)) {
             $blockers['internal_transfer'] = 'Possible internal transfer. Confirm whether this request needs a Fleet vehicle.';
@@ -135,6 +135,110 @@ final class ReservationMapping
             'linked_reservation' => $linked,
             'validated' => $blockers === [] ? $validation->validated() : [],
         ];
+    }
+
+    public static function assertOperationsEnabled(Reservation $reservation): void
+    {
+        if ($reservation->clinical1Receipt() !== null
+            && (config('clinical1.enabled') !== true || config('clinical1.reservation_creation_enabled') !== true)) {
+            throw new RuntimeException('Clinic 1 reservation operations are disabled.');
+        }
+    }
+
+    public function assertApproval(Reservation $reservation): void
+    {
+        if ($this->routeEndpoints($reservation) !== []
+            && now()->format('Y-m-d H:i') >= $reservation->schedule_date?->toDateString().' '.substr((string) $reservation->schedule_time, 0, 5)) {
+            throw new RuntimeException('The confirmed Clinic 1 departure must still be in the future.');
+        }
+    }
+
+    /** Apply verified endpoints to the ordinary Fleet route plan. */
+    public function bindRoute(Reservation $reservation, array $values): array
+    {
+        $expected = $this->routeEndpoints($reservation);
+        if ($expected === []) {
+            return $values;
+        }
+
+        if (($values['stops'] ?? []) !== []) {
+            throw new RuntimeException('Clinic 1 requires a direct route between the verified facilities.');
+        }
+        foreach (array_diff_key($expected, array_flip(['origin', 'destination'])) as $field => $coordinate) {
+            if (isset($values[$field]) && ! $this->sameCoordinate($values[$field], $coordinate)) {
+                throw new RuntimeException('Clinic 1 route coordinates must match the verified facilities.');
+            }
+        }
+
+        return [...$values, ...$expected];
+    }
+
+    public function assertDispatchRoute(Reservation $reservation, ?RoutePlan $route): void
+    {
+        $expected = $this->routeEndpoints($reservation);
+        if ($expected === []) {
+            return;
+        }
+
+        if ($route === null || $route->status !== 'Ready For Dispatch' || $route->stops()->exists()
+            || (int) $route->reservation_id !== (int) $reservation->id
+            || $route->departure_date?->toDateString() !== $reservation->schedule_date?->toDateString()
+            || substr((string) $route->departure_time, 0, 5) !== substr((string) $reservation->schedule_time, 0, 5)) {
+            throw new RuntimeException('Clinic 1 dispatch requires a ready direct route on the verified reservation schedule.');
+        }
+        foreach ($expected as $field => $value) {
+            if (in_array($field, ['origin', 'destination'], true)
+                ? $route->{$field} !== $value
+                : ! $this->sameCoordinate($route->{$field}, $value)) {
+                throw new RuntimeException('Clinic 1 dispatch route no longer matches the verified facilities.');
+            }
+        }
+    }
+
+    private function routeEndpoints(Reservation $reservation): array
+    {
+        $receipt = $reservation->clinical1Receipt();
+        if ($receipt === null) {
+            return [];
+        }
+        self::assertOperationsEnabled($reservation);
+
+        $pickup = $this->facility($receipt->pickup_zone);
+        $destination = $this->facility($receipt->destination_zone);
+        if (! $this->routeVerified($receipt, $pickup, $destination)
+            || $pickup->id !== (int) $reservation->pickup_hospital_id
+            || $destination->id !== (int) $reservation->destination_hospital_id
+            || ! $this->coordinatesAvailable($pickup) || ! $this->coordinatesAvailable($destination)) {
+            throw new RuntimeException('Clinic 1 requires approved facility IDs and coordinates for this route.');
+        }
+
+        return [
+            'origin' => $pickup->name,
+            'origin_latitude' => $pickup->latitude,
+            'origin_longitude' => $pickup->longitude,
+            'destination' => $destination->name,
+            'destination_latitude' => $destination->latitude,
+            'destination_longitude' => $destination->longitude,
+        ];
+    }
+
+    private function routeVerified(DispatchReceipt $receipt, ?HospitalFacility $pickup, ?HospitalFacility $destination): bool
+    {
+        $routes = config('clinical1.verified_routes');
+
+        return is_array($routes) && ($routes[$receipt->pickup_zone.'>'.$receipt->destination_zone] ?? false) === true
+            && $pickup !== null && $destination !== null && $pickup->id !== $destination->id;
+    }
+
+    private function coordinatesAvailable(HospitalFacility $facility): bool
+    {
+        return is_numeric($facility->latitude) && abs((float) $facility->latitude) <= 90
+            && is_numeric($facility->longitude) && abs((float) $facility->longitude) <= 180;
+    }
+
+    private function sameCoordinate(mixed $stored, string $expected): bool
+    {
+        return is_numeric($stored) && number_format((float) $stored, 7, '.', '') === $expected;
     }
 
     private function facility(string $zone): ?HospitalFacility

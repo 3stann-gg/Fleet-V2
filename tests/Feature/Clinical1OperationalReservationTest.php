@@ -1,11 +1,13 @@
 <?php
 
 use App\Models\Clinical1\DispatchReceipt;
+use App\Models\Dispatch;
 use App\Models\Driver;
 use App\Models\DriverLicenseCode;
 use App\Models\DriverVehicleQualification;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
+use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
@@ -20,8 +22,8 @@ beforeEach(function (): void {
     $this->receipt = DispatchReceipt::factory()->create(['priority' => 'ROUTINE', 'passenger_count' => 2, 'needs' => [
         'stretcher_required' => true, 'oxygen_support' => true, 'wheelchair' => true,
     ]]);
-    $pickup = HospitalFacility::create(['name' => 'Synthetic ER', 'address' => '1 Test Road', 'status' => true]);
-    $destination = HospitalFacility::create(['name' => 'Synthetic Ward', 'address' => '2 Test Road', 'status' => true]);
+    $pickup = HospitalFacility::create(['name' => 'Synthetic ER', 'address' => '1 Test Road', 'latitude' => 10.1, 'longitude' => 120.1, 'status' => true]);
+    $destination = HospitalFacility::create(['name' => 'Synthetic Ward', 'address' => '2 Test Road', 'latitude' => 10.2, 'longitude' => 120.2, 'status' => true]);
     $this->vehicle = Vehicle::create([
         'plate_number' => 'SYN-CL1-OP', 'vehicle_type' => 'Ambulance', 'brand' => 'Synthetic', 'model' => 'Test',
         'year_model' => 2020, 'fuel_type' => 'Diesel', 'capacity' => 4, 'status' => 'Available', 'readiness_status' => 'ready',
@@ -68,6 +70,8 @@ it('creates one pending reservation from verified data and preserves the origina
     $this->assertDatabaseCount('reservations', 1);
     $this->assertDatabaseCount('clinical1_reservation_links', 1);
     $this->assertDatabaseCount('clinical1_status_outbox', 0);
+    expect(DB::table('audit_logs')->where('auditable_id', $reservation->id)->where('action', 'Created')->value('request_path'))
+        ->toBe('reservation/clinical1-transport/{externalId}/reservation');
     $this->assertDatabaseCount('dispatch', 0);
     $this->assertDatabaseCount('trip_logs', 0);
 });
@@ -115,10 +119,52 @@ it('uses the existing assignment and approval routes without exposing or changin
     expect($reservation->fresh()->requiredCapabilities()->count())->toBe(4);
     $this->assertDatabaseCount('clinical1_status_outbox', 0);
     config(['clinical1.status_outbox_enabled' => true]);
+    $reservation->update(['schedule_date' => today()->subDay()->toDateString()]);
+    $this->postJson(route('reservation.approve', $reservation))->assertUnprocessable()
+        ->assertJsonPath('message', 'The confirmed Clinic 1 departure must still be in the future.');
+    $this->assertDatabaseCount('clinical1_status_outbox', 0);
+    $reservation->update(['schedule_date' => $this->proposal['schedule_date']]);
     $this->postJson(route('reservation.approve', $reservation))->assertSuccessful();
     expect($reservation->fresh()->status)->toBe('Approved')
         ->and(DB::table('clinical1_status_outbox')->pluck('status')->all())->toBe(['ACCEPTED']);
     $this->assertDatabaseCount('dispatch', 0);
+});
+
+it('binds Fleet route planning to verified coordinates and blocks starting a linked trip after emergency disable', function (): void {
+    $this->actingAs($this->staff)->postJson($this->url, $this->proposal)->assertRedirect();
+    $reservation = Reservation::sole();
+    $driver = Driver::create([
+        'first_name' => 'Synthetic', 'last_name' => 'Route Driver', 'license_number' => 'SYN-ROUTE-LICENSE',
+        'license_class' => 'Professional', 'clutch_authorization' => 'AT', 'license_expiry' => now()->addYear()->toDateString(),
+        'contact_number' => '09170000000', 'email' => 'route-driver@example.invalid', 'assigned_vehicle_id' => $this->vehicle->id,
+        'status' => 'Available',
+    ]);
+    $reservation->update(['status' => 'Approved', 'vehicle_id' => $this->vehicle->id, 'driver_id' => $driver->id]);
+    $draft = ['reservation_id' => $reservation->id, 'department' => 'Operations'];
+    $this->postJson(route('route-planning.store'), $draft + ['origin_latitude' => 9.1, 'origin_longitude' => 110.1])
+        ->assertUnprocessable();
+    $this->assertDatabaseCount('route_plans', 0);
+    $this->postJson(route('route-planning.store'), $draft)->assertSuccessful();
+    $route = RoutePlan::sole();
+    expect($route->origin_latitude)->toBe('10.1000000')->and($route->destination_longitude)->toBe('120.2000000');
+
+    $route->update(['status' => 'Ready For Dispatch']);
+    $reservation->update(['status' => 'Scheduled']);
+    $dispatch = Dispatch::create([
+        'dispatch_number' => 'SYN-CL1-DSP', 'reservation_id' => $reservation->id,
+        'dispatch_date' => $reservation->schedule_date, 'departure_time' => $reservation->schedule_time,
+        'trip_status' => 'Assigned',
+    ]);
+    config(['clinical1.reservation_creation_enabled' => false]);
+    $start = route('dispatch.transition', $dispatch);
+    $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
+        ->assertJsonPath('message', 'Clinic 1 reservation operations are disabled.');
+    config(['clinical1.reservation_creation_enabled' => true]);
+    $route->update(['destination_latitude' => 11.0]);
+    $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
+        ->assertJsonPath('message', 'Clinic 1 dispatch route no longer matches the verified facilities.');
+    expect($dispatch->fresh()->trip_status)->toBe('Assigned');
+    $this->assertDatabaseCount('clinical1_status_outbox', 0);
 });
 
 it('requires explicit capability evidence and seating on the selected vehicle', function (): void {

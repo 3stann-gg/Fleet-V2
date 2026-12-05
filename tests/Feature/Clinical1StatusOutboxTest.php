@@ -93,6 +93,20 @@ it('keeps delivery disabled until both switches are enabled and retries exact si
     expect(DB::table('clinical1_status_outbox')->whereNotNull('delivered_at')->count())->toBe(2);
 });
 
+it('withholds unsupported statuses and rejects stored payloads outside the signed event contract', function (): void {
+    Http::fake();
+    ($this->approve)();
+    $event = DB::table('clinical1_status_outbox')->first();
+    DB::table('clinical1_status_outbox')->where('id', $event->id)->update(['body' => '{"status":"ACCEPTED"}']);
+    expect($this->outbox->deliverNext($this->client))->toBeTrue()
+        ->and(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('reconciliation_required');
+    DB::table('clinical1_status_outbox')->where('id', $event->id)->update([
+        'status' => 'ARRIVED', 'failed_at' => null, 'failure_code' => null,
+    ]);
+    expect($this->outbox->deliverNext($this->client))->toBeFalse();
+    Http::assertNothingSent();
+});
+
 it('dead letters permanent or exhausted failures without sending successors', function (bool $retryable): void {
     Http::fake(fn () => Http::response('synthetic private upstream reply', $retryable ? 503 : 409));
     ($this->approve)();
@@ -111,7 +125,13 @@ it('dead letters permanent or exhausted failures without sending successors', fu
         ->and($event->failed_at)->not->toBeNull()
         ->and($event->failure_code)->toBe($retryable ? 'attempts_exhausted' : 'reconciliation_required');
     $this->artisan('clinical1:deliver-status --inspect')->expectsOutputToContain($event->event_id)->assertSuccessful();
-    $this->artisan('clinical1:deliver-status', ['--reconcile-acknowledged' => $event->event_id])->assertSuccessful();
+    $this->artisan('clinical1:deliver-status', ['--reconcile-acknowledged' => $event->event_id])->assertFailed();
+    $this->artisan('clinical1:deliver-status', [
+        '--reconcile-acknowledged' => $event->event_id, '--confirmed-status' => 'DISPATCHED', '--evidence-ref' => 'SYN-CHANGE',
+    ])->assertFailed();
+    $this->artisan('clinical1:deliver-status', [
+        '--reconcile-acknowledged' => $event->event_id, '--confirmed-status' => 'ACCEPTED', '--evidence-ref' => 'SYN-CHANGE',
+    ])->assertSuccessful();
     Http::assertSentCount($attempts);
     expect(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('operator_reconciled');
     Http::fake(fn () => Http::response(['success' => true, 'data' => ['status' => 'DISPATCHED'], 'request_id' => 'synthetic-reconciled']));

@@ -9,6 +9,7 @@ use App\Models\Reservation;
 use App\Models\RoutePlan;
 use App\Models\RouteStop;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\ReservationMapping;
 use App\Services\DispatchAssignmentService;
 use App\Services\InternalRouteEstimateAttestationService;
 use App\Services\PlannedRouteProofService;
@@ -471,6 +472,7 @@ class RoutePlanController extends Controller
                     );
 
                 $this->guardPlannedRouteSave($request, $reservation, null, $validated);
+                $validated = app(ReservationMapping::class)->bindRoute($reservation, $validated);
 
                 /*
                 |--------------------------------------------------------------------------
@@ -835,6 +837,7 @@ class RoutePlanController extends Controller
                     }
 
                     $this->guardPlannedRouteSave($request, $reservation, $routePlan, $validated);
+                    $validated = app(ReservationMapping::class)->bindRoute($reservation, $validated);
 
                     if (in_array($routePlan->status, ['Completed', 'Archived'], true)) {
                         throw new \Exception(
@@ -988,6 +991,7 @@ class RoutePlanController extends Controller
                 },
                 function (Connection $connection, RoutePlan $before, RoutePlan $after, array $context): ?AuditLog {
                     if ($after->status === 'Ready For Dispatch') {
+                        app(ReservationMapping::class)->assertDispatchRoute($after->reservation, $after);
                         SupplierPickupBooking::assertRouteReady($after->reservation, $after);
                         $evidence = $this->internalEstimate->assertReady($after);
                         if ($evidence !== null) {
@@ -1157,6 +1161,9 @@ class RoutePlanController extends Controller
                 | Target Reservation Must Be Approved
                 |--------------------------------------------------------------------------
                 */
+                if ($reservation->clinical1Receipt() !== null || $sourceReservation?->clinical1Receipt() !== null) {
+                    throw new \RuntimeException('Create a verified direct route for each Clinic 1 reservation.');
+                }
                 if ($reservation->status !== 'Approved') {
                     throw new \Exception(
                         'Only approved reservations can be used for a duplicated route.'

@@ -74,6 +74,11 @@ final class StatusWebhookClient
             throw new StatusWebhookFailure('Clinical 1 webhook requires a configured HTTPS origin.');
         }
 
-        return rtrim($origin, '/');
+        $origin = rtrim($origin, '/');
+        if (app()->isProduction() && strcasecmp($origin, 'https://patientaccess.djnrmhs.com') !== 0) {
+            throw new StatusWebhookFailure('The Clinic 1 webhook requires the approved production origin.');
+        }
+
+        return $origin;
     }
 }

@@ -20,6 +20,8 @@ final class StatusOutbox
 
     private const MAX_ATTEMPTS = 5;
 
+    private const DELIVERABLE_STATUSES = ['ACCEPTED', 'DISPATCHED'];
+
     public function recordApproval(Reservation $reservation): void
     {
         if ($reservation->status === 'Approved' && ($reservation->getPrevious()['status'] ?? null) === 'Pending') {
@@ -82,6 +84,14 @@ final class StatusOutbox
         }
 
         try {
+            $payload = json_decode($event->body, true, 4);
+            $receipt = DispatchReceipt::query()->find($event->receipt_id, ['external_id']);
+            if (! is_array($payload) || count($payload) !== 3 || $receipt === null
+                || ($payload['event_id'] ?? null) !== $event->event_id || ($payload['external_id'] ?? null) !== $receipt->external_id
+                || ($payload['status'] ?? null) !== $event->status) {
+                throw new StatusWebhookFailure('The saved Clinic 1 event does not match its receipt.');
+            }
+
             $client->deliverPayload($event->body, $event->status);
             $result = ['delivered_at' => now(), 'failure_code' => null];
         } catch (StatusWebhookFailure $failure) {
@@ -96,14 +106,18 @@ final class StatusOutbox
         return true;
     }
 
-    public function reconcileAcknowledged(string $eventId): bool
+    public function reconcileAcknowledged(string $eventId, string $status, string $evidence): bool
     {
-        if (! Str::isUuid($eventId)) {
-            throw ValidationException::withMessages(['event_id' => 'A valid outbox event UUID is required.']);
+        if (config('clinical1.enabled') !== true || config('clinical1.status_outbox_enabled') !== true) {
+            return false;
+        }
+        if (! Str::isUuid($eventId) || ! in_array($status, self::DELIVERABLE_STATUSES, true)
+            || preg_match('/\A[A-Za-z0-9_-]{1,80}\z/', $evidence) !== 1) {
+            throw ValidationException::withMessages(['event' => 'Provide the confirmed event UUID, status, and opaque change record reference.']);
         }
 
-        return DB::transaction(function () use ($eventId): bool {
-            $updated = $this->events()->where('event_id', $eventId)
+        return DB::transaction(function () use ($eventId, $status, $evidence): bool {
+            $updated = $this->events()->where('event_id', $eventId)->where('status', $status)
                 ->whereNotNull('failed_at')->whereNull('delivered_at')->whereNull('claim_token')
                 ->update([
                     'delivered_at' => now(),
@@ -112,7 +126,10 @@ final class StatusOutbox
                 ]);
 
             if ($updated === 1) {
-                AuditLogService::logSystem('Clinic 1', 'Reconciled', "Reconciled Clinic 1 status event {$eventId}.");
+                AuditLogService::logSystem(
+                    'Clinic 1', 'Reconciled', "Reconciled Clinic 1 status event {$eventId}.",
+                    newValues: ['status' => $status, 'change_record' => $evidence],
+                );
             }
 
             return $updated === 1;
@@ -123,7 +140,8 @@ final class StatusOutbox
     {
         return DB::transaction(function (): ?stdClass {
             $now = now();
-            $available = $this->events()->whereNull('delivered_at')->whereNull('failed_at')
+            $available = $this->events()->whereIn('status', self::DELIVERABLE_STATUSES)
+                ->whereNull('delivered_at')->whereNull('failed_at')
                 ->where(fn (Builder $query) => $query->whereNull('leased_until')->orWhere('leased_until', '<=', $now));
             (clone $available)->where('attempts', '>=', self::MAX_ATTEMPTS)->update([
                 'failed_at' => $now,

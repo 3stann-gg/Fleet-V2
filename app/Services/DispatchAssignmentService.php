@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
+use App\Services\Clinical1\ReservationMapping;
 use RuntimeException;
 
 class DispatchAssignmentService
@@ -21,6 +22,8 @@ class DispatchAssignmentService
         int $vehicleId,
         int $driverId,
     ): array {
+        ReservationMapping::assertOperationsEnabled($reservation);
+
         $vehicle = Vehicle::query()
             ->whereNull('archived_at')
             ->lockForUpdate()

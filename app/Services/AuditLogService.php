@@ -49,7 +49,8 @@ class AuditLogService
 
             'request_method' => request()?->method(),
 
-            'request_path' => request()?->path(),
+            'request_path' => request()?->routeIs('reservation.clinical1-transport.reservation.store')
+                ? request()->route()->uri() : request()?->path(),
         ]);
     }
 

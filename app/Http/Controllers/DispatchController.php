@@ -11,6 +11,7 @@ use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\ReservationMapping;
 use App\Services\Clinical1\StatusOutbox;
 use App\Services\DispatchAssignmentService;
 use App\Services\DispatchRecommendationService;
@@ -895,9 +896,7 @@ class DispatchController extends Controller
                     );
                 }
 
-                if ($reservation->clinical1Receipt() !== null) {
-                    abort_unless(config('clinical1.enabled') === true && config('clinical1.reservation_creation_enabled') === true, 409);
-                }
+                app(ReservationMapping::class)->assertDispatchRoute($reservation, $routePlan);
                 $routePlan->setRelation('reservation', $reservation);
                 SupplierPickupBooking::assertRouteReady($reservation, $routePlan);
                 app(InternalRouteEstimateAttestationService::class)->assertReady($routePlan);
@@ -925,6 +924,7 @@ class DispatchController extends Controller
                         || (int) $validated['driver_id'] !== (int) $reservation->driver_id
                     )
                 ) {
+                    app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                     $pair = $assignmentService->validateManualPair(
                         $reservation,
                         (int) $validated['vehicle_id'],
@@ -1131,7 +1131,8 @@ class DispatchController extends Controller
                 $dispatch->setRelation('reservation', $reservation);
                 $this->authorize('accept', $dispatch);
 
-                if (($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) && $reservation->status !== 'Approved') {
+                $clinic1 = $reservation->clinical1Receipt() !== null;
+                if (($clinic1 || $reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) && $reservation->status !== 'Approved') {
                     throw new \Exception('Only an Approved integration reservation can be accepted for dispatch.');
                 }
 
@@ -1170,6 +1171,14 @@ class DispatchController extends Controller
                     throw new \Exception(
                         'This dispatch has a pending reassignment request and cannot be accepted yet.'
                     );
+                }
+
+                if ($clinic1) {
+                    if (! $reservation->vehicle_id || ! $reservation->driver_id) {
+                        throw new \RuntimeException('An eligible Clinic 1 vehicle and driver are required.');
+                    }
+                    app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
+                    app(DispatchAssignmentService::class)->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
                 }
 
                 $oldAuditValues =
@@ -1356,6 +1365,7 @@ class DispatchController extends Controller
                         );
                     }
 
+                    ReservationMapping::assertOperationsEnabled($reservation);
                     $driverId =
                         $request->user()->driverProfile?->id;
 
@@ -1708,6 +1718,7 @@ class DispatchController extends Controller
                             if ($reservation->status !== 'Scheduled' || ! $reservation->vehicle_id || ! $reservation->driver_id) {
                                 throw new \RuntimeException('A scheduled Clinic 1 reservation with an eligible vehicle and driver is required.');
                             }
+                            app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                             $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
                         }
                         if ($reservation->isSupplierPickup() && $reservation->status !== 'Scheduled') {
@@ -1716,7 +1727,7 @@ class DispatchController extends Controller
                         SupplierPickupBooking::assertRouteReady($reservation, $reservation->routePlan);
                         app(InternalRouteEstimateAttestationService::class)
                             ->assertReadyForTripStart($reservation, $reservation->routePlan);
-                        if ($reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
+                        if ($reservation->clinical1Receipt() !== null || $reservation->isSupplierPickup() || Log1ReservationIdentity::requiresInternalRouting($reservation)) {
                             $checklist = $dispatch->preTripChecklist()->first();
                             if ($dispatch->accepted_at === null || $dispatch->accepted_by === null
                                 || (int) $dispatch->accepted_by !== (int) $reservation->driver?->user_id
@@ -2148,6 +2159,7 @@ class DispatchController extends Controller
                 | Reservation → Scheduled
                 |--------------------------------------------------------------------------
                 */
+                app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                 $reservationStatus =
                     $dispatch->trip_status === 'Assigned'
                         ? 'Scheduled'
@@ -2583,6 +2595,7 @@ class DispatchController extends Controller
             }
 
             try {
+                app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                 $assignmentService->validateManualPair(
                     $reservation,
                     $newVehicle->id,

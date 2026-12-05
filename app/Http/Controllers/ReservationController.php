@@ -10,6 +10,7 @@ use App\Models\Shipment;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
+use App\Services\Clinical1\ReservationMapping;
 use App\Services\Clinical1\StatusOutbox;
 use App\Services\FleetNotificationService;
 use App\Services\ReservationAssignmentEligibilityService;
@@ -221,8 +222,8 @@ class ReservationController extends Controller
                 );
             }
 
-            if ($status === 'approved' && $reservation->clinical1Receipt() !== null) {
-                abort_unless(config('clinical1.enabled') === true && config('clinical1.reservation_creation_enabled') === true, 409);
+            if ($status === 'approved') {
+                app(ReservationMapping::class)->assertApproval($reservation);
             }
 
             if ($requireNoDispatch && $reservation->dispatch) {
@@ -1621,6 +1622,10 @@ class ReservationController extends Controller
                 $vehicle,
                 $driver
             ) {
+                $reservation = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
+                if ($reservation->clinical1Receipt() !== null) {
+                    throw new \RuntimeException('Use manual Clinic 1 assignment for the linked reservation.');
+                }
                 $reservation->update([
                     'vehicle_id' => $vehicle->id,
                     'driver_id' => $driver->id,

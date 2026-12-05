@@ -11,7 +11,9 @@ final class DeliverClinical1Status extends Command
 {
     protected $signature = 'clinical1:deliver-status
         {--inspect : List unresolved failed events}
-        {--reconcile-acknowledged= : Mark an event delivered after confirming its event UUID and status with Clinic 1}';
+        {--reconcile-acknowledged= : Mark a failed event delivered after Clinic 1 confirms the acknowledgement}
+        {--confirmed-status= : Status acknowledged by Clinic 1}
+        {--evidence-ref= : Opaque approved change record reference}';
 
     protected $description = 'Process a bounded batch of Clinic 1 status events or inspect failed deliveries';
 
@@ -19,7 +21,14 @@ final class DeliverClinical1Status extends Command
     {
         $reconcile = $this->option('reconcile-acknowledged');
         if (is_string($reconcile)) {
-            if (! $outbox->reconcileAcknowledged($reconcile)) {
+            $status = $this->option('confirmed-status');
+            $evidence = $this->option('evidence-ref');
+            if (! is_string($status) || ! is_string($evidence)) {
+                $this->error('Supply the confirmed status and approved change record reference.');
+
+                return self::FAILURE;
+            }
+            if (! $outbox->reconcileAcknowledged($reconcile, $status, $evidence)) {
                 $this->error('No unresolved failed event matched the confirmed event UUID.');
 
                 return self::FAILURE;
