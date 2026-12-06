@@ -514,3 +514,34 @@
         grid-template-columns: 1fr;
     }
 }
+.finance-expense-panel {
+    margin-block: 1rem;
+}
+
+.finance-expense-panel form,
+.finance-expense-panel details,
+.finance-expense-blockers {
+    margin-block: 0.75rem;
+}
+
+.finance-expense-fields {
+    border: 0;
+    padding: 0;
+    margin: 0 0 0.75rem;
+    min-inline-size: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.75rem;
+}
+
+.finance-expense-fields label {
+    display: grid;
+    gap: 0.25rem;
+    min-inline-size: 0;
+}
+
+.finance-expense-fields :is(input, select, textarea) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0.4rem 0.55rem;
+}

@@ -122,6 +122,10 @@
         <p id="viewFuelNotes"></p>
       </div>
 
+      @if(auth()->user() && app(\App\Policies\FinanceExpensePolicy::class)->assigned(auth()->user(), 'view_status'))
+        <section class="finance-expense-panel" data-finance-expense-url="{{ route('fuel.finance-expense.show', ['fuelLog' => 'FUEL_RECORD_ID']) }}" aria-label="Finance expense" hidden></section>
+      @endif
+
       <div class="fuel-efficiency-methodology fuel-efficiency-methodology--modal" role="note">
         <i class="ph ph-info" aria-hidden="true"></i>
         <div>
