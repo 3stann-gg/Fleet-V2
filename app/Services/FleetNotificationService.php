@@ -367,6 +367,10 @@ class FleetNotificationService
         | dispatch:{dispatch_id}:...
         |--------------------------------------------------------------------------
         */
+        if (preg_match('/\Aclinical1_cancellation:[1-9][0-9]*:driver:([1-9][0-9]*)\z/', $eventKey, $matches) === 1) {
+            return (int) $matches[1] === (int) $user->id;
+        }
+
         if (
             str_starts_with(
                 $eventKey,

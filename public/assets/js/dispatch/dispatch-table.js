@@ -502,6 +502,9 @@ function renderDispatchTable(dispatches) {
                     <!-- Actions -->
                     <td>
                         <div class="action-buttons">
+                            ${dispatch.clinic1_milestones_url
+                                ? '<a class="btn-outline btn-sm" href="' + escapeDispatchHtml(dispatch.clinic1_milestones_url) + '">Clinic 1 milestones</a>'
+                                : ''}
                             <button
                                 type="button"
                                 class="action-btn view-dispatch"

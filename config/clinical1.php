@@ -5,6 +5,10 @@ return [
     'inbound_enabled' => env('CLINICAL1_INBOUND_ENABLED', false),
     'preview_enabled' => env('CLINICAL1_PREVIEW_ENABLED', false),
     'reservation_creation_enabled' => env('CLINICAL1_RESERVATION_CREATION_ENABLED', false),
+    'transport_milestones_enabled' => env('CLINICAL1_TRANSPORT_MILESTONES_ENABLED', false),
+    'cancellation_enabled' => env('CLINICAL1_CANCELLATION_ENABLED', false),
+    'lifecycle_delivery_approved' => env('CLINICAL1_LIFECYCLE_DELIVERY_APPROVED', false),
+    'external_locations' => json_decode((string) env('CLINICAL1_EXTERNAL_LOCATIONS', '{}'), true),
 
     'inbound_keys' => json_decode((string) env('CLINICAL1_INBOUND_KEYS', '{}'), true),
     'inbound_trusted_proxies' => array_filter(array_map('trim', explode(',', (string) env('CLINICAL1_INBOUND_TRUSTED_PROXIES', '')))),

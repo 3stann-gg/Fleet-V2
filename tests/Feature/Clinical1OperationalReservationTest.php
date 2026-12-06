@@ -19,11 +19,12 @@ beforeEach(function (): void {
     $this->seed(VehicleCapabilitySeeder::class);
     config(['clinical1.enabled' => true, 'clinical1.preview_enabled' => true, 'clinical1.reservation_creation_enabled' => true]);
     $this->staff = User::factory()->create(['role' => 'dispatcher', 'status' => 'active']);
-    $this->receipt = DispatchReceipt::factory()->create(['priority' => 'ROUTINE', 'passenger_count' => 2, 'needs' => [
-        'stretcher_required' => true, 'oxygen_support' => true, 'wheelchair' => true,
-    ]]);
+    $this->receipt = DispatchReceipt::factory()->create(['priority' => 'ROUTINE', 'passenger_count' => 2,
+        'destination_zone' => 'OUTSIDE', 'location_refs' => ['origin' => 'er-verified', 'destination' => 'hospital-verified'], 'needs' => [
+            'stretcher_required' => true, 'oxygen_support' => true, 'wheelchair' => true,
+        ]]);
     $pickup = HospitalFacility::create(['name' => 'Synthetic ER', 'address' => '1 Test Road', 'latitude' => 10.1, 'longitude' => 120.1, 'status' => true]);
-    $destination = HospitalFacility::create(['name' => 'Synthetic Ward', 'address' => '2 Test Road', 'latitude' => 10.2, 'longitude' => 120.2, 'status' => true]);
+    $destination = HospitalFacility::create(['name' => 'Synthetic Ward', 'address' => '2 Test Road', 'city' => 'Synthetic City', 'province' => 'Synthetic Province', 'latitude' => 10.2, 'longitude' => 120.2, 'status' => true]);
     $this->vehicle = Vehicle::create([
         'plate_number' => 'SYN-CL1-OP', 'vehicle_type' => 'Ambulance', 'brand' => 'Synthetic', 'model' => 'Test',
         'year_model' => 2020, 'fuel_type' => 'Diesel', 'capacity' => 4, 'status' => 'Available', 'readiness_status' => 'ready',
@@ -32,7 +33,11 @@ beforeEach(function (): void {
     $this->vehicle->capabilities()->sync(VehicleCapability::whereIn('slug', $slugs)->pluck('id'));
     config([
         'clinical1.verified_zones' => ['ER' => $pickup->id, 'WARD' => $destination->id],
-        'clinical1.verified_routes' => ['ER>WARD' => true],
+        'clinical1.external_locations' => [
+            'er-verified' => ['zone' => 'ER', 'facility_id' => $pickup->id, 'site_ref' => 'clinic-campus'],
+            'hospital-verified' => ['zone' => 'OUTSIDE', 'facility_id' => $destination->id, 'site_ref' => 'external-campus'],
+        ],
+        'clinical1.verified_routes' => ['er-verified>hospital-verified' => true],
         'clinical1.verified_vehicles' => [$this->vehicle->id => ['passenger_seats' => 2, 'capabilities' => $slugs]],
     ]);
     $this->proposal = ['schedule_date' => today()->addDay()->toDateString(), 'schedule_time' => '10:00', 'priority' => 'routine'];
@@ -86,9 +91,9 @@ it('blocks incomplete schedules, patient names, unapproved routes, emergency and
         ->assertSessionHasErrors('patient_name')
         ->assertSessionMissing('_old_input.patient_name');
     config(['clinical1.verified_routes' => []]);
-    $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors('internal_transfer');
+    $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors('external_route');
 
-    $this->receipt->update(['destination_zone' => 'OUTSIDE', 'priority' => 'EMERGENCY']);
+    $this->receipt->update(['location_refs' => null, 'priority' => 'EMERGENCY']);
     $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors(['destination', 'emergency']);
     $this->assertDatabaseCount('reservations', 0);
 });
@@ -155,16 +160,40 @@ it('binds Fleet route planning to verified coordinates and blocks starting a lin
         'dispatch_date' => $reservation->schedule_date, 'departure_time' => $reservation->schedule_time,
         'trip_status' => 'Assigned',
     ]);
-    config(['clinical1.reservation_creation_enabled' => false]);
+    config(['clinical1.reservation_creation_enabled' => false, 'clinical1.transport_milestones_enabled' => true]);
     $start = route('dispatch.transition', $dispatch);
     $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
         ->assertJsonPath('message', 'Clinic 1 reservation operations are disabled.');
-    config(['clinical1.reservation_creation_enabled' => true]);
+    config(['clinical1.reservation_creation_enabled' => true, 'clinical1.transport_milestones_enabled' => true]);
     $route->update(['destination_latitude' => 11.0]);
     $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
         ->assertJsonPath('message', 'Clinic 1 dispatch route no longer matches the verified facilities.');
     expect($dispatch->fresh()->trip_status)->toBe('Assigned');
     $this->assertDatabaseCount('clinical1_status_outbox', 0);
+});
+
+it('blocks campus-only and same-site routes even if their directional pair is configured', function (): void {
+    $this->actingAs($this->staff);
+    $locations = config('clinical1.external_locations');
+    $locations['hospital-verified']['site_ref'] = 'clinic-campus';
+    config(['clinical1.external_locations' => $locations]);
+    $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors('external_route');
+
+    $locations['hospital-verified']['zone'] = 'WARD';
+    $this->receipt->update(['destination_zone' => 'WARD']);
+    config(['clinical1.external_locations' => $locations]);
+    $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors('internal_transfer');
+    $this->assertDatabaseCount('reservations', 0);
+
+    $locations['hospital-verified']['zone'] = 'OUTSIDE';
+    $locations['hospital-verified']['site_ref'] = 'external-campus';
+    $this->receipt->update(['pickup_zone' => 'OUTSIDE', 'destination_zone' => 'ER',
+        'location_refs' => ['origin' => 'hospital-verified', 'destination' => 'er-verified']]);
+    config(['clinical1.external_locations' => $locations]);
+    $this->postJson($this->url, $this->proposal)->assertUnprocessable()->assertJsonValidationErrors('external_route');
+    config(['clinical1.verified_routes' => ['hospital-verified>er-verified' => true]]);
+    $this->postJson($this->url, $this->proposal)->assertRedirect();
+    expect(Reservation::sole()->destination)->toBe('Synthetic ER');
 });
 
 it('requires explicit capability evidence and seating on the selected vehicle', function (): void {

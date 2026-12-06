@@ -12,7 +12,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\Clinical1\ReservationMapping;
-use App\Services\Clinical1\StatusOutbox;
+use App\Services\Clinical1\TransportLifecycle;
 use App\Services\DispatchAssignmentService;
 use App\Services\DispatchRecommendationService;
 use App\Services\DispatchSuitabilityService;
@@ -262,10 +262,21 @@ class DispatchController extends Controller
                     });
             });
         }
+        $query->with(['reservation.clinical1Receipts' => function ($query): void {
+            if (! TransportLifecycle::milestonesEnabled()) {
+                $query->whereNotNull('cancellation_requested_at')->whereNull('cancelled_at');
+            }
+        }]);
         $dispatches = $query
             ->orderBy('id', 'asc')
             ->get()
-            ->each(fn (Dispatch $dispatch) => $this->attachEnergyAdvisory($dispatch))
+            ->each(function (Dispatch $dispatch): void {
+                $this->attachEnergyAdvisory($dispatch);
+                $receipt = $dispatch->reservation?->clinical1Receipt();
+                if ($receipt !== null && (TransportLifecycle::milestonesEnabled() || $receipt->awaitingSafeStop())) {
+                    $dispatch->setAttribute('clinic1_milestones_url', route('dispatch.clinical1.show', $dispatch, absolute: false));
+                }
+            })
             ->sortBy(function (Dispatch $dispatch): array {
                 $statusRank = match ($dispatch->trip_status) {
                     'En Route', 'Arrived', 'Assigned' => 1,
@@ -1632,6 +1643,15 @@ class DispatchController extends Controller
                     ? $validated['trip_status']
                     : $currentStatus;
 
+                if ($isLifecycleTransition && ($clinic1Receipt = $reservation->clinical1Receipt()) !== null) {
+                    if ($newStatus === 'Cancelled') {
+                        throw new \RuntimeException('Linked Clinic 1 cancellation requires the approved transport workflow.');
+                    }
+                    if (in_array($newStatus, ['Arrived', 'Completed'], true) && $clinic1Receipt->boarded_at === null) {
+                        throw new \RuntimeException('Confirm Clinic 1 boarding before reporting destination arrival or completion.');
+                    }
+                }
+
                 if ($isLifecycleTransition && $isDriver) {
                     $driverTransitions = [
                         'Assigned' => 'En Route',
@@ -1715,6 +1735,9 @@ class DispatchController extends Controller
                 ) {
                     if ($startingTrip) {
                         if ($reservation->clinical1Receipt() !== null) {
+                            if (! TransportLifecycle::milestonesEnabled()) {
+                                throw new \RuntimeException('Clinic 1 pickup and boarding operations are disabled.');
+                            }
                             if ($reservation->status !== 'Scheduled' || ! $reservation->vehicle_id || ! $reservation->driver_id) {
                                 throw new \RuntimeException('A scheduled Clinic 1 reservation with an eligible vehicle and driver is required.');
                             }
@@ -1811,7 +1834,6 @@ class DispatchController extends Controller
                     $this->setTripResourcesOnEnRoute(
                         $reservation
                     );
-                    app(StatusOutbox::class)->recordTripStart($reservation, $dispatch);
                 }
                 // En Route → Arrived
                 if (

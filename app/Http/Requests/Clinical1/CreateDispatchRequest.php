@@ -11,7 +11,7 @@ final class CreateDispatchRequest extends FormRequest
 {
     private const ZONES = ['ER', 'WARD', 'MAIN_ENTRANCE', 'OUTSIDE'];
 
-    private const PAYLOAD_FIELDS = ['request_ref', 'priority', 'pickup_zone', 'destination_zone', 'needs', 'passenger_count'];
+    private const PAYLOAD_FIELDS = ['request_ref', 'priority', 'pickup_zone', 'destination_zone', 'needs', 'passenger_count', 'location_refs'];
 
     public function validationData(): array
     {
@@ -36,6 +36,13 @@ final class CreateDispatchRequest extends FormRequest
             $this->invalidPayload();
         }
 
+        if (property_exists($payload, 'location_refs')) {
+            if (! $payload->location_refs instanceof stdClass) {
+                $this->invalidPayload();
+            }
+            $payload->location_refs = (array) $payload->location_refs;
+        }
+
         $keys = $this->headers->all('Idempotency-Key');
 
         return [...(array) $payload, 'needs' => (array) $needs, 'idempotency_key' => count($keys) === 1 ? $keys[0] : null];
@@ -52,6 +59,9 @@ final class CreateDispatchRequest extends FormRequest
             'needs.stretcher_required' => ['sometimes', 'required', 'boolean:strict'],
             'needs.oxygen_support' => ['sometimes', 'required', 'boolean:strict'],
             'needs.wheelchair' => ['sometimes', 'required', 'boolean:strict'],
+            'location_refs' => ['sometimes', 'required', 'array:origin,destination'],
+            'location_refs.origin' => ['required_with:location_refs', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/'],
+            'location_refs.destination' => ['required_with:location_refs', 'string', 'different:location_refs.origin', 'regex:/\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/'],
             'passenger_count' => ['required', 'integer:strict', 'between:1,20'],
             'idempotency_key' => ['required', 'string', 'regex:/\A[A-Za-z0-9._:-]{1,191}\z/'],
         ];
@@ -62,6 +72,9 @@ final class CreateDispatchRequest extends FormRequest
     {
         $payload = $this->safe()->only(self::PAYLOAD_FIELDS);
         ksort($payload['needs']);
+        if (isset($payload['location_refs'])) {
+            ksort($payload['location_refs']);
+        }
         ksort($payload);
 
         return $payload;
