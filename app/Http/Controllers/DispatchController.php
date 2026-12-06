@@ -262,15 +262,18 @@ class DispatchController extends Controller
                     });
             });
         }
-        if (TransportLifecycle::milestonesEnabled()) {
-            $query->with('reservation.clinical1Receipts');
-        }
+        $query->with(['reservation.clinical1Receipts' => function ($query): void {
+            if (! TransportLifecycle::milestonesEnabled()) {
+                $query->whereNotNull('cancellation_requested_at')->whereNull('cancelled_at');
+            }
+        }]);
         $dispatches = $query
             ->orderBy('id', 'asc')
             ->get()
             ->each(function (Dispatch $dispatch): void {
                 $this->attachEnergyAdvisory($dispatch);
-                if (TransportLifecycle::milestonesEnabled() && $dispatch->reservation?->clinical1Receipt() !== null) {
+                $receipt = $dispatch->reservation?->clinical1Receipt();
+                if ($receipt !== null && (TransportLifecycle::milestonesEnabled() || $receipt->awaitingSafeStop())) {
                     $dispatch->setAttribute('clinic1_milestones_url', route('dispatch.clinical1.show', $dispatch, absolute: false));
                 }
             })

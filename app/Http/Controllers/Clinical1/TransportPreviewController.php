@@ -49,7 +49,7 @@ final class TransportPreviewController extends Controller
             'linkedReservationNumber' => $linked?->reservation_number,
             'linkedReservation' => $linked,
             'fleetTripStatus' => $linked?->dispatch?->trip_status,
-            'milestonesDispatch' => TransportLifecycle::milestonesEnabled() && $linked?->dispatch && Gate::allows('view', $linked->dispatch)
+            'milestonesDispatch' => (TransportLifecycle::milestonesEnabled() || $receipt->awaitingSafeStop()) && $linked?->dispatch && Gate::allows('view', $linked->dispatch)
                 ? $linked->dispatch : null,
             'cancellationReview' => match ($linked?->dispatch?->trip_status) {
                 'Completed' => 'Retain the completed trip and reconcile the provider record manually.',

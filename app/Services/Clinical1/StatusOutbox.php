@@ -6,6 +6,7 @@ use App\Exceptions\Clinical1\StatusWebhookFailure;
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\Reservation;
 use App\Services\AuditLogService;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -48,8 +49,8 @@ final class StatusOutbox
     public function cancellationNeedsReconciliation(DispatchReceipt $receipt): bool
     {
         $events = $this->events()->where('receipt_id', $receipt->id)->where(function (Builder $query): void {
-            $query->where(fn (Builder $event) => $event->where('status', 'ARRIVED')->whereNotNull('delivered_at'))
-                ->orWhere('leased_until', '>', now());
+            $query->whereNotNull('claim_token')->orWhere(fn (Builder $event) => $event->where('status', 'ARRIVED')
+                ->where(fn (Builder $arrival) => $arrival->where('attempts', '>', 0)->orWhereNotNull('delivered_at')));
         });
 
         return $events->lockForUpdate()->first(['id']) !== null;
@@ -124,6 +125,11 @@ final class StatusOutbox
                 throw new StatusWebhookFailure('The saved Clinic 1 event does not match its receipt.');
             }
 
+            if (! $this->events()->where('id', $event->id)->where('claim_token', $event->claim_token)
+                ->where('leased_until', '>', now())->exists()) {
+                return true;
+            }
+
             $client->deliverPayload($event->body, $event->status);
             $result = ['delivered_at' => now(), 'failure_code' => null];
         } catch (StatusWebhookFailure $failure) {
@@ -148,10 +154,20 @@ final class StatusOutbox
             throw ValidationException::withMessages(['event' => 'Provide the confirmed event UUID, status, and opaque change record reference.']);
         }
 
-        return DB::transaction(function () use ($eventId, $status, $evidence): bool {
+        $event = $this->events()->where('event_id', $eventId)->where('status', $status)->first(['receipt_id']);
+        if ($event === null) {
+            return false;
+        }
+
+        return DB::transaction(function () use ($event, $eventId, $status, $evidence): bool {
+            $receipt = DispatchReceipt::query()->lockForUpdate()->find($event->receipt_id);
+            if ($receipt === null || $receipt->cancelled_at !== null || $receipt->awaitingSafeStop()) {
+                return false;
+            }
+
             $updated = $this->events()->where('event_id', $eventId)->where('status', $status)
                 ->whereNotNull('failed_at')->whereNull('delivered_at')->whereNull('claim_token')
-                ->update([
+                ->where('failure_code', '!=', 'superseded_by_cancellation')->update([
                     'delivered_at' => now(),
                     'failure_code' => 'operator_reconciled',
                     'updated_at' => now(),
@@ -170,45 +186,70 @@ final class StatusOutbox
 
     private function claim(): ?stdClass
     {
-        return DB::transaction(function (): ?stdClass {
-            $now = now();
-            $available = $this->events()->whereIn('status', self::DELIVERABLE_STATUSES)
-                ->whereNull('delivered_at')->whereNull('failed_at')
-                ->where(fn (Builder $query) => $query->whereNull('leased_until')->orWhere('leased_until', '<=', $now));
-            (clone $available)->where('attempts', '>=', self::MAX_ATTEMPTS)->update([
-                'failed_at' => $now,
-                'failure_code' => 'unconfirmed_delivery',
-                'claim_token' => null,
-                'leased_until' => null,
-                'updated_at' => $now,
-            ]);
-
-            $event = $available->where('available_at', '<=', $now)
-                ->whereExists(function (Builder $query): void {
-                    $query->selectRaw('1')->from('clinical1_dispatch_receipts as receipt')
-                        ->whereColumn('receipt.id', 'clinical1_status_outbox.receipt_id')
-                        ->whereNull('receipt.cancelled_at')->whereNull('receipt.cancellation_requested_at');
-                })->whereNotExists(function (Builder $query): void {
-                    $query->selectRaw('1')->from('clinical1_status_outbox as predecessor')
-                        ->whereColumn('predecessor.receipt_id', 'clinical1_status_outbox.receipt_id')
-                        ->whereColumn('predecessor.id', '<', 'clinical1_status_outbox.id')
-                        ->whereNull('predecessor.delivered_at');
-                })->orderBy('id')->lockForUpdate()->first();
-            if ($event === null) {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $candidate = $this->availableEvents(now())->whereExists(function (Builder $query): void {
+                $query->selectRaw('1')->from('clinical1_dispatch_receipts as receipt')
+                    ->whereColumn('receipt.id', 'clinical1_status_outbox.receipt_id')
+                    ->whereNull('receipt.cancelled_at')->whereNull('receipt.cancellation_requested_at');
+            })->whereNotExists(function (Builder $query): void {
+                $query->selectRaw('1')->from('clinical1_status_outbox as predecessor')
+                    ->whereColumn('predecessor.receipt_id', 'clinical1_status_outbox.receipt_id')
+                    ->whereColumn('predecessor.id', '<', 'clinical1_status_outbox.id')
+                    ->whereNull('predecessor.delivered_at');
+            })->orderBy('id')->first(['id', 'receipt_id']);
+            if ($candidate === null) {
                 return null;
             }
 
-            $event->claim_token = (string) Str::uuid();
-            $event->attempts++;
+            $event = DB::transaction(fn (): ?stdClass => $this->claimForReceipt($candidate), 3);
+            if ($event !== null) {
+                return $event;
+            }
+        }
+
+        return null;
+    }
+
+    private function claimForReceipt(stdClass $candidate): ?stdClass
+    {
+        $receipt = DispatchReceipt::query()->lockForUpdate()->find($candidate->receipt_id);
+        if ($receipt === null || $receipt->cancelled_at !== null || $receipt->awaitingSafeStop()) {
+            return null;
+        }
+
+        $now = now();
+        $event = $this->availableEvents($now)->where('id', $candidate->id)->where('receipt_id', $receipt->id)
+            ->lockForUpdate()->first();
+        if ($event === null || $this->events()->where('receipt_id', $receipt->id)->where('id', '<', $event->id)
+            ->whereNull('delivered_at')->lockForUpdate()->first(['id']) !== null) {
+            return null;
+        }
+        if ($event->attempts >= self::MAX_ATTEMPTS) {
             $this->events()->where('id', $event->id)->update([
-                'claim_token' => $event->claim_token,
-                'attempts' => $event->attempts,
-                'leased_until' => $now->copy()->addMinute(),
-                'updated_at' => $now,
+                'failed_at' => $now, 'failure_code' => 'unconfirmed_delivery',
+                'claim_token' => null, 'leased_until' => null, 'updated_at' => $now,
             ]);
 
-            return $event;
-        }, 3);
+            return null;
+        }
+
+        $event->claim_token = (string) Str::uuid();
+        $event->attempts++;
+        $this->events()->where('id', $event->id)->update([
+            'claim_token' => $event->claim_token,
+            'attempts' => $event->attempts,
+            'leased_until' => $now->copy()->addMinute(),
+            'updated_at' => $now,
+        ]);
+
+        return $event;
+    }
+
+    private function availableEvents(CarbonInterface $now): Builder
+    {
+        return $this->events()->whereIn('status', self::DELIVERABLE_STATUSES)
+            ->whereNull('delivered_at')->whereNull('failed_at')->where('available_at', '<=', $now)
+            ->where(fn (Builder $query) => $query->whereNull('leased_until')->orWhere('leased_until', '<=', $now));
     }
 
     private function events(): Builder

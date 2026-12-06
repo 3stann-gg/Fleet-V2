@@ -3,6 +3,8 @@
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\Dispatch;
 use App\Models\Driver;
+use App\Models\DriverLicenseCode;
+use App\Models\DriverVehicleQualification;
 use App\Models\HospitalFacility;
 use App\Models\Reservation;
 use App\Models\User;
@@ -141,42 +143,57 @@ it('serializes duplicate manual creation and provider cancellation against reser
     }
 })->with(['create', 'cancel']);
 
-it('serializes driver boarding with provider cancellation on separate MySQL connections', function (): void {
+it('serializes boarding and assignment independently against provider cancellation on MySQL', function (string $operation): void {
+    $boarding = $operation === 'board';
     $driverUser = User::factory()->create(['role' => 'driver', 'status' => 'active']);
     $staff = User::factory()->create(['role' => 'dispatcher', 'status' => 'active']);
     $vehicle = Vehicle::create([
         'plate_number' => 'RACE-'.Str::random(8), 'vehicle_type' => 'Service Vehicle', 'brand' => 'Synthetic', 'model' => 'Fixture',
-        'year_model' => 2022, 'fuel_type' => 'Diesel', 'capacity' => 4, 'status' => 'On Trip', 'readiness_status' => 'in_use',
+        'year_model' => 2022, 'fuel_type' => 'Diesel', 'capacity' => 4, 'status' => $boarding ? 'On Trip' : 'Available',
+        'readiness_status' => $boarding ? 'in_use' : 'ready', 'lto_vehicle_category' => 'M1', 'transmission_type' => 'automatic',
     ]);
     $driver = Driver::create([
         'first_name' => 'Synthetic', 'last_name' => 'Race', 'license_number' => 'CL1-'.Str::random(8), 'license_class' => 'Professional',
         'contact_number' => '09170000000', 'email' => Str::random(8).'@example.invalid',
-        'assigned_vehicle_id' => $vehicle->id, 'user_id' => $driverUser->id, 'status' => 'On Duty',
+        'assigned_vehicle_id' => $vehicle->id, 'user_id' => $driverUser->id,
+        'status' => $boarding ? 'On Duty' : 'Available', 'clutch_authorization' => 'AT', 'license_expiry' => now()->addYear()->toDateString(),
     ]);
-    $receipt = DispatchReceipt::factory()->create();
-    $receipt->forceFill(['pickup_arrived_at' => now()])->save();
+    (new VehicleCapabilitySeeder)->run();
+    $vehicle->capabilities()->attach(VehicleCapability::where('slug', 'patient_transport')->value('id'));
+    DriverLicenseCode::create(['driver_id' => $driver->id, 'code' => 'B']);
+    DriverVehicleQualification::create(['driver_id' => $driver->id, 'vehicle_type' => $vehicle->vehicle_type]);
+    $receipt = DispatchReceipt::factory()->create(['needs' => []]);
+    if ($boarding) {
+        $receipt->forceFill(['pickup_arrived_at' => now()])->save();
+    }
     $reservation = Reservation::create([
-        'reservation_number' => 'SYN-CL1-'.Str::random(8), 'request_type' => 'patient_transfer', 'status' => 'Scheduled',
+        'reservation_number' => 'SYN-CL1-'.Str::random(8), 'request_type' => 'patient_transfer', 'status' => $boarding ? 'Scheduled' : 'Pending',
         'pickup_location' => 'A', 'destination' => 'B', 'priority' => 'routine',
         'schedule_date' => today()->toDateString(), 'schedule_time' => '10:00',
-        'vehicle_id' => $vehicle->id, 'driver_id' => $driver->id,
+        'vehicle_id' => $boarding ? $vehicle->id : null, 'driver_id' => $boarding ? $driver->id : null,
     ]);
     DB::table('clinical1_reservation_links')->insert([
         'receipt_id' => $receipt->id, 'reservation_id' => $reservation->id, 'reviewed_by' => $staff->id,
     ]);
-    $dispatch = Dispatch::create([
+    $dispatch = $boarding ? Dispatch::create([
         'dispatch_number' => 'SYN-CL1-'.Str::random(8), 'reservation_id' => $reservation->id,
         'dispatch_date' => today()->toDateString(), 'departure_time' => '10:00',
         'trip_status' => 'En Route', 'accepted_at' => now(), 'accepted_by' => $driverUser->id, 'started_at' => now(),
-    ]);
+    ]) : null;
     $barrier = 'clinic1-board-'.Str::uuid();
     DatabaseBarrier::reset($barrier);
     $processes = [];
-    foreach (['board', 'cancel'] as $action) {
+    foreach ([$operation, 'cancel'] as $action) {
         $processes[$action] = HarnessEnvironment::workerCommand(base_path(), 'clinical1-operate', [
             'barrier' => $barrier, 'participant' => $action, 'action' => $action,
-            'configuration' => ['clinical1.enabled' => true, 'clinical1.cancellation_enabled' => true, 'clinical1.transport_milestones_enabled' => true],
-            'reviewer_id' => $driverUser->id, 'dispatch_id' => $dispatch->id, 'external_id' => $receipt->external_id,
+            'configuration' => [
+                'clinical1.enabled' => true, 'clinical1.cancellation_enabled' => true, 'clinical1.transport_milestones_enabled' => true,
+                'clinical1.reservation_creation_enabled' => true,
+                'clinical1.verified_vehicles' => [$vehicle->id => ['passenger_seats' => 4, 'capabilities' => ['patient_transport']]],
+            ],
+            'reviewer_id' => $boarding ? $driverUser->id : $staff->id, 'dispatch_id' => $dispatch?->id,
+            'reservation_id' => $reservation->id, 'pair' => ['vehicle_id' => $vehicle->id, 'driver_id' => $driver->id],
+            'external_id' => $receipt->external_id,
             'reference' => $receipt->request_ref, 'reason' => 'REQUEST_WITHDRAWN',
         ]);
     }
@@ -184,10 +201,21 @@ it('serializes driver boarding with provider cancellation on separate MySQL conn
         ->map(fn (array $process): array => json_decode($process['output'], true, flags: JSON_THROW_ON_ERROR));
     $codes = $results->pluck('status')->sort()->values()->all();
     $receipt->refresh();
-    expect($codes)->toBeIn([[200, 409], [202, 409]])
-        ->and($results->pluck('connection_id')->unique()->count())->toBe(2)
-        ->and($receipt->boarded_at !== null)->toBe(in_array(200, $codes, true))
-        ->and($receipt->cancellation_requested_at !== null)->toBe(in_array(202, $codes, true))
-        ->and($receipt->cancelled_at)->toBeNull()
-        ->and($vehicle->fresh()->status)->toBe('On Trip');
-});
+    expect($results->pluck('connection_id')->unique()->count())->toBe(2);
+    if ($boarding) {
+        expect($codes)->toBeIn([[200, 409], [202, 409]])
+            ->and($receipt->boarded_at !== null)->toBe(in_array(200, $codes, true))
+            ->and($receipt->cancellation_requested_at !== null)->toBe(in_array(202, $codes, true))
+            ->and($receipt->cancelled_at)->toBeNull()
+            ->and($vehicle->fresh()->status)->toBe('On Trip');
+
+        return;
+    }
+
+    $reservation->refresh();
+    expect($codes)->toBeIn([[200, 200], [200, 422]])
+        ->and($receipt->cancelled_at)->not->toBeNull()
+        ->and($reservation->status)->toBe('Cancelled')
+        ->and($reservation->vehicle_id)->toBeNull()
+        ->and($reservation->driver_id)->toBeNull();
+})->with(['board', 'assign']);

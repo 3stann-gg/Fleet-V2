@@ -34,6 +34,11 @@ final class DispatchReceipt extends Model
         ];
     }
 
+    public function awaitingSafeStop(): bool
+    {
+        return $this->cancellation_requested_at !== null && $this->cancelled_at === null;
+    }
+
     public function reservations(): BelongsToMany
     {
         return $this->belongsToMany(Reservation::class, 'clinical1_reservation_links', 'receipt_id', 'reservation_id')

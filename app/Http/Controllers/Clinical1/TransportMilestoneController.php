@@ -14,10 +14,9 @@ final class TransportMilestoneController extends Controller
 {
     public function show(Dispatch $dispatch): Response
     {
-        abort_unless(TransportLifecycle::milestonesEnabled(), 404);
         Gate::authorize('view', $dispatch);
         $receipt = $dispatch->reservation?->clinical1Receipt();
-        abort_if($receipt === null, 404);
+        abort_unless($receipt !== null && (TransportLifecycle::milestonesEnabled() || $receipt->awaitingSafeStop()), 404);
         $canConfirm = auth()->user()?->status === 'active' && Gate::allows('update', $dispatch)
             && $dispatch->archived_at === null && $dispatch->trip_status === 'En Route';
 

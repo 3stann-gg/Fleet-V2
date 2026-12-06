@@ -26,7 +26,7 @@ final class TransportLifecycle
 
     public function confirm(Dispatch $dispatch, User $actor, string $milestone): void
     {
-        abort_unless(self::milestonesEnabled(), 404);
+        abort_unless(self::milestonesEnabled() || $milestone === 'safe-stop', 404);
         abort_unless($actor->status === 'active', 403);
 
         DB::transaction(function () use ($dispatch, $actor, $milestone): void {
@@ -47,7 +47,7 @@ final class TransportLifecycle
 
             if ($milestone === 'safe-stop') {
                 abort_unless($actor->hasRole('driver') && (int) $dispatch->accepted_by === (int) $actor->id
-                    && $receipt->cancellation_requested_at !== null && $receipt->boarded_at === null, 409,
+                    && $receipt->awaitingSafeStop() && $receipt->boarded_at === null, 409,
                     'Only the assigned driver can confirm a safe stop for a pending pre-boarding cancellation.');
                 $receipt->driver_stop_confirmed_at = now();
                 $receipt->save();
@@ -121,7 +121,7 @@ final class TransportLifecycle
             'Cancellation is unavailable after boarding or completion.');
         abort_if($reservation?->archived_at !== null || $dispatch?->archived_at !== null, 409,
             'Archived transports require manual review.');
-        abort_if($dispatch?->trip_status === 'En Route' && ! self::milestonesEnabled(), 409,
+        abort_if($dispatch?->trip_status === 'En Route' && $receipt->driver_stop_confirmed_at === null && ! self::milestonesEnabled(), 409,
             'An active transport requires the approved boarding confirmation workflow.');
         abort_if($this->outbox->cancellationNeedsReconciliation($receipt), 409,
             'An in-flight callback or reported pickup arrival requires manual cancellation reconciliation.');
@@ -132,7 +132,7 @@ final class TransportLifecycle
         if ($assigned) {
             abort_unless(in_array($reason, self::CANCELLATION_REASONS, true), 422, 'A supported cancellation reason code is required.');
             if (! $receipt->cancellation_notification_queued) {
-                $this->notifyDriver($reservation);
+                $this->notifyDriver($reservation, $dispatch?->trip_status === 'En Route');
             }
         }
 
@@ -171,15 +171,18 @@ final class TransportLifecycle
             $dispatch ?? $reservation);
     }
 
-    private function notifyDriver(Reservation $reservation): void
+    private function notifyDriver(Reservation $reservation, bool $awaitingStop): void
     {
         $driver = Driver::query()->lockForUpdate()->find($reservation->driver_id);
         $user = User::query()->where('status', 'active')->where('role', 'driver')->find($driver?->user_id);
         abort_if($user === null, 409, 'The assigned driver cannot receive an in-app alert. Escalate to the dispatcher.');
 
         $notification = FleetNotificationService::createForUserWhenEnabled(
-            $user, 'dispatchUpdates', 'Clinic 1 transport cancelled',
-            "Reservation {$reservation->reservation_number} was cancelled before boarding. Contact the dispatcher for instructions.",
+            $user, 'dispatchUpdates',
+            $awaitingStop ? 'Clinic 1 cancellation requested' : 'Clinic 1 transport cancelled',
+            $awaitingStop
+                ? "Cancellation is pending for reservation {$reservation->reservation_number}. Do not board the patient. Stop safely and confirm the stop in Fleet."
+                : "Reservation {$reservation->reservation_number} was cancelled before boarding. Contact the dispatcher for instructions.",
             "clinical1_cancellation:{$reservation->id}:driver:{$user->id}",
             link: route('dispatch', absolute: false),
         );
