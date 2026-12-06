@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Clinical1\DispatchReceipt;
 use App\Models\Dispatch;
 use App\Models\DispatchReassignment;
 use App\Models\Driver;
@@ -273,6 +274,7 @@ class DispatchController extends Controller
             ->each(function (Dispatch $dispatch): void {
                 $this->attachEnergyAdvisory($dispatch);
                 $receipt = $dispatch->reservation?->clinical1Receipt();
+                $dispatch->setAttribute('clinical1_linked', $receipt !== null);
                 if ($receipt !== null && (TransportLifecycle::milestonesEnabled() || $receipt->awaitingSafeStop())) {
                     $dispatch->setAttribute('clinic1_milestones_url', route('dispatch.clinical1.show', $dispatch, absolute: false));
                 }
@@ -1508,11 +1510,11 @@ class DispatchController extends Controller
 
         if (
             $isLifecycleTransition &&
-            array_diff(array_keys($request->all()), ['trip_status']) !== []
+            array_diff(array_keys($request->all()), ['trip_status', 'clinic1_milestone']) !== []
         ) {
             return response()->json([
                 'success' => false,
-                'message' => 'Dispatch transition requests may only contain trip_status.',
+                'message' => 'Dispatch transition requests may only contain trip_status and the Clinic 1 milestone.',
             ], 422);
         }
 
@@ -1537,6 +1539,9 @@ class DispatchController extends Controller
                 'trip_status' => $isLifecycleTransition
                     ? ['required', Rule::in(Dispatch::STATUSES)]
                     : ['sometimes', Rule::in([$dispatch->trip_status])],
+                'clinic1_milestone' => $isLifecycleTransition
+                    ? ['sometimes', Rule::in(['pickup-departure', 'destination-arrival', 'safe-delivery'])]
+                    : ['prohibited'],
                 'remarks' => $isLifecycleTransition ? ['prohibited'] : [
                     'nullable',
                     'string',
@@ -1571,6 +1576,7 @@ class DispatchController extends Controller
                 $isDriver,
                 $assignmentService,
                 $isLifecycleTransition,
+                $request,
 
             ) {
                 $validated = $validator->validated();
@@ -1643,13 +1649,14 @@ class DispatchController extends Controller
                     ? $validated['trip_status']
                     : $currentStatus;
 
-                if ($isLifecycleTransition && ($clinic1Receipt = $reservation->clinical1Receipt()) !== null) {
-                    if ($newStatus === 'Cancelled') {
-                        throw new \RuntimeException('Linked Clinic 1 cancellation requires the approved transport workflow.');
-                    }
-                    if (in_array($newStatus, ['Arrived', 'Completed'], true) && $clinic1Receipt->boarded_at === null) {
-                        throw new \RuntimeException('Confirm Clinic 1 boarding before reporting destination arrival or completion.');
-                    }
+                $clinic1Receipt = $isLifecycleTransition ? $reservation->clinical1Receipt() : null;
+                $milestone = $validated['clinic1_milestone'] ?? null;
+                if ($clinic1Receipt === null && $milestone !== null) {
+                    throw new \RuntimeException('Clinic 1 milestones require a linked dispatch.');
+                }
+                if ($clinic1Receipt !== null) {
+                    $clinic1Receipt = DispatchReceipt::query()->lockForUpdate()->findOrFail($clinic1Receipt->id);
+                    app(TransportLifecycle::class)->assertDispatchMilestone($clinic1Receipt, $dispatch, $reservation, $request->user(), $newStatus, $milestone);
                 }
 
                 if ($isLifecycleTransition && $isDriver) {
@@ -1734,13 +1741,7 @@ class DispatchController extends Controller
                     $newStatus === 'En Route'
                 ) {
                     if ($startingTrip) {
-                        if ($reservation->clinical1Receipt() !== null) {
-                            if (! TransportLifecycle::milestonesEnabled()) {
-                                throw new \RuntimeException('Clinic 1 pickup and boarding operations are disabled.');
-                            }
-                            if ($reservation->status !== 'Scheduled' || ! $reservation->vehicle_id || ! $reservation->driver_id) {
-                                throw new \RuntimeException('A scheduled Clinic 1 reservation with an eligible vehicle and driver is required.');
-                            }
+                        if ($clinic1Receipt !== null) {
                             app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                             $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
                         }
@@ -1795,6 +1796,9 @@ class DispatchController extends Controller
                 }
 
                 $dispatch->update($dispatchUpdates);
+                if ($clinic1Receipt !== null) {
+                    app(TransportLifecycle::class)->recordDispatchMilestone($clinic1Receipt, $dispatch, $newStatus);
+                }
 
                 /*
                 |--------------------------------------------------------------------------

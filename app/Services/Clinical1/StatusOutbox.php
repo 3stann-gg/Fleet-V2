@@ -20,37 +20,60 @@ final class StatusOutbox
 
     private const MAX_ATTEMPTS = 5;
 
-    private const DELIVERABLE_STATUSES = ['ACCEPTED', 'ARRIVED'];
+    private const DELIVERABLE_STATUSES = ['ACCEPTED', 'DISPATCHED', 'ARRIVED', 'COMPLETED'];
+
+    private const BOARDING = 'BOARDING';
 
     public function recordApproval(Reservation $reservation): void
     {
         if ($reservation->status === 'Approved' && ($reservation->getPrevious()['status'] ?? null) === 'Pending') {
-            $this->record($reservation, 'REQUESTED', 'ACCEPTED');
+            $this->recordApprovalForReceipt($reservation);
         }
+    }
+
+    public function recordPickupDeparture(DispatchReceipt $receipt): void
+    {
+        $this->recordMilestone($receipt, $receipt->pickup_departed_at, 'ACCEPTED', 'DISPATCHED');
     }
 
     public function recordPickupArrival(DispatchReceipt $receipt): void
     {
-        if (config('clinical1.enabled') !== true || config('clinical1.status_outbox_enabled') !== true
-            || config('clinical1.lifecycle_delivery_approved') !== true) {
+        $this->recordMilestone($receipt, $receipt->pickup_arrived_at, 'DISPATCHED', 'ARRIVED');
+    }
+
+    public function recordBoarding(DispatchReceipt $receipt): void
+    {
+        $this->recordMilestone($receipt, $receipt->boarded_at, 'ARRIVED', self::BOARDING);
+    }
+
+    public function recordSafeDelivery(DispatchReceipt $receipt): void
+    {
+        $this->recordMilestone($receipt, $receipt->safe_delivered_at, self::BOARDING, 'COMPLETED');
+    }
+
+    private function recordMilestone(DispatchReceipt $receipt, ?CarbonInterface $confirmedAt, string $previous, string $status): void
+    {
+        if (config('clinical1.enabled') !== true || config('clinical1.status_outbox_enabled') !== true) {
             return;
         }
-        if (DB::transactionLevel() === 0 || $receipt->pickup_arrived_at === null) {
-            throw new LogicException('Record pickup arrival with its source transition.');
+        if (DB::transactionLevel() === 0 || $confirmedAt === null) {
+            throw new LogicException('Record the Clinic 1 event with its explicit milestone.');
         }
 
         $events = $this->events()->where('receipt_id', $receipt->id);
-        if ((clone $events)->where('status', 'DISPATCHED')->whereNotNull('delivered_at')->exists()
-            && ! $events->where('status', 'ARRIVED')->exists()) {
-            $this->persist($receipt, 'DISPATCHED', 'ARRIVED');
+        if ($receipt->cancelled_at !== null || $receipt->awaitingSafeStop()
+            || ! (clone $events)->where('status', $previous)->exists() || $events->where('status', $status)->exists()) {
+            return;
         }
+
+        $this->persist($receipt, $previous, $status);
     }
 
     public function cancellationNeedsReconciliation(DispatchReceipt $receipt): bool
     {
         $events = $this->events()->where('receipt_id', $receipt->id)->where(function (Builder $query): void {
-            $query->whereNotNull('claim_token')->orWhere(fn (Builder $event) => $event->where('status', 'ARRIVED')
-                ->where(fn (Builder $arrival) => $arrival->where('attempts', '>', 0)->orWhereNotNull('delivered_at')));
+            $query->whereNotNull('claim_token')->orWhere(fn (Builder $event) => $event
+                ->whereIn('status', ['DISPATCHED', 'ARRIVED'])->where('attempts', '>', 0)->whereNull('delivered_at'));
         });
 
         return $events->lockForUpdate()->first(['id']) !== null;
@@ -64,7 +87,7 @@ final class StatusOutbox
         ]);
     }
 
-    private function record(Reservation $reservation, string $previous, string $status): void
+    private function recordApprovalForReceipt(Reservation $reservation): void
     {
         if (config('clinical1.enabled') !== true || config('clinical1.status_outbox_enabled') !== true) {
             return;
@@ -78,29 +101,38 @@ final class StatusOutbox
             return;
         }
         $receipt = DispatchReceipt::query()->lockForUpdate()->findOrFail($receiptId);
-        $events = $this->events()->where('receipt_id', $receiptId);
-        if ((clone $events)->where('status', $status)->exists()) {
-            return;
+        if ($receipt->status === 'REQUESTED' && ! $receipt->awaitingSafeStop()
+            && ! $this->events()->where('receipt_id', $receiptId)->where('status', 'ACCEPTED')->exists()) {
+            $this->persist($receipt, 'REQUESTED', 'ACCEPTED');
         }
-        if ($previous === 'REQUESTED' ? $receipt->status !== $previous : ! $events->where('status', $previous)->exists()) {
-            return;
-        }
-
-        $this->persist($receipt, $previous, $status);
     }
 
     private function persist(DispatchReceipt $receipt, string $previous, string $status): void
     {
-        $event = new StatusEvent((string) Str::uuid(), $receipt->external_id, $previous, $status);
+        $eventId = (string) Str::uuid();
+        $body = $status === self::BOARDING
+            ? json_encode($this->boardingPayload($receipt, $eventId), JSON_THROW_ON_ERROR)
+            : (new StatusEvent($eventId, $receipt->external_id, $status === 'COMPLETED' ? 'ARRIVED' : $previous, $status))->body();
         $this->events()->insert([
             'receipt_id' => $receipt->id,
-            'event_id' => $event->eventId,
+            'event_id' => $eventId,
             'status' => $status,
-            'body' => $event->body(),
+            'body' => $body,
             'available_at' => now(),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+    }
+
+    /** @return array{event_id: string, external_id: string, event_type: string, boarded_at: ?string} */
+    private function boardingPayload(DispatchReceipt $receipt, string $eventId): array
+    {
+        return [
+            'event_id' => $eventId,
+            'external_id' => $receipt->external_id,
+            'event_type' => 'PATIENT_BOARDED',
+            'boarded_at' => $receipt->boarded_at?->utc()->toIso8601String(),
+        ];
     }
 
     public function deliveryEnabled(): bool
@@ -117,11 +149,24 @@ final class StatusOutbox
 
         try {
             $payload = json_decode($event->body, true, 4);
-            $receipt = DispatchReceipt::query()->find($event->receipt_id, ['external_id', 'cancelled_at', 'cancellation_requested_at']);
-            if (! is_array($payload) || count($payload) !== 3 || $receipt === null
-                || $receipt->cancelled_at !== null || $receipt->cancellation_requested_at !== null
-                || ($payload['event_id'] ?? null) !== $event->event_id || ($payload['external_id'] ?? null) !== $receipt->external_id
-                || ($payload['status'] ?? null) !== $event->status) {
+            $receipt = DispatchReceipt::query()->find($event->receipt_id, [
+                'external_id', 'cancelled_at', 'cancellation_requested_at',
+                'pickup_departed_at', 'pickup_arrived_at', 'boarded_at', 'safe_delivered_at',
+            ]);
+            if ($receipt === null || $receipt->cancelled_at !== null || $receipt->awaitingSafeStop()) {
+                throw new StatusWebhookFailure('The saved Clinic 1 event does not match its receipt.');
+            }
+            $expectedPayload = $event->status === self::BOARDING
+                ? $this->boardingPayload($receipt, $event->event_id)
+                : ['event_id' => $event->event_id, 'external_id' => $receipt->external_id, 'status' => $event->status];
+            $hasConfirmation = match ($event->status) {
+                'DISPATCHED' => $receipt->pickup_departed_at !== null,
+                'ARRIVED' => $receipt->pickup_arrived_at !== null,
+                self::BOARDING => $receipt->boarded_at !== null,
+                'COMPLETED' => $receipt->safe_delivered_at !== null,
+                default => true,
+            };
+            if (! $hasConfirmation || $payload !== $expectedPayload) {
                 throw new StatusWebhookFailure('The saved Clinic 1 event does not match its receipt.');
             }
 
@@ -130,7 +175,11 @@ final class StatusOutbox
                 return true;
             }
 
-            $client->deliverPayload($event->body, $event->status);
+            if ($event->status === self::BOARDING) {
+                $client->deliverBoarding($event->body, $event->event_id);
+            } else {
+                $client->deliverPayload($event->body, $event->status);
+            }
             $result = ['delivered_at' => now(), 'failure_code' => null];
         } catch (StatusWebhookFailure $failure) {
             $result = $failure->retryable && $event->attempts < self::MAX_ATTEMPTS
@@ -149,7 +198,7 @@ final class StatusOutbox
         if (config('clinical1.enabled') !== true || config('clinical1.status_outbox_enabled') !== true) {
             return false;
         }
-        if (! Str::isUuid($eventId) || ! in_array($status, self::DELIVERABLE_STATUSES, true)
+        if (! Str::isUuid($eventId) || ! in_array($status, [...self::DELIVERABLE_STATUSES, self::BOARDING], true)
             || preg_match('/\A[A-Za-z0-9_-]{1,80}\z/', $evidence) !== 1) {
             throw ValidationException::withMessages(['event' => 'Provide the confirmed event UUID, status, and opaque change record reference.']);
         }
@@ -247,7 +296,11 @@ final class StatusOutbox
 
     private function availableEvents(CarbonInterface $now): Builder
     {
-        return $this->events()->whereIn('status', self::DELIVERABLE_STATUSES)
+        $statuses = config('clinical1.boarding_delivery_approved') === true
+            ? [...self::DELIVERABLE_STATUSES, self::BOARDING]
+            : self::DELIVERABLE_STATUSES;
+
+        return $this->events()->whereIn('status', $statuses)
             ->whereNull('delivered_at')->whereNull('failed_at')->where('available_at', '<=', $now)
             ->where(fn (Builder $query) => $query->whereNull('leased_until')->orWhere('leased_until', '<=', $now));
     }

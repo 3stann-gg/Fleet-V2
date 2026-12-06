@@ -138,7 +138,9 @@ it('uses the existing assignment and approval routes without exposing or changin
 it('binds Fleet route planning to verified coordinates and blocks starting a linked trip after emergency disable', function (): void {
     $this->actingAs($this->staff)->postJson($this->url, $this->proposal)->assertRedirect();
     $reservation = Reservation::sole();
+    $driverUser = User::factory()->create(['role' => 'driver', 'status' => 'active']);
     $driver = Driver::create([
+        'user_id' => $driverUser->id,
         'first_name' => 'Synthetic', 'last_name' => 'Route Driver', 'license_number' => 'SYN-ROUTE-LICENSE',
         'license_class' => 'Professional', 'clutch_authorization' => 'AT', 'license_expiry' => now()->addYear()->toDateString(),
         'contact_number' => '09170000000', 'email' => 'route-driver@example.invalid', 'assigned_vehicle_id' => $this->vehicle->id,
@@ -158,17 +160,35 @@ it('binds Fleet route planning to verified coordinates and blocks starting a lin
     $dispatch = Dispatch::create([
         'dispatch_number' => 'SYN-CL1-DSP', 'reservation_id' => $reservation->id,
         'dispatch_date' => $reservation->schedule_date, 'departure_time' => $reservation->schedule_time,
-        'trip_status' => 'Assigned',
+        'trip_status' => 'Assigned', 'accepted_at' => now(), 'accepted_by' => $driverUser->id,
     ]);
     config(['clinical1.reservation_creation_enabled' => false, 'clinical1.transport_milestones_enabled' => true]);
     $start = route('dispatch.transition', $dispatch);
-    $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
+    $this->postJson($start, ['trip_status' => 'En Route', 'clinic1_milestone' => 'pickup-departure'])->assertUnprocessable()
         ->assertJsonPath('message', 'Clinic 1 reservation operations are disabled.');
     config(['clinical1.reservation_creation_enabled' => true, 'clinical1.transport_milestones_enabled' => true]);
     $route->update(['destination_latitude' => 11.0]);
-    $this->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable()
+    $this->postJson($start, ['trip_status' => 'En Route', 'clinic1_milestone' => 'pickup-departure'])->assertUnprocessable()
         ->assertJsonPath('message', 'Clinic 1 dispatch route no longer matches the verified facilities.');
     expect($dispatch->fresh()->trip_status)->toBe('Assigned');
+    $this->assertDatabaseCount('clinical1_status_outbox', 0);
+
+    $route->update(['destination_latitude' => 10.2]);
+    $this->vehicle->update(['lto_vehicle_category' => 'M1', 'transmission_type' => 'automatic']);
+    DriverLicenseCode::create(['driver_id' => $driver->id, 'code' => 'B']);
+    DriverVehicleQualification::create(['driver_id' => $driver->id, 'vehicle_type' => $this->vehicle->vehicle_type]);
+    $this->actingAs($driverUser)->postJson($start, ['trip_status' => 'En Route'])->assertUnprocessable();
+    $departure = ['trip_status' => 'En Route', 'clinic1_milestone' => 'pickup-departure'];
+    $this->postJson($start, $departure)->assertUnprocessable()->assertJsonPath(
+        'message', 'Integration trips require acceptance by the assigned driver and a passing pre-trip checklist for the assigned vehicle and driver.',
+    );
+    $dispatch->preTripChecklist()->create([
+        'vehicle_id' => $this->vehicle->id, 'driver_id' => $driver->id, 'checked_by' => $driverUser->id,
+        'result' => 'passed', 'checked_at' => now(), 'checklist_data' => [],
+    ]);
+    $this->postJson($start, $departure)->assertSuccessful();
+    expect($dispatch->fresh()->trip_status)->toBe('En Route')->and($this->receipt->fresh()->pickup_departed_at)->not->toBeNull();
+    $this->postJson($start, $departure)->assertUnprocessable();
     $this->assertDatabaseCount('clinical1_status_outbox', 0);
 });
 

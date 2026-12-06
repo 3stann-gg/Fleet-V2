@@ -2,6 +2,7 @@
 
 namespace App\Services\Clinical1;
 
+use App\Exceptions\Clinical1\CancellationConflict;
 use App\Models\Clinical1\DispatchReceipt;
 use App\Models\Dispatch;
 use App\Models\Driver;
@@ -22,6 +23,55 @@ final class TransportLifecycle
     public static function milestonesEnabled(): bool
     {
         return config('clinical1.enabled') === true && config('clinical1.transport_milestones_enabled') === true;
+    }
+
+    public function assertDispatchMilestone(
+        DispatchReceipt $receipt, Dispatch $dispatch, Reservation $reservation, User $actor, string $status, ?string $milestone,
+    ): void {
+        if ($status === 'Cancelled') {
+            throw new \RuntimeException('Linked Clinic 1 cancellation requires the approved transport workflow.');
+        }
+        if (! self::milestonesEnabled() || $actor->status !== 'active') {
+            throw new \RuntimeException('Clinic 1 transport milestone confirmations are disabled for this user or environment.');
+        }
+        $requiredMilestone = match ($status) {
+            'En Route' => 'pickup-departure',
+            'Arrived' => 'destination-arrival',
+            'Completed' => 'safe-delivery',
+            default => null,
+        };
+        if ($requiredMilestone === null || $milestone !== $requiredMilestone) {
+            throw new \RuntimeException('Use the explicit Clinic 1 transport confirmation for this transition.');
+        }
+        if ($receipt->cancelled_at !== null || $receipt->awaitingSafeStop() || $reservation->archived_at !== null
+            || $reservation->status !== 'Scheduled' || $reservation->driver_id === null || $reservation->vehicle_id === null
+            || $dispatch->accepted_at === null || $dispatch->accepted_by === null
+            || (int) $dispatch->accepted_by !== (int) $reservation->driver?->user_id) {
+            throw new \RuntimeException('An accepted, active Clinic 1 trip with an assigned vehicle and driver is required.');
+        }
+        if ($status === 'En Route' && $receipt->pickup_departed_at !== null) {
+            throw new \RuntimeException('Pickup departure is already recorded.');
+        }
+        if (in_array($status, ['Arrived', 'Completed'], true)
+            && ($receipt->boarded_at === null || $receipt->destination_departed_at === null)) {
+            throw new \RuntimeException('Confirm boarding and departure towards the destination first.');
+        }
+        if ($status === 'Completed' && ($dispatch->arrived_at === null || $receipt->safe_delivered_at !== null)) {
+            throw new \RuntimeException('Safe delivery requires confirmed destination arrival and may only be recorded once.');
+        }
+    }
+
+    public function recordDispatchMilestone(DispatchReceipt $receipt, Dispatch $dispatch, string $status): void
+    {
+        if ($status === 'En Route') {
+            $receipt->pickup_departed_at = $dispatch->started_at;
+            $receipt->save();
+            $this->outbox->recordPickupDeparture($receipt);
+        } elseif ($status === 'Completed') {
+            $receipt->safe_delivered_at = $dispatch->completed_at;
+            $receipt->save();
+            $this->outbox->recordSafeDelivery($receipt);
+        }
     }
 
     public function confirm(Dispatch $dispatch, User $actor, string $milestone): void
@@ -59,20 +109,31 @@ final class TransportLifecycle
 
             abort_if($receipt->cancellation_requested_at !== null, 409, 'A pre-boarding cancellation is awaiting a safe stop.');
             if ($milestone === 'pickup-arrival') {
+                abort_unless($receipt->pickup_departed_at !== null, 409, 'Confirm departure towards pickup first.');
                 abort_if($receipt->pickup_arrived_at !== null, 409, 'Pickup arrival is already recorded.');
                 $receipt->pickup_arrived_at = now();
                 $receipt->save();
                 $this->outbox->recordPickupArrival($receipt);
+            } elseif ($milestone === 'destination-departure') {
+                abort_unless($receipt->boarded_at !== null && $receipt->destination_departed_at === null, 409,
+                    'Confirm boarding before recording a single departure towards the destination.');
+                $receipt->destination_departed_at = now();
+                $receipt->save();
             } else {
-                abort_unless($milestone === 'boarding' && $receipt->pickup_arrived_at !== null, 409,
+                abort_unless($milestone === 'boarding' && $receipt->pickup_departed_at !== null && $receipt->pickup_arrived_at !== null, 409,
                     'Record actual pickup arrival before confirming boarding.');
                 abort_if($receipt->boarded_at !== null, 409, 'Boarding is already recorded.');
                 $receipt->boarded_at = now();
                 $receipt->save();
+                $this->outbox->recordBoarding($receipt);
             }
 
             AuditLogService::log('Dispatch Management', 'Confirmed',
-                $milestone === 'boarding' ? 'Confirmed Clinic 1 patient boarding.' : 'Confirmed Clinic 1 arrival at pickup.',
+                match ($milestone) {
+                    'boarding' => 'Confirmed Clinic 1 patient boarding.',
+                    'destination-departure' => 'Confirmed Clinic 1 departure towards the destination.',
+                    default => 'Confirmed Clinic 1 arrival at pickup.',
+                },
                 $dispatch);
         }, 3);
     }
@@ -80,7 +141,9 @@ final class TransportLifecycle
     /** @return array{external_id: string, status: string, driver_notification: string} */
     public function cancel(string $externalId, string $reference, ?string $reason): array
     {
-        abort_unless(config('clinical1.enabled') === true && config('clinical1.cancellation_enabled') === true, 409);
+        if (config('clinical1.enabled') !== true || config('clinical1.cancellation_enabled') !== true) {
+            throw new CancellationConflict('CANCELLATION_DISABLED', 'Clinic 1 cancellation processing is blocked. Follow the agreed manual procedure.');
+        }
         $identity = DispatchReceipt::query()->where('external_id', $externalId)->firstOrFail(['id']);
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $reservationId = DB::table('clinical1_reservation_links')->where('receipt_id', $identity->id)->value('reservation_id');
@@ -96,7 +159,9 @@ final class TransportLifecycle
                     return null;
                 }
 
-                abort_unless(hash_equals($receipt->request_ref, $reference), 409, 'Receipt reference does not match.');
+                if (! hash_equals($receipt->request_ref, $reference)) {
+                    throw new CancellationConflict('REQUEST_IDENTITY_CONFLICT', 'Receipt reference does not match.');
+                }
                 if ($receipt->cancelled_at === null && $receipt->cancellation_requested_at === null) {
                     $this->cancelLocked($receipt, $reservation, $dispatch, $reason);
                 }
@@ -111,20 +176,30 @@ final class TransportLifecycle
             }
         }
 
-        abort(409, 'The transport changed concurrently. Retry cancellation.');
+        throw new CancellationConflict('TRANSPORT_CHANGED', 'The transport changed concurrently. Retry cancellation.', 'REVIEW_REQUIRED');
     }
 
     private function cancelLocked(DispatchReceipt $receipt, ?Reservation $reservation, ?Dispatch $dispatch, ?string $reason): void
     {
-        abort_if($receipt->boarded_at !== null || ($reservation !== null && ! in_array($reservation->status, ['Pending', 'Approved', 'Scheduled'], true))
-            || ($dispatch !== null && ! in_array($dispatch->trip_status, ['Pending', 'Assigned', 'En Route'], true)), 409,
-            'Cancellation is unavailable after boarding or completion.');
-        abort_if($reservation?->archived_at !== null || $dispatch?->archived_at !== null, 409,
-            'Archived transports require manual review.');
-        abort_if($dispatch?->trip_status === 'En Route' && $receipt->driver_stop_confirmed_at === null && ! self::milestonesEnabled(), 409,
-            'An active transport requires the approved boarding confirmation workflow.');
-        abort_if($this->outbox->cancellationNeedsReconciliation($receipt), 409,
-            'An in-flight callback or reported pickup arrival requires manual cancellation reconciliation.');
+        if ($receipt->safe_delivered_at !== null || $reservation?->status === 'Completed' || $dispatch?->trip_status === 'Completed') {
+            throw new CancellationConflict('TRANSPORT_COMPLETED', 'Cancellation is unavailable after boarding or completion.', externalId: $receipt->external_id);
+        }
+        if ($receipt->boarded_at !== null) {
+            throw new CancellationConflict('PATIENT_BOARDED', 'Cancellation is unavailable after boarding or completion.', externalId: $receipt->external_id);
+        }
+        if ($reservation?->archived_at !== null || $dispatch?->archived_at !== null) {
+            throw new CancellationConflict('ARCHIVED_TRANSPORT', 'Archived transports require manual review.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
+        if (($reservation !== null && ! in_array($reservation->status, ['Pending', 'Approved', 'Scheduled'], true))
+            || ($dispatch !== null && ! in_array($dispatch->trip_status, ['Pending', 'Assigned', 'En Route'], true))) {
+            throw new CancellationConflict('TRANSPORT_STATE_CONFLICT', 'The transport state requires manual review.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
+        if ($dispatch?->trip_status === 'En Route' && $receipt->driver_stop_confirmed_at === null && ! self::milestonesEnabled()) {
+            throw new CancellationConflict('SAFE_STOP_WORKFLOW_REQUIRED', 'An active transport requires the approved boarding confirmation workflow.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
+        if ($this->outbox->cancellationNeedsReconciliation($receipt)) {
+            throw new CancellationConflict('WEBHOOK_DELIVERY_UNCERTAIN', 'An in-flight or unconfirmed callback requires manual cancellation reconciliation.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
 
         $vehicle = $dispatch?->trip_status === 'En Route'
             ? Vehicle::query()->lockForUpdate()->find($reservation?->vehicle_id) : null;
@@ -132,7 +207,7 @@ final class TransportLifecycle
         if ($assigned) {
             abort_unless(in_array($reason, self::CANCELLATION_REASONS, true), 422, 'A supported cancellation reason code is required.');
             if (! $receipt->cancellation_notification_queued) {
-                $this->notifyDriver($reservation, $dispatch?->trip_status === 'En Route');
+                $this->notifyDriver($receipt, $reservation, $dispatch?->trip_status === 'En Route');
             }
         }
 
@@ -171,11 +246,13 @@ final class TransportLifecycle
             $dispatch ?? $reservation);
     }
 
-    private function notifyDriver(Reservation $reservation, bool $awaitingStop): void
+    private function notifyDriver(DispatchReceipt $receipt, Reservation $reservation, bool $awaitingStop): void
     {
         $driver = Driver::query()->lockForUpdate()->find($reservation->driver_id);
         $user = User::query()->where('status', 'active')->where('role', 'driver')->find($driver?->user_id);
-        abort_if($user === null, 409, 'The assigned driver cannot receive an in-app alert. Escalate to the dispatcher.');
+        if ($user === null) {
+            throw new CancellationConflict('DRIVER_NOTIFICATION_UNAVAILABLE', 'The assigned driver cannot receive an in-app alert. Escalate to the dispatcher.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
 
         $notification = FleetNotificationService::createForUserWhenEnabled(
             $user, 'dispatchUpdates',
@@ -186,6 +263,8 @@ final class TransportLifecycle
             "clinical1_cancellation:{$reservation->id}:driver:{$user->id}",
             link: route('dispatch', absolute: false),
         );
-        abort_if($notification === null, 409, 'Driver notification could not be queued. Escalate to the dispatcher.');
+        if ($notification === null) {
+            throw new CancellationConflict('DRIVER_NOTIFICATION_UNAVAILABLE', 'Driver notification could not be queued. Escalate to the dispatcher.', 'REVIEW_REQUIRED', $receipt->external_id);
+        }
     }
 }

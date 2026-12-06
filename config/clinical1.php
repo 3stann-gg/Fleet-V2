@@ -8,6 +8,7 @@ return [
     'transport_milestones_enabled' => env('CLINICAL1_TRANSPORT_MILESTONES_ENABLED', false),
     'cancellation_enabled' => env('CLINICAL1_CANCELLATION_ENABLED', false),
     'lifecycle_delivery_approved' => env('CLINICAL1_LIFECYCLE_DELIVERY_APPROVED', false),
+    'boarding_delivery_approved' => env('CLINICAL1_BOARDING_DELIVERY_APPROVED', false),
     'external_locations' => json_decode((string) env('CLINICAL1_EXTERNAL_LOCATIONS', '{}'), true),
 
     'inbound_keys' => json_decode((string) env('CLINICAL1_INBOUND_KEYS', '{}'), true),
