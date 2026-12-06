@@ -10,6 +10,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\DriverPerformanceController;
+use App\Http\Controllers\FinanceExpenseController;
 use App\Http\Controllers\FleetNotificationController;
 use App\Http\Controllers\FleetSearchController;
 use App\Http\Controllers\FuelLogController;
@@ -722,6 +723,17 @@ Route::middleware([
             '/fuel-records/{fuelLog}',
             [FuelLogController::class, 'show']
         )->name('fuel.show');
+
+        Route::get('/fuel-records/{fuelLog}/finance-expense', [FinanceExpenseController::class, 'show'])->name('fuel.finance-expense.show');
+        Route::post('/fuel-records/{fuelLog}/finance-expense', [FinanceExpenseController::class, 'store'])
+            ->middleware('throttle:10,1')->name('fuel.finance-expense.store');
+        Route::post('/fuel-records/{fuelLog}/finance-expense/validate', [FinanceExpenseController::class, 'validateEvidence'])
+            ->middleware('throttle:10,1')->name('fuel.finance-expense.validate');
+        Route::post('/fuel-records/{fuelLog}/finance-expense/operation/{action}', [FinanceExpenseController::class, 'operation'])
+            ->whereIn('action', ['submit', 'cancel', 'refresh', 'retry', 'sync'])
+            ->middleware('throttle:10,1')->name('fuel.finance-expense.operation');
+        Route::get('/fuel-records/{fuelLog}/finance-expense/receipts/{version}', [FinanceExpenseController::class, 'download'])
+            ->whereNumber('version')->name('fuel.finance-expense.download');
 
         Route::put(
             '/fuel-records/{fuelLog}',

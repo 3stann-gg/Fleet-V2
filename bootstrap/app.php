@@ -4,6 +4,7 @@ use App\Http\Middleware\FleetModuleAccess;
 use App\Http\Middleware\FleetModuleAction;
 use App\Http\Middleware\FleetSessionSecurity;
 use App\Http\Middleware\PreventBackHistory;
+use App\Services\FinanceExpenseEvidenceDelivery;
 use App\Support\Log1IntegrationResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -11,6 +12,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -51,6 +53,9 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->report(function (Throwable $failure): ?bool {
+            if (app()->bound('request') && request()->is('api/v1/integrations/finance/evidence/*', 'api/v1/integrations/finance/evidence')) {
+                return false;
+            }
             if (! app()->bound('request') || ! request()->routeIs('integrations.log1.*transport-status', 'integrations.log2.*transport-status')) {
                 return null;
             }
@@ -64,6 +69,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (Throwable $failure, Request $request): ?Response {
+            if ($request->is('api/v1/integrations/finance/evidence/*', 'api/v1/integrations/finance/evidence')) {
+                return response('', $failure instanceof HttpExceptionInterface ? $failure->getStatusCode() : 503, FinanceExpenseEvidenceDelivery::HEADERS);
+            }
             if (! $request->routeIs('integrations.log1.*transport-status', 'integrations.log2.*transport-status')) {
                 return null;
             }

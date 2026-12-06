@@ -49,7 +49,7 @@ Finance budget reads require both feature flags. Authorized users submit a four-
 | --- | --- | --- |
 | `FINANCE_INTEGRATION_ENABLED` | `false` | Master Finance feature flag |
 | `FINANCE_BUDGET_READ_ENABLED` | `false` | Read-only budget capability |
-| `FINANCE_EXPENSE_WRITE_ENABLED` | `false` | Reserved flag with no runtime effect |
+| `FINANCE_EXPENSE_WRITE_ENABLED` | `false` | Controls the separate expense workflow; has no effect on budget reads |
 | `FINANCE_API_BASE_URL` | Blank | Approved Finance HTTPS origin only. Leave the path, query, and fragment out. |
 | `FINANCE_OUTBOUND_API_KEY` | Blank | Dedicated server-side `X-API-Key` credential with `budgets:read` |
 | `FINANCE_COST_CENTER_CODE` | Blank | Set explicitly to the authorized pilot code `FLEET-01` |
@@ -76,7 +76,13 @@ On December 4, 2026, the Phase 6B localhost smoke test made one authenticated GE
 
 The adapter accepts Finance's exact four-digit fiscal-year string or the equivalent JSON integer, then stores the validated year as an integer in memory. The response must have an unpaginated `data` array, and each allocation must include all 13 confirmed fields. Other expectations include a stable identifier, nullable department and category, and a non-null RFC 3339 update timestamp. The live row confirmed an integer identifier, a string fiscal year, and a timestamp with a numeric offset. Null department and category values remain covered by HTTP fakes.
 
-Fleet renders each approved PHP allocation separately. It uses the balances from Finance's native allocations and preserves signed four-decimal strings, including negative remaining or available balances. An invalid row rejects the entire response. Fleet uses `last_updated_at` as the provider record time, keeps local budget and HIMS data separate, and performs no financial persistence, polling, approvals, or expense submissions.
+Fleet renders each approved PHP allocation separately. It uses the balances from Finance's native allocations and preserves signed four-decimal strings, including negative remaining or available balances. An invalid row rejects the entire response. Fleet uses `last_updated_at` as the provider record time. Budget reads keep local budget and HIMS data separate and have no financial write side effects.
+
+## Finance fuel expenses
+
+Open **Fuel & Energy Management → Fuel Transactions → View Transaction → Finance Expense**. The review-only pilot accepts verified unpaid vendor-credit fuel invoices for FLEET-01 when no Procurement PO is linked. Fleet supports receipt preparation, separate validation and authorized confirmation. Users with the required permissions can refresh Finance status, correct a returned revision, or cancel a submitted or returned expense.
+
+All expense capabilities ship disabled. The pilot requires a dedicated expense key, immutable private receipt storage, a current ClamAV scanner, and signed evidence delivery on the approved origin. The existing Finance Budget credential stays separate. See the [Fleet fuel expense release runbook](FINANCE-EXPENSE-RELEASE-RUNBOOK.md) for the exact settings, receipt rules, operational requirements, and activation procedure.
 
 ## Contributing
 

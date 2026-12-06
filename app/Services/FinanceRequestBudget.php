@@ -12,23 +12,21 @@ use Throwable;
 
 final class FinanceRequestBudget
 {
-    private const ATTEMPTS = 'finance:fleet:budget-request-attempts';
-
-    private const COOLDOWN = 'finance:fleet:budget-retry-after';
+    public function __construct(private readonly string $scope = 'budget') {}
 
     public function reserve(): void
     {
         $this->underLock(function (): void {
             $clock = now();
             $time = $clock->getTimestampMs();
-            $attempts = array_values(array_filter(Cache::get(self::ATTEMPTS, []), fn (int $at): bool => $at > $time - 60_000));
+            $attempts = array_values(array_filter(Cache::get('finance:fleet:'.$this->scope.'-request-attempts', []), fn (int $at): bool => $at > $time - 60_000));
 
-            if ((int) Cache::get(self::COOLDOWN, 0) > $clock->timestamp || count($attempts) >= 60) {
+            if ((int) Cache::get('finance:fleet:'.$this->scope.'-retry-after', 0) > $clock->timestamp || count($attempts) >= 60) {
                 throw new FinanceIntegrationException('rate_limited', 'The Finance request limit has been reached.');
             }
 
             $attempts[] = $time;
-            if (! Cache::put(self::ATTEMPTS, $attempts, 61)) {
+            if (! Cache::put('finance:fleet:'.$this->scope.'-request-attempts', $attempts, 61)) {
                 throw new RuntimeException;
             }
         });
@@ -46,9 +44,9 @@ final class FinanceRequestBudget
                 $date !== false && $date->format(DATE_RFC7231) === $value => $date->getTimestamp(),
                 default => $roundedUp + 60,
             };
-            $until = max($clock->timestamp + 1, $until, (int) Cache::get(self::COOLDOWN, 0));
+            $until = max($clock->timestamp + 1, $until, (int) Cache::get('finance:fleet:'.$this->scope.'-retry-after', 0));
 
-            if (! Cache::put(self::COOLDOWN, $until, $until - $clock->timestamp)) {
+            if (! Cache::put('finance:fleet:'.$this->scope.'-retry-after', $until, $until - $clock->timestamp)) {
                 throw new RuntimeException;
             }
         });
@@ -58,7 +56,7 @@ final class FinanceRequestBudget
     private function underLock(Closure $operation): void
     {
         try {
-            Cache::lock('finance:fleet:budget-request-lock', 10)->block(1, $operation);
+            Cache::lock('finance:fleet:'.$this->scope.'-request-lock', 10)->block(1, $operation);
         } catch (FinanceIntegrationException $failure) {
             throw $failure;
         } catch (Throwable) {

@@ -4,7 +4,11 @@ use App\Http\Controllers\Api\IntegrationTransportStatusController;
 use App\Http\Controllers\Clinical1\DispatchRequestController;
 use App\Http\Middleware\AuthenticateLog1IntegrationKey;
 use App\Http\Middleware\Clinical1\AuthenticateInboundRequest;
+use App\Services\FinanceExpenseEvidenceDelivery;
 use Illuminate\Support\Facades\Route;
+
+Route::get('v1/integrations/finance/evidence/{opaqueId}', [FinanceExpenseEvidenceDelivery::class, 'download'])
+    ->whereUuid('opaqueId')->name('integrations.finance.evidence');
 
 Route::get('v1/integrations/shipments/{shipmentId}/transport-status', IntegrationTransportStatusController::class)
     ->middleware(AuthenticateLog1IntegrationKey::class.':transport:read')
