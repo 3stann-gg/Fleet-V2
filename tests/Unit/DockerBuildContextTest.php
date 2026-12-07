@@ -41,6 +41,7 @@ it('excludes sensitive files runtime state test evidence and unknown local artif
     'config/secrets/token.txt', 'config/client-secret.json', 'public/service-account-private.json',
     'resources/evidence/screenshot.png', 'public/debug.log', 'app/source.php.bak', 'app/source.php.backup',
     'public/storage/private-upload.png', 'public/uploads/private-upload.png', 'public/exports/private.pdf', 'public/build/manifest.json', 'public/hot',
+    'storage/app/finance-receipts/invoice.pdf', 'docker/local-signatures/daily.cvd', 'docker/finance-freshclam.conf.bak',
     'app/nested/.vscode/settings.json', 'resources/.kilo/settings.json',
     'tests/MySqlConcurrency/bin/run.php', 'tests/fixtures/private.json', 'evidence/network.json',
     'fleet-stage4-evidence/response.json', '.phpunit.cache/test-results', 'tmp/database.sqlite',
@@ -59,6 +60,8 @@ it('preserves required Composer Vite Laravel and runtime source inputs', functio
     'public/.htaccess', 'public/assets/js/route-planning/route-modal.js',
     'resources/css/app.css', 'resources/js/app.js', 'resources/views/route-planning/index.blade.php',
     'database/migrations/2026_11_12_180121_create_route_estimate_provenances_table.php',
+    'docker/supervisord.conf', 'docker/fleet-entrypoint.sh', 'docker/finance-clamav.sh',
+    'docker/finance-clamd.conf', 'docker/finance-freshclam.conf', 'docker/finance-uploads.ini',
 ]);
 
 it('retains only reviewed non-secret npm build settings and creates fresh runtime directories', function (): void {
@@ -69,4 +72,36 @@ it('retains only reviewed non-secret npm build settings and creates fresh runtim
         expect($dockerfile)->toContain($directory);
     }
     expect($dockerfile)->toContain('RUN npm ci', 'RUN npm run build', '--no-dev', '--no-scripts');
+});
+
+it('configures a private ClamAV socket and keeps scanner startup separate from Fleet', function (): void {
+    $root = __DIR__.'/../../';
+    $scanner = file_get_contents($root.'docker/finance-clamd.conf');
+    $updater = file_get_contents($root.'docker/finance-freshclam.conf');
+    $supervisor = parse_ini_file($root.'docker/supervisord.conf', true, INI_SCANNER_RAW);
+
+    expect($scanner)->toContain('LocalSocket /run/finance-clamav/clamd.sock', 'LocalSocketMode 0660',
+        'StreamMaxLength 10M', 'MaxFileSize 10M', 'AlertExceedsMax yes', 'AlertEncrypted yes')
+        ->not->toContain('TCPSocket', 'TCPAddr')
+        ->and($updater)->toContain('DatabaseDirectory /var/lib/clamav', 'TestDatabases yes')
+        ->and($supervisor['unix_http_server']['chmod'])->toBe('0600')
+        ->and($supervisor['program:apache']['command'])->toBe('/usr/local/bin/apache2-foreground')
+        ->and($supervisor['program:laravel-scheduler']['command'])->toBe('/usr/local/bin/php /var/www/html/artisan schedule:work');
+
+    foreach (['finance-clamd', 'finance-freshclam'] as $program) {
+        expect($supervisor['program:'.$program]['user'])->toBe('clamav')
+            ->and($supervisor['program:'.$program]['autorestart'])->toBe('false');
+    }
+});
+
+it('installs receipt upload limits for both PHP SAPIs in the image', function (): void {
+    $root = __DIR__.'/../../';
+    $limits = parse_ini_file($root.'docker/finance-uploads.ini', false, INI_SCANNER_RAW);
+
+    expect($limits)->toBe(['upload_max_filesize' => '10M', 'post_max_size' => '12M'])
+        ->and(file_get_contents($root.'Dockerfile'))->toContain(
+            'COPY docker/finance-uploads.ini /usr/local/etc/php/conf.d/finance-uploads.ini',
+            'ENTRYPOINT ["/usr/local/bin/fleet-entrypoint.sh"]',
+            'install -d -o www-data -g www-data -m 0755 /var/www/html/storage/app ',
+        );
 });

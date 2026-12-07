@@ -5,6 +5,9 @@ RUN apt-get update && apt-get install -y \
     git \
     unzip \
     supervisor \
+    clamav-daemon \
+    clamav-freshclam \
+    clamdscan \
     libicu-dev \
     libpng-dev \
     libonig-dev \
@@ -56,7 +59,16 @@ RUN sed -ri \
     /etc/apache2/conf-available/*.conf
 
 COPY docker/supervisord.conf /etc/supervisor/conf.d/fleet.conf
+COPY docker/finance-uploads.ini /usr/local/etc/php/conf.d/finance-uploads.ini
+COPY docker/finance-clamd.conf docker/finance-freshclam.conf /etc/clamav/
+COPY docker/fleet-entrypoint.sh docker/finance-clamav.sh /usr/local/bin/
+
+RUN usermod -a -G clamav www-data \
+    && chmod 0755 /usr/local/bin/fleet-entrypoint.sh /usr/local/bin/finance-clamav.sh \
+    && install -d -o www-data -g www-data -m 0755 /var/www/html/storage/app \
+    && install -d -o www-data -g www-data -m 0700 /var/www/html/storage/app/finance-receipts
 
 EXPOSE 80
 
+ENTRYPOINT ["/usr/local/bin/fleet-entrypoint.sh"]
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/fleet.conf"]
