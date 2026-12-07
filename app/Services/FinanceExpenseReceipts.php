@@ -20,16 +20,33 @@ final class FinanceExpenseReceipts
 
     private const FORMATS = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'pdf' => 'application/pdf'];
 
+    public function __construct(private readonly DatabaseFinanceExpenseReceiptStorage $database) {}
+
     public function store(#[SensitiveParameter] UploadedFile $file): array
     {
+        if (config('finance_expenses.receipt_storage_driver') !== 'local') {
+            throw new RuntimeException('A database receipt requires an evidence version.');
+        }
+
+        return $this->stage($file)['metadata'];
+    }
+
+    /** @return array{metadata: array, bytes: ?string} */
+    public function stage(#[SensitiveParameter] UploadedFile $file): array
+    {
+        $database = config('finance_expenses.receipt_storage_driver') === 'database';
+        if (! in_array(config('finance_expenses.receipt_storage_driver'), ['local', 'database'], true)
+            || ($database && ! $this->storageReady())) {
+            throw new RuntimeException('Private receipt storage is unavailable.');
+        }
         $extension = strtolower($file->getClientOriginalExtension());
         $originalPath = $file->getClientOriginalPath();
         $size = $file->getSize();
         if (! $file->isValid()
             || preg_match('~[/\\\\\x00-\x1f]~', $originalPath)
-            || ! is_int($size) || $size < 1 || $size > self::MAX_BYTES
+            || ! is_int($size) || $size < 1 || $size > ($database ? self::PROVIDER_MAX_BYTES : self::MAX_BYTES)
             || ! isset(self::FORMATS[$extension])) {
-            $this->invalid();
+            $this->invalid($database);
         }
 
         $bytes = $file->get();
@@ -37,7 +54,7 @@ final class FinanceExpenseReceipts
         if (strlen($bytes) !== $size || $mime !== self::FORMATS[$extension]
             || preg_match('/<\?(?:php\b|=)/i', $bytes)
             || ! $this->validStructure($bytes, $mime)) {
-            $this->invalid();
+            $this->invalid($database);
         }
 
         $scanState = 'quarantined';
@@ -51,8 +68,16 @@ final class FinanceExpenseReceipts
             // A scanner failure leaves the evidence quarantined.
         }
 
-        $path = Str::uuid().'.'.($extension === 'jpeg' ? 'jpg' : $extension);
+        $path = ($database ? 'db/' : '').Str::uuid().'.'.($extension === 'jpeg' ? 'jpg' : $extension);
         $digest = hash('sha256', $bytes);
+        $metadata = [
+            'receipt_path' => $path, 'receipt_sha256' => $digest, 'receipt_mime' => $mime,
+            'receipt_size' => $size, 'scan_state' => $scanState,
+        ];
+        if ($database) {
+            return ['metadata' => $metadata, 'bytes' => $bytes];
+        }
+
         try {
             if (! $this->disk()->put($path, $bytes, ['visibility' => 'private'])
                 || ! hash_equals($digest, hash('sha256', $this->disk()->get($path) ?? ''))) {
@@ -63,13 +88,28 @@ final class FinanceExpenseReceipts
             throw new RuntimeException('Receipt storage is unavailable.');
         }
 
-        return [
-            'receipt_path' => $path, 'receipt_sha256' => $digest, 'receipt_mime' => $mime,
-            'receipt_size' => $size, 'scan_state' => $scanState,
-        ];
+        return ['metadata' => $metadata, 'bytes' => null];
+    }
+
+    public function persistDatabaseUpload(FinanceExpenseEvidenceVersion $version, #[SensitiveParameter] string $bytes): void
+    {
+        $this->database->write($version, $bytes);
     }
 
     public function storageReady(): bool
+    {
+        if (app()->isProduction() && config('finance_expenses.readiness_verified') !== true) {
+            return false;
+        }
+
+        return match (config('finance_expenses.receipt_storage_driver')) {
+            'database' => $this->database->ready(),
+            'local' => $this->localStorageReady(),
+            default => false,
+        };
+    }
+
+    private function localStorageReady(): bool
     {
         if (! app()->isProduction()) {
             return true;
@@ -78,7 +118,7 @@ final class FinanceExpenseReceipts
         $root = realpath((string) config('filesystems.disks.finance_receipts.root'));
         $public = realpath(public_path());
 
-        return config('finance_expenses.readiness_verified') === true && $root !== false && $public !== false
+        return $root !== false && $public !== false
             && $root !== $public && ! str_starts_with($root, $public.DIRECTORY_SEPARATOR)
             && is_dir($root) && is_readable($root) && is_writable($root);
     }
@@ -94,8 +134,10 @@ final class FinanceExpenseReceipts
 
     public function verifiedBytes(FinanceExpenseEvidenceVersion $version, bool $provider = false): ?string
     {
+        $database = config('finance_expenses.receipt_storage_driver') === 'database';
         if ($version->scan_state !== 'clean' || ! $this->scannerReady() || ! $this->storageReady()
-            || ! preg_match('/\A[0-9a-f-]{36}\.(?:jpg|png|pdf)\z/', $version->receipt_path)
+            || str_starts_with($version->receipt_path, 'db/') !== $database
+            || ! preg_match('~\A(?:db/)?[0-9a-f-]{36}\.(?:jpg|png|pdf)\z~', $version->receipt_path)
             || ! preg_match('/\A[0-9a-f]{64}\z/', $version->receipt_sha256)
             || $version->receipt_size < 1 || $version->receipt_size > ($provider ? self::PROVIDER_MAX_BYTES : self::MAX_BYTES)
             || (self::FORMATS[pathinfo($version->receipt_path, PATHINFO_EXTENSION)] ?? null) !== $version->receipt_mime) {
@@ -103,21 +145,29 @@ final class FinanceExpenseReceipts
         }
 
         try {
-            $stream = $this->disk()->readStream($version->receipt_path);
-            if (! is_resource($stream)) {
-                return null;
-            }
-            try {
-                $bytes = stream_get_contents($stream, $version->receipt_size + 1);
-            } finally {
-                fclose($stream);
-            }
+            $bytes = $database ? $this->database->read($version) : $this->readLocal($version);
         } catch (Throwable) {
             return null;
         }
 
         return is_string($bytes) && strlen($bytes) === $version->receipt_size
             && hash_equals($version->receipt_sha256, hash('sha256', $bytes)) ? $bytes : null;
+    }
+
+    private function readLocal(FinanceExpenseEvidenceVersion $version): ?string
+    {
+        $stream = $this->disk()->readStream($version->receipt_path);
+        if (! is_resource($stream)) {
+            return null;
+        }
+
+        try {
+            $bytes = stream_get_contents($stream, $version->receipt_size + 1);
+
+            return $bytes === false ? null : $bytes;
+        } finally {
+            fclose($stream);
+        }
     }
 
     public function discard(string $path): void
@@ -138,9 +188,13 @@ final class FinanceExpenseReceipts
         return Storage::disk('finance_receipts');
     }
 
-    private function invalid(): never
+    private function invalid(bool $database): never
     {
-        throw ValidationException::withMessages(['receipt' => 'Upload a valid JPG, PNG, or PDF up to 10 MiB.']);
+        throw ValidationException::withMessages([
+            'receipt' => $database
+                ? 'Upload a valid JPG, PNG, or PDF up to 10,000,000 bytes.'
+                : 'Upload a valid JPG, PNG, or PDF up to 10 MiB.',
+        ]);
     }
 
     private function validStructure(#[SensitiveParameter] string $bytes, string $mime): bool

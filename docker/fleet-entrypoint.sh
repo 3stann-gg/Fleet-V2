@@ -15,7 +15,7 @@ initialize_receipts() {
     install -d -o www-data -g www-data -m 0700 "$receipt_root"
 }
 
-if ! initialize_receipts; then
+if [ "${FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER:-local}" = local ] && ! initialize_receipts; then
     echo 'Fleet could not initialize the private Finance receipt directory.' >&2
     export FINANCE_EXPENSE_READINESS_VERIFIED=false
 fi
