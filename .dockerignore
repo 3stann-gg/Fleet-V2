@@ -26,7 +26,13 @@
 !routes/
 !routes/**
 !docker/
+docker/**
 !docker/supervisord.conf
+!docker/finance-uploads.ini
+!docker/finance-clamd.conf
+!docker/finance-freshclam.conf
+!docker/fleet-entrypoint.sh
+!docker/finance-clamav.sh
 
 # Never copy host runtime state; Dockerfile creates writable runtime directories.
 bootstrap/cache/**

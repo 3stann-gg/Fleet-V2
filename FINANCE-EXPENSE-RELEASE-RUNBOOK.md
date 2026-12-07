@@ -24,18 +24,128 @@ Keep all five feature flags and the readiness switch false on the initial deploy
 | FINANCE_EXPENSE_EVIDENCE_BASE_URL | https://fleet.djnrmhs.com |
 | FINANCE_EXPENSE_EVIDENCE_URL_TTL_MINUTES | 30; exact approved value |
 | FINANCE_EXPENSE_EVIDENCE_TRUSTED_PROXIES | []; set JSON private ingress peer IPs or narrowly scoped CIDRs observed by PHP |
-| FINANCE_EXPENSE_CLAMAV_SOCKET | empty; set the provisioned absolute Unix socket path ending in .sock |
+| FINANCE_EXPENSE_CLAMAV_SOCKET | empty; /run/finance-clamav/clamd.sock starts the embedded scanner and updater |
 | FINANCE_EXPENSE_SCAN_TIMEOUT_SECONDS | 8; range 1–15 per ClamAV command |
 
 Finance origin is exact HTTPS on hospital-fms-hospital-fms.hostforgeplatforms.com. Allow direct port 443 egress to public IPv4 with DNS resolution, CA verification, and hostname verification. The client rejects redirects, proxies, and nonpublic DNS responses. Provide PHP 8.3 with cURL, OpenSSL, BCMath, Fileinfo, and current CA certificates. Use the same shared database or Redis cache and prefix across all workers. For database caching, verify both cache tables, including cache_locks. The expense quota is separate from Finance Budget and is limited to 60 provider requests per rolling minute, including lookups and retries.
 
-## Receipt storage and scanning
+Use the following read-only checks on each replica after deployment. Check the effective Laravel values, including any configuration cache, before testing the scanner. Keep FINANCE_EXPENSE_READINESS_VERIFIED false during infrastructure checks. The socket setting alone only runs the two ClamAV processes.
 
-Mount persistent private storage at /var/www/html/storage/app/finance-receipts. Apache serves /var/www/html/public and the public storage symlink targets storage/app/public. Keep the receipt path outside both. Use private receipt file permissions, restrict the directory to the runtime user and backup service, and make it readable and writable to PHP running as www-data. Every serving replica must see the same immutable bytes. A separate ephemeral volume on each replica is insufficient. Verify the bytes and checksum while serving from different workers and after an approved redeploy.
+    cd /var/www/html
+    curl --fail --silent --max-time 5 http://127.0.0.1/up >/dev/null
+    php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); foreach (["preparation_enabled","write_enabled","status_read_enabled","evidence_delivery_enabled","auto_sync_enabled","readiness_verified"] as $key) { $enabled = config("finance_expenses.".$key); if ($enabled !== false) { fwrite(STDERR,$key." is not false\n"); exit(1); } echo $key."=false\n"; }'
 
-Provide a supported ClamAV clamd daemon beside the workload or in a sidecar sharing a private Unix socket with PHP. Configure LocalSocket, restricted socket permissions (such as mode 0660 with a shared service group), and signature updates through FreshClam or equivalent managed updates. Do not expose the scanner over public TCP. Verify the database age, real clean fixture and standard harmless antivirus test file, and behavior when the scanner disconnects. The application requires a database timestamp no older than 72 hours and recognizes only the exact clean stream result. Use a consistent clock and UTC for the scanner. Set StreamMaxLength, MaxFileSize, and MaxScanSize to cover the 10 MiB application upload cap and allow enough room for scanning expected document contents. Enable alerts for scan-limit exceedance and encrypted documents so unscannable inputs fail closed. Have the platform owner verify file retention and antivirus behavior for encrypted and composite receipts before enabling uploads.
+## HostForge receipt volume
 
-Set PHP upload_max_filesize to at least 10M and post_max_size to at least 12M, and verify the matching Apache, HostForge and Cloudflare request-body limits. Allow the request to complete within PHP, Apache and edge gateway timeouts, with headroom for the application timeout. Outbound evidence remains limited to 10,000,000 bytes. Mount availability, private storage durability, scanner connectivity and correct edge behavior must be verified before setting FINANCE_EXPENSE_READINESS_VERIFIED=true. Keep preparation and delivery off if suitable HostForge storage or a private scanner socket cannot be provided.
+Use the repository Dockerfile and retain its entrypoint and Supervisor command. Mount a durable private volume at exactly /var/www/html/storage/app/finance-receipts. Apache serves /var/www/html/public. The public storage link, if installed, points to storage/app/public. The entrypoint sets the receipt directory itself to www-data:www-data and mode 0700 after the mount is attached. It leaves existing files and their permissions intact. Correct unsupported ownership, read-only mounts, or symlinks before use. Keep readiness disabled if initialization warns. A directory on the container overlay does not establish durability.
+
+Every writer and serving replica must see the same private bytes. Use a verified single replica if shared durable storage is unavailable. Budget capacity based on retained receipt count and the 10 MiB local upload ceiling, plus growth and snapshots. Take a consistent encrypted database backup and matching volume snapshot, keep the associated application key in the secret manager, and test restoration and SHA-256 verification together. If HostForge cannot provide the required mount, keep preparation and delivery off and obtain approval for a durable private-storage alternative. The application continues to use its local-disk backend.
+
+    cd /var/www/html
+    receipt_root=/var/www/html/storage/app/finance-receipts
+    stat -c '%U:%G %a %n' "$receipt_root"
+    test ! -L "$receipt_root"
+    awk -v path="$receipt_root" '$5 == path { print "Receipt volume mounted"; found=1 } END { exit !found }' /proc/self/mountinfo
+    su -s /bin/sh www-data -c 'test -r /var/www/html/storage/app/finance-receipts && test -w /var/www/html/storage/app/finance-receipts && test -x /var/www/html/storage/app/finance-receipts'
+
+Use an approved nonfinancial marker for the durability check. As www-data, create it with mktemp /var/www/html/storage/app/finance-receipts/.fleet-volume-check.XXXXXX, write a nonsecret string, and record its path and sha256sum. Compare the exact hash on every replica after an approved restart and redeployment, then remove only that marker. Keep it out of the application receipt workflow.
+
+## Embedded ClamAV
+
+The image installs Debian clamav-daemon, clamav-freshclam, and clamdscan. Supervisor starts one clamd and one FreshClam process as clamav when FINANCE_EXPENSE_CLAMAV_SOCKET=/run/finance-clamav/clamd.sock. With the socket setting empty, both exit by design. The socket is clamav:clamav mode 0660 inside a mode 0750 directory. Apache's www-data account belongs to the clamav group. Keep the connection Unix-only. A separate scanner is compatible only if HostForge can securely share a Unix socket with Fleet and support these access, resource, and update controls. This release assumes no such HostForge provision.
+
+The scanner waits up to 15 minutes for the official main, daily, and bytecode databases. Apache and the Laravel scheduler start independently. Failed scanner processes stay stopped. FreshClam makes six update checks daily, allows five minutes per signature download attempt, verifies new databases, and requires DNS and HTTPS to the official ClamAV CDN. clamd checks the databases every five minutes and reloads without overlapping engines. Use a single updater per signature directory. An optional persistent signature cache at /var/lib/clamav must use a single writer and clamav ownership. Otherwise each replica uses its own cache.
+
+The application uses NUL-framed VERSION and INSTREAM and accepts an exact clean result for the submitted bytes. It refuses signatures older than 72 hours and quarantines any non-clean result or scanner failure. The default eight-second deadline applies separately to each command. The daemon allows two scanner threads, a queue of eight, a 10 MiB stream and per-file limit, and a 50 MiB aggregate scan limit. It flags encrypted files and supported scan-limit exceedances.
+
+ClamAV recommends 3–4 GiB RAM for container scanning, one 2 GHz or faster CPU, and 5 GiB of free disk for ClamAV itself. Budget additional headroom for Fleet and FreshClam database validation. Start capacity testing at 6 GiB RAM and two vCPUs per enabled replica and measure startup, scan, reload and update peaks. This is a planning recommendation. HostForge capacity is unverified. Size the private receipt volume separately. [ClamAV resource requirements](https://docs.clamav.net/#recommended-system-requirements)
+
+    supervisorctl -c /etc/supervisor/conf.d/fleet.conf status
+    stat -c '%U:%G %a %n' /run/finance-clamav /run/finance-clamav/clamd.sock
+    su -s /bin/sh www-data -c 'id; clamdscan --config-file=/etc/clamav/finance-clamd.conf --ping=1; clamdscan --config-file=/etc/clamav/finance-clamd.conf --version'
+
+If signatures arrive after the startup deadline, start the stopped scanner with supervisorctl -c /etc/supervisor/conf.d/fleet.conf start finance-clamd. If the updater failed, fix the cause and use the corresponding start finance-freshclam command only when no updater is running. Keep readiness and all expense flags off during the checks.
+
+Use two approved temporary fixtures outside the receipt directory, one harmless clean file and the official harmless EICAR antivirus test file. From the container shell, substitute their exact paths and run the following commands. Require exit zero for the clean file and exit one with FOUND for EICAR. A connection error is not a successful detection. Run the application's scanner adapter against the same fixtures and verify that it accepts the clean bytes and rejects the EICAR bytes. Remove the temporary fixtures when done. [Official harmless EICAR test file](https://www.eicar.org/download-anti-malware-testfile/)
+
+    su -s /bin/sh www-data -c 'clamdscan --stream --config-file=/etc/clamav/finance-clamd.conf /tmp/fleet-clean.txt'
+    su -s /bin/sh www-data -c 'clamdscan --stream --config-file=/etc/clamav/finance-clamd.conf /tmp/fleet-eicar.com.txt'
+    cd /var/www/html
+    su -s /bin/sh www-data -c 'php' <<'PHP'
+    <?php
+    require 'vendor/autoload.php';
+    $app = require 'bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    $scanner = $app->make(App\Services\ClamAvFinanceExpenseScanner::class);
+    $clean = file_get_contents('/tmp/fleet-clean.txt');
+    $eicar = file_get_contents('/tmp/fleet-eicar.com.txt');
+    if (!is_string($clean) || !is_string($eicar) || !$scanner->ready()
+        || !$scanner->isClean($clean, 'text/plain') || $scanner->isClean($eicar, 'text/plain')) {
+        exit(1);
+    }
+    echo "Scanner adapter checks passed\n";
+    PHP
+
+## Upload configuration and Apache verification
+
+The image installs docker/finance-uploads.ini into /usr/local/etc/php/conf.d/ for CLI and Apache PHP. Expect upload_max_filesize=10M and post_max_size=12M. The extra 2 MiB allows for multipart overhead. Keep Apache, HostForge and Cloudflare request-body limits at or above 12 MiB for receipt uploads. Verify memory, input time, execution time and gateway timeout headroom at realistic concurrency. Application uploads remain capped at 10 MiB and the provider-facing receipt remains capped at 10,000,000 bytes.
+
+    apache2ctl -t
+    apache2ctl -M | grep php_module
+    php --ini
+    php -r 'foreach (["upload_max_filesize","post_max_size","memory_limit","max_input_time","max_execution_time"] as $key) echo "$key=", ini_get($key), PHP_EOL;'
+
+Use this root-console probe to verify Apache PHP without publishing diagnostics. It uses the installed Apache PHP module on container loopback and leaves the running Fleet listener and public document root alone.
+
+    (
+        set -eu
+        probe=$(mktemp -d /tmp/fleet-upload-probe.XXXXXX)
+        apache_pid=
+        trap 'if [ -n "$apache_pid" ]; then kill "$apache_pid" 2>/dev/null || true; wait "$apache_pid" 2>/dev/null || true; fi; rm -f "$probe/httpd.conf" "$probe/httpd.pid" "$probe/error.log" "$probe/limits.php"; rmdir "$probe"' EXIT
+        chmod 0755 "$probe"
+        cat > "$probe/httpd.conf" <<EOF
+    ServerRoot "/etc/apache2"
+    ServerName localhost
+    Listen 127.0.0.1:18081
+    PidFile "$probe/httpd.pid"
+    ErrorLog "$probe/error.log"
+    IncludeOptional /etc/apache2/mods-enabled/*.load
+    TypesConfig /etc/mime.types
+    User www-data
+    Group www-data
+    DocumentRoot "$probe"
+    <Directory "$probe">
+        AllowOverride None
+        Require local
+        <Files "limits.php">
+            SetHandler application/x-httpd-php
+        </Files>
+    </Directory>
+    EOF
+        cat > "$probe/limits.php" <<'PHP'
+    <?php
+    header('Content-Type: text/plain');
+    if (PHP_SAPI !== 'apache2handler' || ini_get('upload_max_filesize') !== '10M' || ini_get('post_max_size') !== '12M') {
+        http_response_code(500);
+    }
+    echo PHP_SAPI, "\n";
+    foreach (['upload_max_filesize','post_max_size','memory_limit','max_input_time','max_execution_time'] as $key) {
+        echo $key, '=', ini_get($key), "\n";
+    }
+    PHP
+        chmod 0644 "$probe/limits.php"
+        apache2 -t -f "$probe/httpd.conf"
+        setsid apache2 -f "$probe/httpd.conf" -DFOREGROUND &
+        apache_pid=$!
+        for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:18081/limits.php; then exit 0; fi
+            sleep 1
+        done
+        cat "$probe/error.log" >&2
+        exit 1
+    )
+
+Review HostForge-specific overrides to the live Apache command, vhost directives and PHP scan directory before relying on this result. If the platform uses another PHP SAPI or injects overrides, verify the actual runtime using an equivalent loopback-only probe.
 
 ## Evidence host and caching
 
@@ -50,14 +160,24 @@ In Cloudflare Cache Rules, set **Cache eligibility → Bypass cache** for this e
 
 The expression matches every query-string variant. No Worker, Cache Everything rule, transform, or intermediary should cache evidence success or error responses. Verify Cache-Control contains private and no-store. Verify requests through the actual edge do not become cache hits, including malformed and expired links. Do not distribute valid signed URLs while testing.
 
-Exclude this route from full-URL logs and traces in Cloudflare, the HostForge proxy, Apache, APM and analytics. For Apache access logs, use a path-only format such as %m %U %>s for this route (never %r, %q or the Referer), or omit this route with a SetEnvIf Request_URI condition and CustomLog env=!finance_evidence. Verify the actual Apache virtual host and upstream proxy use the intended settings. Check logs with a dummy query marker before enabling delivery. Verify that request bodies and auth headers are redacted for outbound Finance client telemetry. The application keeps receipt URLs out of the local expense operation and browser and returns private/no-store headers itself.
+Exclude this route from full-URL logs and traces in Cloudflare, the HostForge proxy, Apache, APM and analytics. In the active Apache virtual host, use a path-only format such as %m %U %>s for this route or omit it using a SetEnvIf Request_URI condition and CustomLog env=!finance_evidence. Ensure every combined access sink skips it. Do not record %r, %q, or the Referer. Verify the actual Apache virtual host and the upstream proxy with a dummy query marker, including an error response, before enabling delivery. Redact bodies and auth headers in outbound Finance telemetry. The application keeps signed receipt URLs out of expense records and browser responses and returns private/no-store headers itself.
+
+For the default Apache virtual host, replace its unconditional combined access log with the two conditional log entries below as part of an approved configuration release. Apply equivalent masking at HostForge and Cloudflare. Check that no other access sink or error-page trace records the marker.
+
+    SetEnvIf Request_URI "^/api/v1/integrations/finance/evidence(/|$)" finance_evidence
+    CustomLog ${APACHE_LOG_DIR}/access.log combined env=!finance_evidence
+    CustomLog ${APACHE_LOG_DIR}/access.log "%m %U %>s" env=finance_evidence
+
+With evidence delivery off, the owner can check the edge using an unsigned request and a nonsecret marker. Expect a 404 with Cache-Control containing private and no-store, no edge cache hit on a repeated request, and no query marker in access or tracing logs. During later authorized receipt delivery verification, confirm that an expired or tampered signature also produces a noncacheable error.
+
+    curl --silent --show-error --max-time 10 -D - -o /dev/null 'https://fleet.djnrmhs.com/api/v1/integrations/finance/evidence/00000000-0000-0000-0000-000000000000?audit=phase10h-log-probe'
 
 Reference documentation: [Cloudflare cache bypass](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/) and [ClamD protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html).
 
 ## Migration, backups, and rollback
 
 1. Keep expense features disabled. Verify the deployed commit, all existing migration status, and health. Take a consistent encrypted database backup and an immutable snapshot of the private receipt volume. Keep the corresponding APP_KEY available to the restore process through the secret manager. Test restore with both backups and verify stored SHA-256 checksums.
-2. Apply the three additive Finance expense migrations with php artisan migrate --force --no-interaction in the approved deployment process. Inspect php artisan migrate:status --no-interaction. The new workflow schema backfills active receipt claims and keeps old snapshots and identity columns. Resolve any pre-existing duplicate or invalid legacy identities before migrating. The new migration transfers active uniqueness to the dedicated receipt-claim table. Keep expense workers quiescent during the migration.
+2. The owner confirmed that the three Finance expense migrations and the Clinic1 dispatch lifecycle migration are already applied in Batch 13. Use php artisan migrate:status --no-interaction to verify. This infrastructure release has no migrations to execute. Do not repeat or roll back the completed migrations.
 3. Refresh Laravel configuration on every replica under the injected runtime environment and verify effective flags without displaying secrets. Verify scanner, storage, edge controls and authorization. Prepare only a legitimate invoice with the Finance team. Do not use synthetic records in production.
 4. During the separately authorized activation, obtain the dedicated key, confirm Finance has enabled its expense endpoints, verify connectivity within the approved scope, then enable only the necessary capabilities for the first authorized invoice. Verify SUBMITTED and the receipt copy with Finance. Confirm there was no immediate AP bill, journal, commitment, voucher, or payment.
 5. To stop activity, turn off preparation, status read, writes and evidence delivery as appropriate. Refresh effective configuration on every replica and drain in-flight requests. Reconcile any ambiguous operation with Finance using its permanent ID and original revision. Preserve receipts, operation records and claims. After provider activity, prefer a forward fix or code rollback with feature flags off and the schema retained. The workflow migration refuses rollback after v1 validation snapshots, intents, observations or checkpoints exist.
