@@ -8,6 +8,7 @@ use App\Models\FuelLog;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\ClamAvFinanceExpenseScanner;
+use App\Services\FinanceExpenseEvidenceDelivery;
 use App\Services\FinanceExpenseHttpClient;
 use App\Services\FinanceExpenseReceipts;
 use App\Services\FinanceExpenseReceiptScanner;
@@ -430,17 +431,23 @@ function expenseProviderOperation(FuelLog $fuel, string $action): string
     return route('fuel.finance-expense.operation', [$fuel, $action]);
 }
 
-function expenseProviderFixture(TestCase $test, ?UploadedFile $receipt = null): array
+function expenseProviderFixture(TestCase $test, ?UploadedFile $receipt = null, bool $inline = false): array
 {
     $preparer = User::factory()->create(['role' => 'maintenance']);
     $validator = User::factory()->create(['role' => 'fleet_manager']);
     expenseProviderPilot($preparer, $validator);
+    if ($inline) {
+        expenseDatabaseStorage();
+        config(['finance_expenses.inline_receipts_enabled' => true, 'finance_expenses.capstone_document_policy' => 'synthetic']);
+        app()->forgetInstance(FinanceExpenseReceiptScanner::class);
+    }
+    $acknowledgement = $inline ? ['capstone_policy_acknowledged' => true] : [];
     $fuel = expenseFuel();
     $test->actingAs($preparer)->post(route('fuel.finance-expense.store', $fuel),
-        expenseEvidence($receipt ? ['receipt' => $receipt] : []))->assertOk();
+        expenseEvidence($acknowledgement + ($receipt ? ['receipt' => $receipt] : [])))->assertOk();
     $expense = FinanceExpense::query()->where('source_fuel_log_id', $fuel->id)->sole();
     $confirmation = ['confirm' => true, 'evidence_version_id' => $expense->currentEvidence->id, 'revision' => 1];
-    $test->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), $confirmation)->assertOk();
+    $test->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), $confirmation + $acknowledgement)->assertOk();
 
     return [$preparer, $validator, $fuel, $expense, $confirmation];
 }
@@ -657,6 +664,182 @@ it('resends only after authoritative absence using immutable semantics and a new
         ->and($expense->operations()->sole()->attempts)->toBe(2)->and($expense->fresh()->accepted_revision)->toBe(1);
 });
 
+it('sends exactly 5 MiB inline as standard padded Base64 without retaining receipt contents', function () {
+    $pdf = expenseFixturePdf(5_242_880);
+    [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this,
+        UploadedFile::fake()->createWithContent('boundary.pdf', $pdf), inline: true);
+    $version = $expense->currentEvidence;
+    expect($version->scan_state)->toBe('unscanned')
+        ->and($version->details['capstone_policy_acknowledged'])->toBeTrue()
+        ->and($expense->requests()->sole()->snapshot['evidence'])->toHaveKeys(['sha256', 'file_name'])
+        ->not->toHaveKey('content_base64');
+
+    $this->actingAs($actor)->get(route('fuel.finance-expense.show', $fuel))
+        ->assertSee('Antivirus scanning was not performed')->assertSee('5,242,880 bytes')->assertSee('1–2 MB')
+        ->assertSee('Stored file checksum verified')->assertDontSee('Antivirus scan passed');
+    $download = $this->get(route('fuel.finance-expense.download', [$fuel, 1]))->assertOk()
+        ->assertHeader('X-Content-Type-Options', 'nosniff')->assertHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    expect($download->getContent() === $pdf)->toBeTrue();
+    unset($download);
+    $this->actingAs(User::factory()->create(['role' => 'driver']))
+        ->get(route('fuel.finance-expense.download', [$fuel, 1]))->assertForbidden();
+
+    $wireDigest = null;
+    Http::fake(function (Request $request) use ($pdf, &$wireDigest) {
+        $wire = $request->data();
+        $encoded = $wire['evidence']['content_base64'];
+        expect($request->method())->toBe('POST')
+            ->and($request->header('Content-Type'))->toBe(['application/json'])
+            ->and($request->header('X-API-Key'))->toBe(['synthetic-expense-credential'])
+            ->and($wire['evidence'])->not->toHaveKey('url')
+            ->and(strlen($encoded))->toBe(6_990_508)
+            ->and(str_ends_with($encoded, '='))->toBeTrue()
+            ->and($encoded === base64_encode($pdf))->toBeTrue()
+            ->and(base64_decode($encoded, true) === $pdf)->toBeTrue()
+            ->and(strlen($request->body()))->toBeLessThanOrEqual(7_500_000);
+        $wireDigest = hash('sha256', $request->body());
+        if (getenv('FLEET_INLINE_TEST_RESOURCE_REPORT') === '1') {
+            fwrite(STDERR, sprintf("Inline fixture JSON bytes %d; PHP peak bytes %d\n", strlen($request->body()), memory_get_peak_usage(true)));
+        }
+
+        return Http::response(expenseProviderJson($wire) + ['duplicate' => true], 200);
+    });
+    $this->actingAs($actor)->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertOk()->assertDontSee('content_base64');
+    $operation = $expense->operations()->sole();
+    expect($operation->state)->toBe('accepted')->and($operation->payload['evidence'])->not->toHaveKey('url')
+        ->not->toHaveKey('content_base64');
+    $transportVariant = $operation->payload;
+    $transportVariant['evidence']['content_base64'] = 'Synthetic transport-only value';
+    expect(FinanceExpensePayload::semanticDigest($transportVariant))->toBe($operation->semantic_digest);
+    $transportVariant['evidence']['sha256'] = hash('sha256', 'Different synthetic evidence');
+    expect(FinanceExpensePayload::semanticDigest($transportVariant))->not->toBe($operation->semantic_digest);
+    expect($expense->events()->where('type', 'dispatch_started')->sole()->wire_digest)->toBe($wireDigest);
+    expect(app(FinanceExpenseEvidenceDelivery::class)->enabled())->toBeFalse();
+    Storage::disk('finance_receipts')->assertDirectoryEmpty('/');
+    Http::assertSentCount(1);
+});
+
+it('requires capstone acknowledgements and rejects oversized or spoofed inline uploads', function () {
+    expenseDatabaseStorage();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    $validator = User::factory()->create(['role' => 'fleet_manager']);
+    expenseProviderPilot($actor, $validator);
+    app()->forgetInstance(FinanceExpenseReceiptScanner::class);
+    config(['finance_expenses.inline_receipts_enabled' => true, 'finance_expenses.capstone_document_policy' => 'synthetic']);
+    $fuel = expenseFuel();
+    $store = route('fuel.finance-expense.store', $fuel);
+    $ack = ['capstone_policy_acknowledged' => true];
+    $this->actingAs($actor)->post($store, expenseEvidence())->assertUnprocessable()->assertJsonValidationErrors('capstone_policy_acknowledged');
+    foreach ([
+        UploadedFile::fake()->createWithContent('oversized.pdf', expenseFixturePdf(5_242_881)),
+        UploadedFile::fake()->createWithContent('heic.jpg', "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00heicmif1"),
+        UploadedFile::fake()->createWithContent('malformed.pdf', "%PDF-malformed\n%%EOF\n"),
+    ] as $file) {
+        $this->post($store, expenseEvidence($ack + ['receipt' => $file]))->assertUnprocessable()->assertJsonValidationErrors('receipt');
+    }
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 0);
+    $this->post($store, expenseEvidence($ack))->assertOk();
+    $version = FinanceExpense::query()->sole()->currentEvidence;
+    $input = ['evidence_version_id' => $version->id];
+    $validate = route('fuel.finance-expense.validate', $fuel);
+    $this->actingAs($validator)->postJson($validate, $input)->assertUnprocessable()->assertJsonValidationErrors('receipt');
+    $this->postJson($validate, $input + $ack)->assertOk();
+    $download = route('fuel.finance-expense.download', [$fuel, 1]);
+    config(['finance_expenses.receipt_keys' => []]);
+    $this->get($download)->assertNotFound();
+
+    config(['finance_expenses.receipt_storage_driver' => 'local']);
+    $this->actingAs($actor)->post($store, expenseEvidence($ack))->assertForbidden();
+    Storage::disk('finance_receipts')->assertDirectoryEmpty('/');
+    Http::assertNothingSent();
+});
+
+it('keeps strict inline mode closed and preserves historical quarantine and oversized receipts', function () {
+    expenseDatabaseStorage();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    $validator = User::factory()->create(['role' => 'fleet_manager']);
+    expenseProviderPilot($actor, $validator);
+    $oldFuel = expenseFuel();
+    $old = UploadedFile::fake()->createWithContent('historical.pdf', expenseFixturePdf(5_242_881));
+    $this->actingAs($actor)->post(route('fuel.finance-expense.store', $oldFuel), expenseEvidence(['receipt' => $old]))->assertOk();
+    app()->forgetInstance(FinanceExpenseReceiptScanner::class);
+    $pendingFuel = expenseFuel();
+    $pending = expenseEvidence(['receipt_number' => '001-010']);
+    $pendingRoute = route('fuel.finance-expense.store', $pendingFuel);
+    $this->post($pendingRoute, $pending)->assertOk();
+    config(['finance_expenses.inline_receipts_enabled' => true]);
+    $this->post($pendingRoute, $pending)->assertForbidden();
+    config(['finance_expenses.capstone_document_policy' => 'synthetic']);
+    app()->instance('env', 'production');
+    expect(app(FinanceExpenseReceipts::class)->capstoneEnabled())->toBeFalse();
+    app()->instance('env', 'testing');
+    $original = FinanceExpense::query()->where('source_fuel_log_id', $oldFuel->id)->sole()->currentEvidence;
+    $this->get(route('fuel.finance-expense.download', [$oldFuel, 1]))->assertOk();
+    $this->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $oldFuel), ['evidence_version_id' => $original->id])
+        ->assertUnprocessable()->assertSee('5,242,880 bytes');
+    $quarantine = FinanceExpense::query()->where('source_fuel_log_id', $pendingFuel->id)->sole()->currentEvidence;
+    $this->actingAs($actor)->post($pendingRoute, array_replace($pending, [
+        'expected_evidence_version_id' => $quarantine->id, 'capstone_policy_acknowledged' => true,
+    ]))->assertUnprocessable()->assertJsonValidationErrors('receipt');
+    expect($quarantine->fresh()->scan_state)->toBe('quarantined');
+    $this->get(route('fuel.finance-expense.download', [$pendingFuel, 1]))->assertNotFound();
+});
+
+it('blocks inline evidence rejection from retries and preserves the claim during reconciliation', function (string $error) {
+    [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: true);
+    Http::fake(fn (Request $request) => $request->method() === 'GET'
+        ? Http::response(['error' => 'NOT_FOUND', 'message' => 'Fixture absent'], 404)
+        : Http::response(['error' => $error, 'message' => 'Fixture evidence rejection'], 422));
+    $this->actingAs($actor)->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertOk();
+    $this->postJson(expenseProviderOperation($fuel, 'retry'), ['confirm' => true, 'evidence_reviewed' => true])->assertForbidden();
+    $this->postJson(expenseProviderOperation($fuel, 'refresh'))->assertOk();
+    $operation = $expense->operations()->sole();
+    expect($operation->attempts)->toBe(1)->and($operation->lookups)->toBe(1)
+        ->and($operation->result_code)->toBe(strtolower($error))
+        ->and($operation->state)->toBe('reconciliation_required')
+        ->and(DB::table('finance_expense_receipt_claims')->count())->toBe(1);
+    Http::assertSentCount(2);
+})->with(['EVIDENCE_INVALID', 'EVIDENCE_CHECKSUM_MISMATCH']);
+
+it('reconstructs the same inline request only after authoritative absence and bounds serialized JSON', function () {
+    [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: true);
+    $wire = [];
+    Http::fake(function (Request $request) use (&$wire) {
+        if ($request->method() === 'GET') {
+            return Http::response(['error' => 'NOT_FOUND', 'message' => 'Fixture absent'], 404);
+        }
+        $wire[] = hash('sha256', $request->body());
+        expect($request->data()['evidence'])->not->toHaveKey('url')->toHaveKey('content_base64');
+        if (count($wire) === 1) {
+            throw new ConnectionException('Synthetic timeout');
+        }
+
+        return Http::response(expenseProviderJson($request->data()) + ['duplicate' => false], 201);
+    });
+    $client = app(FinanceExpenseHttpClient::class);
+    expect($client->write('submit', $expense->fleet_transaction_id, ['fixture' => str_repeat('/', 7_500_000)])['code'])->toBe('unavailable');
+    Http::assertNothingSent();
+    $this->actingAs($actor)->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertOk();
+    $this->postJson(expenseProviderOperation($fuel, 'retry'), ['confirm' => true])->assertOk();
+    expect($wire)->toHaveCount(2)->and($wire[0])->toBe($wire[1])
+        ->and($expense->operations()->sole()->attempts)->toBe(2)->and($expense->fresh()->accepted_revision)->toBe(1);
+});
+
+it('discards a provider response that reflects inline receipt contents into a status field', function () {
+    [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: true);
+    Http::fake(function (Request $request) {
+        $requestData = $request->data();
+        $result = expenseProviderJson($requestData, overrides: [
+            'review_remarks' => substr($requestData['evidence']['content_base64'], 0, 80),
+        ]);
+
+        return Http::response($result + ['duplicate' => false], 201);
+    });
+    $this->actingAs($actor)->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertOk();
+    expect($expense->fresh()->provider_observation)->toBeNull()
+        ->and($expense->operations()->sole()->result_code)->toBe('ambiguous');
+});
+
 it('fails closed on invalid provider success and unexpected later-phase statuses', function ($override) {
     [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this);
     Http::fake(fn (Request $request) => Http::response(
@@ -679,11 +862,12 @@ it('fails closed on invalid provider success and unexpected later-phase statuses
     'paid' => [['status' => 'PAID']],
 ]);
 
-it('reconciles a returned correction, replaces the old claim only upon acceptance and cancels idempotently', function () {
-    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this);
+it('reconciles a returned correction, replaces the old claim only upon acceptance and cancels idempotently', function (bool $inline) {
+    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: $inline);
+    $acknowledgement = $inline ? ['capstone_policy_acknowledged' => true] : [];
     $provider = null;
     $failCorrection = true;
-    Http::fake(function (Request $request) use (&$provider, &$failCorrection, $expense) {
+    Http::fake(function (Request $request) use (&$provider, &$failCorrection, $expense, $inline) {
         $wire = $request->data();
         $duplicate = false;
         if ($request->method() === 'GET') {
@@ -701,6 +885,10 @@ it('reconciles a returned correction, replaces the old claim only upon acceptanc
         if ($request->method() === 'PUT') {
             expect($request->url())->toEndWith('/expenses/'.$expense->fleet_transaction_id)
                 ->and($wire['revision'])->toBe(2)->and($wire['receipt_number'])->toBe('A000-205');
+            if ($inline) {
+                expect($wire['evidence'])->not->toHaveKey('url')
+                    ->and(hash('sha256', base64_decode($wire['evidence']['content_base64'], true)))->toBe($wire['evidence']['sha256']);
+            }
             $history[] = ['sequence' => 3, 'status' => 'SUBMITTED', 'revision' => 2, 'at' => '2026-12-06T01:03:02.123Z',
                 'by' => 'FLEET_API', 'remarks' => null];
             $prior = $current['revisions'][0];
@@ -732,14 +920,14 @@ it('reconciles a returned correction, replaces the old claim only upon acceptanc
     $this->postJson(expenseProviderOperation($fuel, 'refresh'))->assertOk();
     $this->get(route('fuel.finance-expense.show', $fuel))->assertSee('Prepare corrected evidence')->assertDontSee('<b>Correct receipt</b>', false);
     $oldClaim = $expense->canonical_document_claim;
-    $this->post(route('fuel.finance-expense.store', $fuel), expenseEvidence([
+    $this->post(route('fuel.finance-expense.store', $fuel), expenseEvidence($acknowledgement + [
         'expected_evidence_version_id' => $expense->currentEvidence->id, 'receipt_number' => '000-205',
     ]))->assertOk();
     $claims = DB::table('finance_expense_receipt_claims')->where('finance_expense_id', $expense->id);
     expect($claims->count())->toBe(2)->and((clone $claims)->where('document_key', $oldClaim)->exists())->toBeTrue();
     $version = $expense->fresh()->currentEvidence;
     $confirmation['evidence_version_id'] = $version->id;
-    $this->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), $confirmation)->assertOk();
+    $this->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), $confirmation + $acknowledgement)->assertOk();
     $this->actingAs($actor)->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertUnprocessable();
     $confirmation['revision'] = 2;
     $this->postJson(expenseProviderOperation($fuel, 'submit'), $confirmation)->assertOk();
@@ -756,7 +944,7 @@ it('reconciles a returned correction, replaces the old claim only upon acceptanc
         ->and($expense->operations()->where('kind', 'cancel')->sole()->attempts)->toBe(1)
         ->and($expense->providerEvents()->count())->toBe(4);
     Http::assertSentCount(6);
-});
+})->with(['signed receipt' => [false], 'inline receipt' => [true]]);
 
 it('retains the claim when Finance rejects the expense and ignores older observations', function () {
     [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this);

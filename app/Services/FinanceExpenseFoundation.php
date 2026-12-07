@@ -29,6 +29,14 @@ final class FinanceExpenseFoundation
     public function prepare(FuelLog $fuelLog, User $actor, #[SensitiveParameter] array $details, #[SensitiveParameter] ?UploadedFile $file): void
     {
         abort_unless($this->policy->prepare($actor, $fuelLog), 403);
+        $acknowledged = ($details['capstone_policy_acknowledged'] ?? false) === true;
+        unset($details['capstone_policy_acknowledged']);
+        if ($this->receipts->capstoneEnabled()) {
+            if (! $acknowledged) {
+                throw ValidationException::withMessages(['receipt' => 'Acknowledge the limited document policy before saving evidence.']);
+            }
+            $details['capstone_policy_acknowledged'] = true;
+        }
         $namespace = config('finance_expenses.instance_namespace');
         $identity = FinanceExpenseContract::transactionId($namespace, (string) $fuelLog->getKey());
         if ($identity === null) {
@@ -83,6 +91,12 @@ final class FinanceExpenseFoundation
                 if ($receipt === null) {
                     throw ValidationException::withMessages(['receipt' => 'Attach the original receipt to prepare this expense.']);
                 }
+                if ($uploaded !== null && $uploaded['scan_state'] === 'unscanned'
+                    && FinanceExpenseEvidenceVersion::query()->useWritePdo()
+                        ->where('receipt_sha256', $uploaded['receipt_sha256'])
+                        ->whereNotIn('scan_state', ['clean', 'unscanned'])->exists()) {
+                    throw ValidationException::withMessages(['receipt' => 'This file cannot be accepted under the limited document policy.']);
+                }
 
                 $screenedAt = null;
                 if (($details['procurement_status'] ?? null) === 'clear' && ! empty($details['procurement_reference'])) {
@@ -112,9 +126,9 @@ final class FinanceExpenseFoundation
         }
     }
 
-    public function validate(FuelLog $fuelLog, User $actor, int $versionId): void
+    public function validate(FuelLog $fuelLog, User $actor, int $versionId, bool $acknowledged = false): void
     {
-        DB::transaction(function () use ($fuelLog, $actor, $versionId): void {
+        DB::transaction(function () use ($fuelLog, $actor, $versionId, $acknowledged): void {
             $locked = FuelLog::query()->lockForUpdate()->findOrFail($fuelLog->id);
             abort_unless($this->policy->validate($actor, $locked), 403);
             $expense = $this->find($locked);
@@ -124,6 +138,9 @@ final class FinanceExpenseFoundation
             }
             if ((int) $version->prepared_by === (int) $actor->id) {
                 abort(403, 'A separate pilot validator must review the evidence.');
+            }
+            if ($version->scan_state === 'unscanned' && ! $acknowledged) {
+                throw ValidationException::withMessages(['receipt' => 'Acknowledge that antivirus scanning was not performed.']);
             }
 
             $blockers = $this->eligibility->blockers($locked, $expense, $version);

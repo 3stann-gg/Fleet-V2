@@ -41,7 +41,9 @@ class PrepareFinanceExpenseRequest extends FormRequest
                     $fail('Enter a valid date that is not in the future in the hospital time zone.');
                 }
             }],
-            'receipt' => ['nullable', 'file', 'max:'.intdiv(FinanceExpenseReceipts::MAX_BYTES, 1024)],
+            'receipt' => ['nullable', 'file', 'max:'.(FinanceExpenseReceipts::inlineEnabled() ? 5120 : 10240)],
+            'capstone_policy_acknowledged' => app(FinanceExpenseReceipts::class)->capstoneEnabled()
+                ? ['required', 'accepted'] : ['exclude'],
             'finance_fuel_type' => ['nullable', Rule::in(FinanceExpenseContract::FUEL_TYPES)],
             'invoice_type' => ['nullable', Rule::in(['external', 'internal_stock', 'prepaid', 'reimbursement', 'unknown'])],
             'settlement_status' => ['nullable', Rule::in(['unpaid', 'paid', 'partial', 'unknown'])],

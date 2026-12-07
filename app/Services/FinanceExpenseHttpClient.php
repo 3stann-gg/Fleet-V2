@@ -22,6 +22,8 @@ final class FinanceExpenseHttpClient
 
     private const MAX_REQUEST_BYTES = 16_384;
 
+    public const MAX_INLINE_REQUEST_BYTES = 7_500_000;
+
     private const MAX_RESPONSE_BYTES = 1_048_576;
 
     public function __construct(private readonly Factory $http, private readonly FinanceHostResolver $resolver) {}
@@ -56,16 +58,37 @@ final class FinanceExpenseHttpClient
         return $this->send('GET', self::PATH, $query, limit: $limit);
     }
 
-    public function write(string $operation, string $id, #[SensitiveParameter] array $payload): array
+    public function encodeWrite(string $operation, #[SensitiveParameter] array $payload): ?string
     {
+        try {
+            $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+            return strlen($body) <= $this->requestLimit($operation) ? $body : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    public function write(string $operation, string $id, #[SensitiveParameter] array|string $payload): array
+    {
+        $body = is_string($payload) ? $payload : $this->encodeWrite($operation, $payload);
+        if ($body === null || strlen($body) > $this->requestLimit($operation)) {
+            return ['code' => 'unavailable'];
+        }
         $path = $this->idPath($id);
 
         return match ($operation) {
-            'submit' => $this->send('POST', self::PATH, $payload, $id, $operation),
-            'correct' => $this->send('PUT', $path, $payload, $id, $operation),
-            'cancel' => $this->send('POST', $path.'/cancel', $payload, $id, $operation),
+            'submit' => $this->send('POST', self::PATH, $body, $id, $operation),
+            'correct' => $this->send('PUT', $path, $body, $id, $operation),
+            'cancel' => $this->send('POST', $path.'/cancel', $body, $id, $operation),
             default => ['code' => 'unavailable'],
         };
+    }
+
+    private function requestLimit(string $operation): int
+    {
+        return FinanceExpenseReceipts::inlineEnabled() && in_array($operation, ['submit', 'correct'], true)
+            ? self::MAX_INLINE_REQUEST_BYTES : self::MAX_REQUEST_BYTES;
     }
 
     private function idPath(string $id): string
@@ -78,7 +101,7 @@ final class FinanceExpenseHttpClient
     private function send(
         string $method,
         string $path,
-        #[SensitiveParameter] array $input,
+        #[SensitiveParameter] array|string $input,
         ?string $id = null,
         ?string $operation = null,
         int $limit = 50,
@@ -91,8 +114,9 @@ final class FinanceExpenseHttpClient
         $key = config('finance_expenses.api_key');
         $budget = new FinanceRequestBudget('expense');
         try {
-            if ($method !== 'GET' && strlen(json_encode($input, JSON_THROW_ON_ERROR)) > self::MAX_REQUEST_BYTES) {
-                return ['code' => 'unavailable'];
+            $receiptPrefix = '';
+            if (is_string($input) && preg_match('~"content_base64":"([A-Za-z0-9+/=]{16,64})~', $input, $matches)) {
+                $receiptPrefix = $matches[1];
             }
             $addresses = $this->resolver->addresses(self::HOST);
             foreach ($addresses as $address) {
@@ -123,7 +147,7 @@ final class FinanceExpenseHttpClient
                         return $next($request, $options);
                     };
                 })->beforeSending(fn () => $budget->reserve())
-                ->send($method, 'https://'.self::HOST.$path, [$method === 'GET' ? 'query' : 'json' => $input]);
+                ->send($method, 'https://'.self::HOST.$path, [$method === 'GET' ? 'query' : 'body' => $input]);
 
             if ($response->status() === 429) {
                 $budget->recordRetryAfter($response->header('Retry-After'));
@@ -139,11 +163,11 @@ final class FinanceExpenseHttpClient
             }
             $raw = Utils::copyToString($stream, self::MAX_RESPONSE_BYTES + 1);
             $body = strlen($raw) <= self::MAX_RESPONSE_BYTES ? json_decode($raw, true, 32, JSON_THROW_ON_ERROR) : null;
-            if (! is_array($body) || $this->containsCredential($body, $key)) {
+            if (! is_array($body) || $this->containsSensitiveData($body, $key, $receiptPrefix)) {
                 return ['code' => 'ambiguous'];
             }
             if (! $response->successful()) {
-                return $this->errorResult($response->status(), $body, $response->header('Retry-After'));
+                return $this->errorResult($response->status(), $body, $response->header('Retry-After'), $operation);
             }
             $laterStatus = $body['data']['status'] ?? null;
             if (in_array($laterStatus, FinanceExpenseResponse::FUTURE_STATUSES, true)
@@ -166,7 +190,7 @@ final class FinanceExpenseHttpClient
         }
     }
 
-    private function errorResult(int $status, #[SensitiveParameter] array $body, string $retryAfter): array
+    private function errorResult(int $status, #[SensitiveParameter] array $body, string $retryAfter, ?string $operation): array
     {
         $code = $body['error'] ?? null;
         $allowed = match ($status) {
@@ -174,10 +198,14 @@ final class FinanceExpenseHttpClient
             403 => ['FORBIDDEN'],
             404 => ['NOT_FOUND'],
             409 => ['REQUEST_IN_PROGRESS', 'IDEMPOTENCY_CONFLICT', 'DUPLICATE_RECEIPT', 'INVALID_STATE'],
-            422 => ['VALIDATION_FAILED', 'EVIDENCE_UNAVAILABLE', 'EVIDENCE_CHECKSUM_MISMATCH', 'PAYMENT_METHOD_NOT_SUPPORTED'],
+            422 => ['VALIDATION_FAILED', 'EVIDENCE_CHECKSUM_MISMATCH', 'PAYMENT_METHOD_NOT_SUPPORTED',
+                FinanceExpenseReceipts::inlineEnabled()
+                    ? (in_array($operation, ['submit', 'correct'], true) ? 'EVIDENCE_INVALID' : null)
+                    : 'EVIDENCE_UNAVAILABLE',
+            ],
             default => [],
         };
-        if (! in_array($code, $allowed, true) || ! is_string($body['message'] ?? null)) {
+        if (! is_string($code) || ! in_array($code, $allowed, true) || ! is_string($body['message'] ?? null)) {
             return ['code' => 'ambiguous'];
         }
 
@@ -186,14 +214,19 @@ final class FinanceExpenseHttpClient
             'existing_reference' => FinanceExpenseResponse::reference($body['existing_reference'] ?? null) ? $body['existing_reference'] : null];
     }
 
-    private function containsCredential(#[SensitiveParameter] mixed $value, #[SensitiveParameter] string $key): bool
-    {
+    private function containsSensitiveData(
+        #[SensitiveParameter] mixed $value,
+        #[SensitiveParameter] string $key,
+        #[SensitiveParameter] string $receiptPrefix,
+    ): bool {
         if (is_string($value)) {
-            return str_contains($value, $key) || str_contains($value, '/integrations/finance/evidence/');
+            return str_contains($value, $key) || str_contains($value, '/integrations/finance/evidence/')
+                || ($receiptPrefix !== '' && str_contains($value, $receiptPrefix));
         }
         if (is_array($value)) {
             foreach ($value as $name => $item) {
-                if ((is_string($name) && str_contains($name, $key)) || $this->containsCredential($item, $key)) {
+                if ($name === 'content_base64' || (is_string($name) && $this->containsSensitiveData($name, $key, $receiptPrefix))
+                    || $this->containsSensitiveData($item, $key, $receiptPrefix)) {
                     return true;
                 }
             }

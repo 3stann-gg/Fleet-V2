@@ -18,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 
 class FinanceExpenseController extends Controller
 {
-    public function show(Request $request, FuelLog $fuelLog, FinanceExpensePolicy $policy, FinanceExpenseFoundation $foundation, FinanceExpenseEligibility $eligibility, FinanceExpenseWorkflow $workflow, FinanceExpenseSynchronization $sync): Response
+    public function show(Request $request, FuelLog $fuelLog, FinanceExpensePolicy $policy, FinanceExpenseFoundation $foundation, FinanceExpenseEligibility $eligibility, FinanceExpenseWorkflow $workflow, FinanceExpenseSynchronization $sync, FinanceExpenseReceipts $receipts): Response
     {
         $actor = $request->user();
         abort_unless($policy->viewStatus($actor, $fuelLog), 403);
@@ -55,6 +55,10 @@ class FinanceExpenseController extends Controller
                 && $workflow->canRetry($fuelLog, $actor, $pending),
             'canSync' => $sync->allowed($actor), 'provider' => $observation, 'pending' => $pending,
             'canConfirmValidation' => $blockers === ['validation_required'], 'validation' => $validation,
+            'inlineReceipts' => FinanceExpenseReceipts::inlineEnabled(), 'receiptMaxBytes' => FinanceExpenseReceipts::uploadMaxBytes(),
+            'capstonePolicy' => $receipts->capstoneEnabled(),
+            'receiptIntegrityVerified' => $evidence !== null && $receipts->documentAccepted($evidence)
+                && ! in_array('receipt_integrity_failed', $blockers, true),
             'events' => $expense?->events()->whereNull('provider_sequence')->latest('id')->limit(20)->get() ?? collect(),
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -62,7 +66,11 @@ class FinanceExpenseController extends Controller
     public function store(PrepareFinanceExpenseRequest $request, FuelLog $fuelLog, FinanceExpenseFoundation $foundation): JsonResponse
     {
         try {
-            $foundation->prepare($fuelLog, $request->user(), $request->safe()->except('receipt'), $request->file('receipt'));
+            $details = $request->safe()->except('receipt');
+            if (isset($details['capstone_policy_acknowledged'])) {
+                $details['capstone_policy_acknowledged'] = true;
+            }
+            $foundation->prepare($fuelLog, $request->user(), $details, $request->file('receipt'));
         } catch (ValidationException $failure) {
             return $this->validationError($failure);
         }
@@ -74,8 +82,11 @@ class FinanceExpenseController extends Controller
     {
         abort_unless($policy->validate($request->user(), $fuelLog), 403);
         try {
-            $input = Validator::make($request->all(), ['evidence_version_id' => ['required', 'integer', 'min:1']])->validate();
-            $foundation->validate($fuelLog, $request->user(), (int) $input['evidence_version_id']);
+            $input = Validator::make($request->all(), [
+                'evidence_version_id' => ['required', 'integer', 'min:1'],
+                'capstone_policy_acknowledged' => ['sometimes', 'accepted'],
+            ])->validate();
+            $foundation->validate($fuelLog, $request->user(), (int) $input['evidence_version_id'], isset($input['capstone_policy_acknowledged']));
         } catch (ValidationException $failure) {
             return $this->validationError($failure);
         }
@@ -95,6 +106,7 @@ class FinanceExpenseController extends Controller
             'Content-Type' => $evidence->receipt_mime,
             'Content-Disposition' => 'attachment; filename="receipt-'.(int) $version.'.'.pathinfo($evidence->receipt_path, PATHINFO_EXTENSION).'"',
             'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'",
             'Referrer-Policy' => 'no-referrer',
         ]);
     }

@@ -6,6 +6,7 @@ use App\Models\FinanceExpense;
 use App\Models\FinanceExpenseEvidenceVersion;
 use App\Models\FuelLog;
 use App\Models\User;
+use App\Services\FinanceExpenseReceipts;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -63,7 +64,7 @@ final class FinanceExpensePayload
             'payment_method' => 'VENDOR_CREDIT',
             'payment_reference' => $details['payment_reference'] ?? null,
             'evidence' => [
-                'url' => null,
+                ...(FinanceExpenseReceipts::inlineEnabled() ? [] : ['url' => null]),
                 'sha256' => $version->receipt_sha256,
                 'file_name' => basename($version->receipt_path),
             ],
@@ -76,7 +77,7 @@ final class FinanceExpensePayload
 
     public static function semanticDigest(#[SensitiveParameter] array $payload): string
     {
-        unset($payload['evidence']['url']);
+        unset($payload['evidence']['url'], $payload['evidence']['content_base64']);
         if (isset($payload['validated_at'])) {
             $payload['validated_at'] = (new DateTimeImmutable($payload['validated_at']))
                 ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z');
