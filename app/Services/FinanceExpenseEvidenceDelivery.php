@@ -22,7 +22,7 @@ final class FinanceExpenseEvidenceDelivery
 
     public function enabled(): bool
     {
-        return config('finance_expenses.evidence_delivery_enabled') === true
+        return ! FinanceExpenseReceipts::inlineEnabled() && config('finance_expenses.evidence_delivery_enabled') === true
             && config('finance_expenses.evidence_base_url') === self::ORIGIN
             && (string) config('finance_expenses.evidence_ttl') === '30'
             && (string) config('app.key') !== ''

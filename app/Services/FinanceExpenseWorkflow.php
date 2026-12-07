@@ -28,6 +28,7 @@ final class FinanceExpenseWorkflow
         private readonly FinanceExpenseEligibility $eligibility,
         private readonly FinanceExpenseHttpClient $client,
         private readonly FinanceExpenseEvidenceDelivery $delivery,
+        private readonly FinanceExpenseReceipts $receipts,
     ) {}
 
     public function canRead(): bool
@@ -38,7 +39,7 @@ final class FinanceExpenseWorkflow
     public function canWrite(): bool
     {
         return config('finance_expenses.write_enabled') === true && config('finance_expenses.readiness_verified') === true
-            && $this->canRead() && $this->delivery->enabled();
+            && $this->canRead() && (FinanceExpenseReceipts::inlineEnabled() ? $this->receipts->inlineReady() : $this->delivery->enabled());
     }
 
     public function confirm(FuelLog $fuelLog, User $actor, int $version, int $revision): void
@@ -154,6 +155,8 @@ final class FinanceExpenseWorkflow
     public function canRetry(FuelLog $fuelLog, User $actor, FinanceExpenseOperation $operation): bool
     {
         return $this->canWrite() && $operation->actor_id === $actor->id
+            && (! FinanceExpenseReceipts::inlineEnabled()
+                || ! in_array($operation->result_code, ['evidence_invalid', 'evidence_checksum_mismatch', 'request_too_large'], true))
             && ($operation->kind === 'cancel' ? $this->policy->requestChange($actor, $fuelLog) : $this->policy->submit($actor, $fuelLog));
     }
 
@@ -174,23 +177,23 @@ final class FinanceExpenseWorkflow
         $result = ['code' => 'unavailable'];
         if ($this->canWrite() && $this->dispatchAuthorized($operation) && hash_equals($operation->semantic_digest, FinanceExpensePayload::semanticDigest($payload))) {
             if ($operation->kind !== 'cancel') {
-                $url = $this->delivery->signedUrl($operation);
-                if ($url !== null) {
-                    $payload['evidence']['url'] = $url;
-                }
+                $payload = $this->withDispatchEvidence($operation, $payload);
             }
 
-            if ($operation->kind === 'cancel' || isset($payload['evidence']['url'])) {
-                if (isset($url) && $this->expiry($url) - now()->timestamp < 900) {
-                    $this->finishDispatch($operation, ['code' => 'unavailable']);
+            if ($payload !== null) {
+                $body = $this->client->encodeWrite($operation->kind, $payload);
+                unset($payload);
+                if ($body === null) {
+                    $this->finishDispatch($operation, ['code' => 'request_too_large']);
 
                     return;
                 }
-                if (! $this->recordDispatch($operation, FinanceExpensePayload::digest($payload))) {
+                if (! $this->recordDispatch($operation, hash('sha256', $body))) {
                     return;
                 }
                 $id = FinanceExpense::query()->findOrFail($operation->finance_expense_id)->fleet_transaction_id;
-                $result = $this->client->write($operation->kind, $id, $payload);
+                $result = $this->client->write($operation->kind, $id, $body);
+                unset($body);
                 if ($result['code'] === 'ok' && $this->matchesOperation($operation, $result['data'])
                     && $this->observe($operation->finance_expense_id, $result['data'])) {
                     return;
@@ -202,6 +205,38 @@ final class FinanceExpenseWorkflow
         }
 
         $this->finishDispatch($operation, $result);
+    }
+
+    private function withDispatchEvidence(FinanceExpenseOperation $operation, #[SensitiveParameter] array $payload): ?array
+    {
+        unset($payload['evidence']['url'], $payload['evidence']['content_base64']);
+        if (! FinanceExpenseReceipts::inlineEnabled()) {
+            $url = $this->delivery->signedUrl($operation);
+            if ($url === null || $this->expiry($url) - now()->timestamp < 900) {
+                return null;
+            }
+            $payload['evidence']['url'] = $url;
+
+            return $payload;
+        }
+
+        $evidence = $operation->evidence;
+        if ($evidence === null || $evidence->finance_expense_id !== $operation->finance_expense_id
+            || $evidence->receipt_sha256 !== ($payload['evidence']['sha256'] ?? null)
+            || basename($evidence->receipt_path) !== ($payload['evidence']['file_name'] ?? null)) {
+            return null;
+        }
+        $bytes = $this->receipts->verifiedBytes($evidence, provider: true);
+        if ($bytes === null) {
+            return null;
+        }
+        $encoded = base64_encode($bytes);
+        if (strlen($encoded) > FinanceExpenseReceipts::INLINE_BASE64_MAX_BYTES) {
+            return null;
+        }
+        $payload['evidence']['content_base64'] = $encoded;
+
+        return $payload;
     }
 
     private function expiry(#[SensitiveParameter] string $url): int

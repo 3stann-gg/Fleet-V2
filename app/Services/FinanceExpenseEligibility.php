@@ -20,6 +20,7 @@ final class FinanceExpenseEligibility
         'procurement_screening_missing' => 'Record a current local check that excludes Procurement purchase orders.',
         'unsupported_payment_method' => 'The pilot requires a Company Account transaction verified as vendor credit.',
         'receipt_unverified' => 'The receipt remains quarantined until an approved scanner verifies it.',
+        'capstone_policy_unavailable' => 'Antivirus scanning was not performed. This evidence requires the approved limited document policy and ready receipt storage.',
         'invalid_cost_center' => 'The invoice must belong to FLEET-01 and the Fuel category.',
         'receipt_amounts_incomplete' => 'Record all receipt amounts, including documented zeroes.',
         'decimal_arithmetic_unavailable' => 'Exact decimal validation is unavailable.',
@@ -39,6 +40,7 @@ final class FinanceExpenseEligibility
         'source_changed' => 'The fuel record changed. Review it and save a new evidence version.',
         'validation_required' => 'A separate authorized validator must review this evidence version.',
         'receipt_over_provider_limit' => 'Finance receipt evidence is limited to 10,000,000 bytes.',
+        'receipt_over_inline_limit' => 'Inline receipts are limited to 5 MiB (5,242,880 bytes). Prepare a compliant evidence version and have it revalidated.',
     ];
 
     public function __construct(private readonly FinanceExpenseReceipts $receipts) {}
@@ -50,6 +52,7 @@ final class FinanceExpenseEligibility
         }
 
         $details = $evidence->details;
+        $documentAccepted = $this->receipts->documentAccepted($evidence);
         $fuelLog->loadMissing(['vehicle:id,plate_number', 'driver:id,first_name,last_name']);
         $checks = [
             'vendor_unverified' => empty($details['vendor_branch_reference']),
@@ -60,7 +63,10 @@ final class FinanceExpenseEligibility
                 || empty($details['procurement_reference']) || $evidence->screened_at === null
                 || $evidence->screened_at->lt(now()->subHours(config('finance_expenses.screening_max_age_hours'))),
             'unsupported_payment_method' => $fuelLog->payment_method !== 'Company Account',
-            'receipt_unverified' => $evidence->scan_state !== 'clean',
+            'receipt_unverified' => $evidence->scan_state !== 'unscanned' && ! $documentAccepted,
+            'capstone_policy_unavailable' => $evidence->scan_state === 'unscanned' && ! $documentAccepted,
+            'receipt_over_inline_limit' => FinanceExpenseReceipts::inlineEnabled()
+                && $evidence->receipt_size > FinanceExpenseReceipts::INLINE_MAX_BYTES,
             'invalid_cost_center' => $expense->cost_center_code !== 'FLEET-01' || $expense->budget_category !== 'Fuel',
             'invalid_transaction_identity' => $expense->instance_namespace !== config('finance_expenses.instance_namespace')
                 || ! preg_match('/\A[A-Za-z0-9._-]{1,64}\z/', $expense->fleet_transaction_id),
@@ -76,7 +82,7 @@ final class FinanceExpenseEligibility
                 || ! FinanceExpenseContract::withinLength(FinanceExpensePayload::driverName($fuelLog), 150)
                 || FinanceExpenseContract::odometer($fuelLog->odometer) === null,
             'fuel_type_unverified' => ! FinanceExpenseContract::fuelMatches($fuelLog->fuel_type, $details['finance_fuel_type'] ?? null),
-            'receipt_integrity_failed' => $evidence->scan_state === 'clean' && $this->receipts->verifiedBytes($evidence) === null,
+            'receipt_integrity_failed' => $documentAccepted && $this->receipts->verifiedBytes($evidence) === null,
             'local_document_match' => $this->hasLocalDocumentMatch($fuelLog, $details),
             'source_changed' => ! hash_equals($evidence->source_digest, FinanceExpensePayload::sourceDigest($fuelLog)),
         ];
@@ -86,7 +92,7 @@ final class FinanceExpenseEligibility
 
     public function providerBlockers(?FinanceExpenseEvidenceVersion $evidence): array
     {
-        return $evidence !== null && $evidence->receipt_size > FinanceExpenseReceipts::PROVIDER_MAX_BYTES
+        return ! FinanceExpenseReceipts::inlineEnabled() && $evidence !== null && $evidence->receipt_size > FinanceExpenseReceipts::PROVIDER_MAX_BYTES
             ? ['receipt_over_provider_limit']
             : [];
     }

@@ -37,8 +37,7 @@ class FinanceExpensePolicy
     public function prepare(User $user, FuelLog $fuelLog): bool
     {
         return $this->viewStatus($user, $fuelLog) && $this->assigned($user, 'prepare')
-            && (! app()->isProduction() || (app(FinanceExpenseReceipts::class)->storageReady()
-                && app(FinanceExpenseReceipts::class)->scannerReady()));
+            && app(FinanceExpenseReceipts::class)->preparationReady();
     }
 
     public function validate(User $user, FuelLog $fuelLog): bool

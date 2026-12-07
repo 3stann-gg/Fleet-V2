@@ -2,6 +2,39 @@
 
 The Finance API v1 pilot accepts verified unpaid external fuel invoices charged to FLEET-01, category Fuel, with VENDOR_CREDIT and no Procurement purchase order. A confirmed submission creates a Finance review record only. The Finance Budget Overview and Fleet's local budget balances remain independent.
 
+## Inline receipt release and activation
+
+The revised Finance Option A contract sends original receipt bytes as padded standard Base64 in POST and PUT. The evidence fields are `file_name`, `sha256` and `content_base64`. The application enforces **5,242,880 bytes** before encoding, **6,990,508 characters** after encoding and **7,500,000 bytes** for the exact serialized JSON request. For phone photos aim for 1–2 MB. Fleet keeps the original bytes. Historical receipts over the limit remain available to authorized readers after integrity verification. Prepare a new compliant evidence version and have it validated again before inline submission.
+
+Route production inline receipts through the verified encrypted MariaDB backend. Batch 14 already contains its receipt-object migration. This release introduces no migrations. Select `database` only after verifying quota, retention, encrypted backup and restore, available disk space, and the recovery time. Use the protected versioned receipt keys below and keep the six existing switches false while deploying. Preserve Finance Budget settings and credentials. Inline mode keeps signed receipt delivery disabled even if its legacy flag is set.
+
+For a pilot of 50 inline uploads and retained revisions at the new limit, budget 262 MB of raw receipt data and reserve at least 330 MB of incremental primary database capacity. Add backup, replica, binary log, restore, and historical receipt space separately.
+
+Capstone document handling is separate from transport. `disabled` retains the trusted scanner requirement. `synthetic` permits unscanned synthetic evidence only in local and testing environments. `organization_authorized` is reserved for an explicitly documented organizational approval in production. Finance's approval of the transport alone is insufficient. On the authorized capstone path Fleet checks size, extension, detected content, supported document structure, and integrity. It records evidence as unscanned and requires the preparer and validator to acknowledge this policy. Quarantined evidence stays quarantined. These controls do not establish malware safety. Deliver private documents as attachments with nosniff, no-store, and a sandboxed content policy.
+
+For a later approved production cutover, configure the following in HostForge. The key map and dedicated API key are secret-manager entries. Keep the placeholder values out of effective configuration.
+
+    FINANCE_EXPENSE_INLINE_RECEIPTS_ENABLED=true
+    FINANCE_EXPENSE_CAPSTONE_DOCUMENT_POLICY=organization_authorized
+    FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER=database
+    FINANCE_EXPENSE_RECEIPT_KEY_VERSION=<active-version>
+    FINANCE_EXPENSE_RECEIPT_KEYS=<protected JSON key map>
+    FINANCE_EXPENSE_CLAMAV_SOCKET=
+    FINANCE_EXPENSE_API_BASE_URL=https://hospital-fms-hospital-fms.hostforgeplatforms.com
+    FINANCE_EXPENSE_OUTBOUND_API_KEY=<dedicated protected expense credential>
+    FINANCE_EXPENSE_COST_CENTER_CODE=FLEET-01
+    FINANCE_EXPENSE_API_TIMEOUT_SECONDS=30
+    FINANCE_EXPENSE_API_CONNECT_TIMEOUT_SECONDS=5
+    FINANCE_EXPENSE_INSTANCE_NAMESPACE=<registered permanent Fleet namespace>
+    FINANCE_EXPENSE_PILOT_PERMISSIONS=<JSON of exact approved user grants>
+    FINANCE_EXPENSE_EVIDENCE_DELIVERY_ENABLED=false
+    FINANCE_EXPENSE_AUTO_SYNC_ENABLED=false
+
+1. Confirm native PDO and the 16 MiB MariaDB packet setting, available storage, tested backups, matching key maps on all workers, and the organizational document handling approval. Require the approved Finance origin, direct validated HTTPS, a shared database or Redis cache, and isolated expense scopes. Verify effective settings without dumping configuration or secrets. Keep body and credential logging off, including reverse proxies and HTTP/APM watchers.
+2. Coordinate the expense API credential and contract activation privately with Finance. Verify Finance's real body limit by using a non-mutating check or a separately authorized demo intake. The initial authorized production review uses a legitimate invoice. A synthetic demo requires a separate arrangement that cannot create real accounting records.
+3. After readiness checks, set `FINANCE_EXPENSE_READINESS_VERIFIED=true` and enable only the approved preparation, write, and status capabilities as needed for the pilot. Verify signed delivery and automatic synchronization remain off. The legacy evidence hostname, trusted proxies, signed URL TTL, Cloudflare evidence-path bypass, ClamAV, persistent application volume, and a local scanner worker are unnecessary in inline capstone mode.
+4. To pause, disable preparation, write, status read, evidence delivery, and readiness; leave automatic sync off. Drain in-flight attempts, preserve keys and evidence, then use separately authorized status reconciliation for ambiguous attempts. Keep Batch 13 and Batch 14 in place. Never substitute a different receipt under a frozen intent. A rejected inline receipt is blocked and its original claim stays reserved pending Finance reconciliation and an explicitly coordinated correction.
+
 ## Configuration
 
 Keep all five feature flags and the readiness switch false on the initial deployment. The exact Fleet settings are listed below. Assign abilities to individual pilot accounts by database user ID. For example, a preparer may hold prepare and view_status. A separate validator holds validate and view_status. Grant submit and request_change explicitly to the authorized operators. A submitter must differ from the validator. Grant synchronize separately for operators who need bounded status-list refresh. Fuel record authorization still applies on every record.
@@ -12,6 +45,8 @@ Keep all five feature flags and the readiness switch false on the initial deploy
 | FINANCE_EXPENSE_WRITE_ENABLED | false |
 | FINANCE_EXPENSE_STATUS_READ_ENABLED | false |
 | FINANCE_EXPENSE_EVIDENCE_DELIVERY_ENABLED | false |
+| FINANCE_EXPENSE_INLINE_RECEIPTS_ENABLED | false |
+| FINANCE_EXPENSE_CAPSTONE_DOCUMENT_POLICY | disabled; synthetic is local/test only; organization_authorized requires documented production authorization |
 | FINANCE_EXPENSE_AUTO_SYNC_ENABLED | false. This release registers no automatic schedule. |
 | FINANCE_EXPENSE_READINESS_VERIFIED | false |
 | FINANCE_EXPENSE_API_BASE_URL | empty; configure the exact approved HTTPS Finance origin without a path or trailing slash |
@@ -55,7 +90,7 @@ Use an approved nonfinancial marker for the durability check. As www-data, creat
 
 ## Database receipt storage
 
-The production directory currently resolves to the container overlay. On that deployment leave all five capability flags and readiness false and leave `FINANCE_EXPENSE_CLAMAV_SOCKET=` empty. The database option requires an approved external scanner before expense activation. The directory existing, or the database being reachable, does not establish readiness.
+The production directory currently resolves to the container overlay. Leave all five capability flags and readiness false during release, with `FINANCE_EXPENSE_CLAMAV_SOCKET=` empty. Inline capstone handling follows the explicit authorization above. Strict scanner and signed receipt workflows still require a trusted scanner. The directory existing, or the database being reachable, does not establish readiness.
 
 1. Confirm the HostForge database quota, growth alerts, encrypted backups, binary log and replica headroom, retention approval, and restore time. Keep `local` selected while releasing the code and additive `create_finance_expense_receipt_objects_table` migration. Previously applied migrations stay in place. Keep expense gates off. Once the new table contains evidence, leave it in place during application rollback and disable the capabilities. The migration rejects dropping a nonempty table.
 2. Set the same `database` driver, active key-version identifier and protected key map on every Fleet worker only during the approved storage cutover. Use distinct random 32-byte receipt keys independent of APP_KEY and Finance API keys. A key ID must start with a lowercase letter and contain at most 32 lowercase letters, digits, underscores or hyphens. To generate a key, use the organization secret manager's secure random generator and Base64-encode the 32 bytes. Keep the key map out of logs and SQL backups. Protect any Laravel configuration cache containing it, and maintain a separate recoverable copy in the approved secret manager. Refresh effective configuration on every worker. Give the routine application role only the database permissions needed for Fleet and use a separate authorized account for schema changes where supported.
@@ -84,6 +119,8 @@ For this release keep the driver `local`, the key version blank, the key map `{}
 Import the file directly as the protected `FINANCE_EXPENSE_RECEIPT_KEYS` value. The format is a JSON object such as `{"v1":"<Base64 of exactly 32 random bytes>"}`. Keep the map out of stdout, chat, Git, and migration or configuration logs. Remove the temporary local file after secure import and backup. Set `FINANCE_EXPENSE_RECEIPT_KEY_VERSION=v1` and `FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER=database` only at the approved cutover. Retain both the receipt key map and the existing APP_KEY in the secret manager, separately from the database backups. Restore using the matching historical versions on an isolated target before enabling any expense capability.
 
 ## Current HostForge limit and external scanner
+
+This section describes a future trusted-scanner deployment. The inline capstone policy does not require a scanner service.
 
 The current production Fleet container is limited to 1 GiB and one vCPU. Keep `FINANCE_EXPENSE_CLAMAV_SOCKET=` and the five expense capability flags and readiness switch false on every replica. Keep Finance Budget settings as configured. Use `supervisorctl -c /etc/supervisor/conf.d/fleet.conf status` to confirm Apache and the scheduler are `RUNNING` and both Finance scanner programs are `EXITED`. No external scanner settings are available in this release.
 
@@ -192,6 +229,8 @@ Review HostForge-specific overrides to the live Apache command, vhost directives
 
 ## Evidence host and caching
 
+These checks apply only to the optional legacy signed-receipt contract. Keep evidence delivery off for inline transport.
+
 Configure APP_URL as https://fleet.djnrmhs.com and APP_DEBUG=false. At the last trusted ingress, preserve the approved Host, overwrite any client-supplied forwarded host and scheme, and restrict direct origin access. Supply only the observed trusted ingress peer addresses. Every worker must share the same APP_KEY and use synchronized clocks. Preserve the signed request target and query string at the origin; do not reorder or rewrite its parameters. Keep the evidence path outside login redirects and browser challenges that prevent Finance from downloading. Use a narrow exception if the edge currently imposes those challenges.
 
 In Cloudflare Cache Rules, set **Cache eligibility → Bypass cache** for this expression. Position it so no later cache rule overrides the bypass.
@@ -220,22 +259,20 @@ Reference documentation: [Cloudflare cache bypass](https://developers.cloudflare
 ## Migration, backups, and rollback
 
 1. Keep all five expense capabilities and the readiness switch off and the driver set to `local`. Verify the running release and application health. Before migrating, have the authorized database operator take a consistent encrypted database backup and verify it can be restored to an isolated target. If existing local receipts are present, include a matching immutable backup of the private files and verify their SHA-256 after restore. Keep the existing APP_KEY and any receipt key versions needed for recovery in the secret manager.
-2. From one authorized production application container running the reviewed release, verify the three Finance expense migrations and the Clinic1 dispatch lifecycle migration already recorded in Batch 13. Apply only the new additive migration and confirm it appears as applied. Keep Batch 13 in place.
+2. From one authorized production application container running the reviewed release, verify the three Finance Expense migrations and the Clinic1 dispatch lifecycle migration recorded in Batch 13, and the receipt object migration recorded in Batch 14. This release applies no migrations.
 
        cd /var/www/html
-       php artisan migrate:status --no-interaction
-       php artisan migrate --path=database/migrations/2026_12_07_182446_create_finance_expense_receipt_objects_table.php --force --no-interaction
        php artisan migrate:status --no-interaction
 
    If rollback is needed after evidence exists, disable the expense capabilities and retain the receipt table and its keys. The receipt migration refuses to drop a nonempty table.
 
-3. Refresh Laravel configuration on every replica under the injected runtime environment and verify effective flags without displaying secrets. Verify scanner, storage, edge controls and authorization. Prepare only a legitimate invoice with the Finance team. Do not use synthetic records in production.
+3. Refresh Laravel configuration on every replica under the injected runtime environment and verify effective flags without displaying secrets. Verify storage and authorization, with the scanner and edge checks only for the legacy signed transport. Prepare only a legitimate invoice with the Finance team.
 4. During the separately authorized activation, obtain the dedicated key, confirm Finance has enabled its expense endpoints, verify connectivity within the approved scope, then enable only the necessary capabilities for the first authorized invoice. Verify SUBMITTED and the receipt copy with Finance. Confirm there was no immediate AP bill, journal, commitment, voucher, or payment.
 5. To stop activity, turn off preparation, status read, writes and evidence delivery as appropriate. Refresh effective configuration on every replica and drain in-flight requests. Reconcile any ambiguous operation with Finance using its permanent ID and original revision. Preserve receipts, operation records and claims. After provider activity, prefer a forward fix or code rollback with feature flags off and the schema retained. The workflow migration refuses rollback after v1 validation snapshots, intents, observations or checkpoints exist.
 
 ## Fleet retry and synchronization behavior
 
-One confirmation freezes the actor, validation timestamp, amount, revision and evidence checksum. Signed URLs are regenerated per eligible attempt and excluded from the semantic digest. Finance's fingerprint is retained as provider metadata. A request gets one initial write and at most one reconciled resend. Reconciliation permits up to four detail lookups and respects in-progress delays and the shared rate limit. A documented authenticated NOT_FOUND can authorize resending an initial submission. A correction or cancellation requires a valid detail response proving its action has not yet been applied. A checksum mismatch keeps the evidence and original identity. An authorized operator may confirm the delivery problem was investigated and corrected before the single reconciled resend. Idempotency and duplicate-receipt conflicts go to Finance for manual review.
+One confirmation freezes the actor, validation timestamp, amount, revision and evidence checksum. Inline dispatch reconstructs Base64 from the immutable encrypted receipt. The semantic digest excludes Base64 and legacy signed URLs. Finance's fingerprint is retained as provider metadata. A request gets one initial write and at most one reconciled resend. Reconciliation permits up to four detail lookups and respects in-progress delays and the shared rate limit. An authoritative authenticated NOT_FOUND can authorize resending an ambiguous initial submission. A correction or cancellation requires a valid detail response proving its action has not yet been applied. Inline EVIDENCE_INVALID and EVIDENCE_CHECKSUM_MISMATCH block resends, retain claims and original evidence, and permit read-only status reconciliation. EVIDENCE_UNAVAILABLE and signed URL renewal apply only to the legacy signed transport. Idempotency and duplicate-receipt conflicts go to Finance for manual review.
 
 Manual status synchronization processes up to three list pages in a 90-second run, with page size 50. It durably records cursor and inclusive anchor, checks repeated cursors and uses the detail endpoint for abbreviated observations. The watermark progresses only from processed list timestamps, so an abbreviated list may replay the same boundary. Matching observations are deduplicated by provider sequence. Fleet stores only recognized local expenses available to the authorized operator.
 

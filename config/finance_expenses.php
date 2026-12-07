@@ -8,6 +8,8 @@ return [
     'pilot_permissions' => json_decode((string) env('FINANCE_EXPENSE_PILOT_PERMISSIONS', '{}'), true),
     'readiness_verified' => env('FINANCE_EXPENSE_READINESS_VERIFIED', false) === true,
     'evidence_delivery_enabled' => env('FINANCE_EXPENSE_EVIDENCE_DELIVERY_ENABLED', false) === true,
+    'inline_receipts_enabled' => env('FINANCE_EXPENSE_INLINE_RECEIPTS_ENABLED', false) === true,
+    'capstone_document_policy' => env('FINANCE_EXPENSE_CAPSTONE_DOCUMENT_POLICY', 'disabled'),
     'auto_sync_enabled' => env('FINANCE_EXPENSE_AUTO_SYNC_ENABLED', false) === true,
     'api_base_url' => env('FINANCE_EXPENSE_API_BASE_URL', ''),
     'api_key' => env('FINANCE_EXPENSE_OUTBOUND_API_KEY', ''),

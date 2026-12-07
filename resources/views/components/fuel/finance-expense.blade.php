@@ -18,6 +18,10 @@
     <p>Finance detected a duplicate receipt. Contact Finance to reconcile it.{{ $pending->existing_reference ? ' Existing reference '.$pending->existing_reference.'.' : '' }}</p>
 @elseif($pending?->result_code === 'evidence_checksum_mismatch')
     <p>Finance reported a receipt checksum mismatch. Review the retained evidence before any further action.</p>
+@elseif($pending?->result_code === 'evidence_invalid')
+    <p>Finance rejected the receipt format, contents, or size. Ask Finance to reconcile the revision before making a correction.</p>
+@elseif($pending?->result_code === 'request_too_large')
+    <p>The complete request exceeded the submission limit. Contact the pilot administrator to review the retained attempt.</p>
 @elseif($pending?->result_code === 'idempotency_conflict')
     <p>Finance reported conflicting contents for this revision. Contact Finance to reconcile the original reference.</p>
 @elseif($pending?->state === 'reconciliation_required')
@@ -120,9 +124,15 @@
 
 @if($evidence)
     <p>Local receipt screening: {{ in_array('local_document_match', $blockers, true) ? 'Potential match found' : 'No conflict found in checked Fleet fuel references' }}.</p>
-    <p>Receipt version {{ $evidence->version }} · {{ $evidence->scan_state === 'clean' ? 'Scan passed' : 'Quarantined' }}</p>
-    @if($evidence->scan_state === 'clean' && ! in_array('receipt_integrity_failed', $blockers, true))
+    <p>Receipt version {{ $evidence->version }} · {{ match ($evidence->scan_state) {
+        'clean' => 'Antivirus scan passed',
+        'unscanned' => 'File type and size verified. Antivirus scanning was not performed.',
+        default => 'Quarantined',
+    } }}</p>
+    @if($receiptIntegrityVerified)
         <p>Stored file checksum verified. <a href="{{ route('fuel.finance-expense.download', [$fuelLog, $evidence->version]) }}">Download private receipt</a></p>
+    @elseif(in_array('receipt_integrity_failed', $blockers, true))
+        <p>Stored file checksum could not be verified.</p>
     @endif
 @endif
 
@@ -182,9 +192,20 @@
                 </label>
             @endforeach
             @if($canPrepare)
-                <label>Receipt file (JPG, PNG, or PDF, up to 10 MiB)
-                    <input type="file" name="receipt" accept=".jpg,.jpeg,.png,.pdf" @required(!$evidence)>
-                </label>
+                <div class="finance-receipt-upload">
+                    <label>Receipt file (JPG, PNG, or PDF, up to {{ $inlineReceipts ? '5 MiB' : number_format($receiptMaxBytes).' bytes' }})
+                        <input type="file" name="receipt" accept=".jpg,.jpeg,.png,.pdf" data-receipt-max-bytes="{{ $receiptMaxBytes }}" @required(!$evidence)>
+                    </label>
+                    @if($inlineReceipts)
+                        <p>The exact limit is 5,242,880 bytes. Aim for 1–2 MB for phone photos.</p>
+                    @endif
+                </div>
+                @if($capstonePolicy)
+                    <label class="finance-policy-acknowledgement">
+                        <input type="checkbox" name="capstone_policy_acknowledged" value="1" required>
+                        <span>I acknowledge the limited document policy. Fleet verifies the file type, size, and integrity. Antivirus scanning is not performed.</span>
+                    </label>
+                @endif
             @endif
             <label>Expense notes
                 <textarea name="notes" maxlength="500">{{ $details['notes'] ?? '' }}</textarea>
@@ -200,6 +221,12 @@
     <form method="post" action="{{ route('fuel.finance-expense.validate', $fuelLog) }}">
         @csrf
         <input type="hidden" name="evidence_version_id" value="{{ $evidence->id }}">
+        @if($evidence->scan_state === 'unscanned')
+            <label class="finance-policy-acknowledgement">
+                <input type="checkbox" name="capstone_policy_acknowledged" value="1" required>
+                <span>I acknowledge that antivirus scanning was not performed on this receipt.</span>
+            </label>
+        @endif
         <button type="submit" class="btn-outline">Confirm local validation</button>
     </form>
 @endif
@@ -232,7 +259,11 @@
         <summary>Receipt evidence versions</summary>
         <ul>
             @foreach($evidenceHistory as $entry)
-                <li>Version {{ $entry->version }} · {{ $entry->scan_state === 'clean' ? 'Scan passed' : 'Quarantined' }}
+                <li>Version {{ $entry->version }} · {{ match ($entry->scan_state) {
+                    'clean' => 'Antivirus scan passed',
+                    'unscanned' => 'Antivirus scanning was not performed',
+                    default => 'Quarantined',
+                } }}
                     · {{ $entry->created_at->format('Y-m-d H:i') }}</li>
             @endforeach
         </ul>

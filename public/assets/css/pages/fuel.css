@@ -545,3 +545,21 @@
     min-inline-size: 0;
     padding: 0.4rem 0.55rem;
 }
+
+.finance-expense-fields .finance-receipt-upload,
+.finance-expense-fields .finance-policy-acknowledgement {
+    grid-column: 1 / -1;
+}
+
+.finance-expense-panel .finance-policy-acknowledgement {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 0.5rem;
+}
+
+.finance-policy-acknowledgement input[type="checkbox"] {
+    inline-size: auto;
+    margin-block-start: 0.25rem;
+    padding: 0;
+}
