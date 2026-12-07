@@ -46,10 +46,12 @@ final class FinanceExpenseFoundation
         foreach (FinanceExpenseAmounts::SCALES as $field => $scale) {
             $details[$field] = FinanceExpenseAmounts::normalize($details[$field] ?? null, $scale);
         }
-        $uploaded = $file ? $this->receipts->store($file) : null;
+        $upload = $file ? $this->receipts->stage($file) : null;
+        $uploaded = $upload['metadata'] ?? null;
+        $databaseBytes = $upload['bytes'] ?? null;
 
         try {
-            DB::transaction(function () use ($fuelLog, $actor, $details, $documentClaim, $namespace, $identity, $uploaded, $expectedVersion): void {
+            DB::transaction(function () use ($fuelLog, $actor, $details, $documentClaim, $namespace, $identity, $uploaded, $expectedVersion, $databaseBytes): void {
                 $locked = FuelLog::query()->lockForUpdate()->findOrFail($fuelLog->getKey());
                 abort_unless($this->policy->prepare($actor, $locked), 403);
 
@@ -92,12 +94,15 @@ final class FinanceExpenseFoundation
                     'source_digest' => FinanceExpensePayload::sourceDigest($locked), 'prepared_by' => $actor->id,
                     'screened_at' => $screenedAt,
                 ]);
+                if ($databaseBytes !== null) {
+                    $this->receipts->persistDatabaseUpload($version, $databaseBytes);
+                }
                 $expense->events()->create([
                     'finance_expense_evidence_version_id' => $version->id, 'actor_id' => $actor->id, 'type' => 'prepared',
                 ]);
             });
         } catch (Throwable $failure) {
-            if ($uploaded !== null) {
+            if ($uploaded !== null && $databaseBytes === null) {
                 $this->discardUnreferencedReceipt($uploaded['receipt_path']);
             }
             if ($failure instanceof UniqueConstraintViolationException) {

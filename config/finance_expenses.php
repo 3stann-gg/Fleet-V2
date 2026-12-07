@@ -18,6 +18,9 @@ return [
     'evidence_ttl' => env('FINANCE_EXPENSE_EVIDENCE_URL_TTL_MINUTES', 30),
     'trusted_evidence_proxies' => json_decode((string) env('FINANCE_EXPENSE_EVIDENCE_TRUSTED_PROXIES', '[]'), true),
     'clamav_socket' => env('FINANCE_EXPENSE_CLAMAV_SOCKET', ''),
+    'receipt_storage_driver' => env('FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER', 'local'),
+    'receipt_key_version' => env('FINANCE_EXPENSE_RECEIPT_KEY_VERSION', ''),
+    'receipt_keys' => json_decode((string) env('FINANCE_EXPENSE_RECEIPT_KEYS', '{}'), true),
     'scan_timeout' => env('FINANCE_EXPENSE_SCAN_TIMEOUT_SECONDS', 8),
     'screening_max_age_hours' => 24,
 ];

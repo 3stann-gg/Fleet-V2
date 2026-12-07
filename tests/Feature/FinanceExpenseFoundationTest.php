@@ -2,6 +2,7 @@
 
 use App\Models\Driver;
 use App\Models\FinanceExpense;
+use App\Models\FinanceExpenseEvent;
 use App\Models\FinanceExpenseRequest;
 use App\Models\FuelLog;
 use App\Models\User;
@@ -82,6 +83,39 @@ function expenseCleanScanner(): void
             return true;
         }
     });
+}
+
+function expenseDatabaseStorage(): void
+{
+    config([
+        'finance_expenses.receipt_storage_driver' => 'database',
+        'finance_expenses.receipt_key_version' => 'test-v1',
+        'finance_expenses.receipt_keys' => ['test-v1' => base64_encode(random_bytes(32))],
+    ]);
+}
+
+function expenseFixturePdf(int $size): string
+{
+    $start = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%";
+    $end = "\n%%EOF\n";
+
+    return $start.str_repeat('x', $size - strlen($start) - strlen($end)).$end;
+}
+
+function expenseFixtureJpeg(string $filename = 'receipt.jpg'): UploadedFile
+{
+    // A generated one-pixel JPEG also works on builds of GD without JPEG encoding.
+    return UploadedFile::fake()->createWithContent($filename, base64_decode(
+        '/9j/4AAQSkZJRgABAQEAYABgAAD//gA6Q1JFQVRPUjogZ2QtanBlZyB2MS4wICh1c2luZyBJSkcgSlBFRyB2ODApLCBxdWFsaXR5ID0gMQr/'
+        .'2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////'
+        .'////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAHwAA'
+        .'AQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAk'
+        .'M2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ip'
+        .'qrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL'
+        .'/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNE'
+        .'RUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX'
+        .'2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiigD//Z'
+    ));
 }
 
 beforeEach(function () {
@@ -193,7 +227,7 @@ it('uses a unique normalized document claim across different source transactions
     $this->actingAs($preparer)->post(route('fuel.finance-expense.store', $first), expenseEvidence())->assertOk();
     $this->post(route('fuel.finance-expense.store', $second), expenseEvidence([
         'vendor_tin' => '001-222-333-00000', 'receipt_series' => null, 'receipt_number' => 'a 000104',
-        'receipt' => UploadedFile::fake()->image('another-scan.jpg'),
+        'receipt' => expenseFixtureJpeg('another-scan.jpg'),
     ]))->assertUnprocessable()->assertJsonValidationErrors('receipt');
     $this->assertDatabaseCount('finance_expenses', 1);
     expect(Storage::disk('finance_receipts')->allFiles())->toHaveCount(1);
@@ -220,7 +254,7 @@ it('validates file type, content and size without persisting rejected uploads', 
 it('accepts structurally valid jpeg png and pdf into private quarantine', function () {
     $receipts = app(FinanceExpenseReceipts::class);
     foreach ([
-        UploadedFile::fake()->image('receipt.jpg'), UploadedFile::fake()->image('receipt.png'),
+        expenseFixtureJpeg(), UploadedFile::fake()->image('receipt.png'),
         UploadedFile::fake()->createWithContent('receipt.pdf', "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"),
     ] as $file) {
         $stored = $receipts->store($file);
@@ -396,13 +430,14 @@ function expenseProviderOperation(FuelLog $fuel, string $action): string
     return route('fuel.finance-expense.operation', [$fuel, $action]);
 }
 
-function expenseProviderFixture(TestCase $test): array
+function expenseProviderFixture(TestCase $test, ?UploadedFile $receipt = null): array
 {
     $preparer = User::factory()->create(['role' => 'maintenance']);
     $validator = User::factory()->create(['role' => 'fleet_manager']);
     expenseProviderPilot($preparer, $validator);
     $fuel = expenseFuel();
-    $test->actingAs($preparer)->post(route('fuel.finance-expense.store', $fuel), expenseEvidence())->assertOk();
+    $test->actingAs($preparer)->post(route('fuel.finance-expense.store', $fuel),
+        expenseEvidence($receipt ? ['receipt' => $receipt] : []))->assertOk();
     $expense = FinanceExpense::query()->where('source_fuel_log_id', $fuel->id)->sole();
     $confirmation = ['confirm' => true, 'evidence_version_id' => $expense->currentEvidence->id, 'revision' => 1];
     $test->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), $confirmation)->assertOk();
@@ -410,8 +445,14 @@ function expenseProviderFixture(TestCase $test): array
     return [$preparer, $validator, $fuel, $expense, $confirmation];
 }
 
-it('dispatches the approved expense and serves only the signed immutable evidence', function () {
-    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this);
+it('dispatches the approved expense and serves only the signed immutable evidence', function (bool $database) {
+    $pdf = null;
+    if ($database) {
+        expenseDatabaseStorage();
+        $pdf = expenseFixturePdf(10_000_000);
+    }
+    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this,
+        $pdf !== null ? UploadedFile::fake()->createWithContent('limit.pdf', $pdf) : null);
     $wire = null;
     Http::fake(function (Request $request) use (&$wire, $actor, $validator, $expense) {
         $wire = $request->data();
@@ -445,6 +486,11 @@ it('dispatches the approved expense and serves only the signed immutable evidenc
     $download = $this->get($wire['evidence']['url'])->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
     expect(hash('sha256', $download->getContent()))->toBe($wire['evidence']['sha256']);
     expect($download->headers->get('Cache-Control'))->toContain('no-store');
+    if ($database) {
+        expect($download->getContent() === $pdf)->toBeTrue();
+        $download->assertHeader('Content-Length', '10000000');
+        $this->assertDatabaseCount('finance_expense_receipt_objects', 10);
+    }
     foreach ([str_replace('https:', 'http:', $wire['evidence']['url']),
         str_replace('fleet.djnrmhs.com', 'unapproved.example', $wire['evidence']['url']),
         $wire['evidence']['url'].'&extra=1', $wire['evidence']['url'].'0',
@@ -454,10 +500,138 @@ it('dispatches the approved expense and serves only the signed immutable evidenc
     config(['finance_expenses.evidence_delivery_enabled' => false]);
     $this->get($wire['evidence']['url'])->assertNotFound();
     config(['finance_expenses.evidence_delivery_enabled' => true]);
-    Storage::disk('finance_receipts')->put($expense->currentEvidence->receipt_path, 'corrupt');
-    $this->get($wire['evidence']['url'])->assertNotFound();
     $this->travel(31)->minutes();
     $this->get($wire['evidence']['url'])->assertNotFound();
+    $this->travelBack();
+    if ($database) {
+        DB::table('finance_expense_receipt_objects')->where('chunk_index', 9)->delete();
+    } else {
+        Storage::disk('finance_receipts')->put($expense->currentEvidence->receipt_path, 'corrupt');
+    }
+    $this->get($wire['evidence']['url'])->assertNotFound();
+})->with(['local' => [false], 'database, exact 10 million bytes' => [true]]);
+
+it('keeps database receipt history private without duplicating unchanged objects', function () {
+    expenseDatabaseStorage();
+    expenseCleanScanner();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    expensePilot($actor, User::factory()->create(['role' => 'fleet_manager']));
+    $fuel = expenseFuel();
+    $store = route('fuel.finance-expense.store', $fuel);
+    $driver = $this->actingAs($actor);
+    $previous = null;
+    foreach (['jpg', 'png', 'pdf'] as $format) {
+        $file = match ($format) {
+            'jpg' => expenseFixtureJpeg(),
+            'pdf' => UploadedFile::fake()->createWithContent('receipt.pdf', expenseFixturePdf(2048)),
+            'png' => UploadedFile::fake()->image('receipt.png'),
+        };
+        $driver->post($store, expenseEvidence(['receipt' => $file, 'expected_evidence_version_id' => $previous?->id]))->assertOk();
+        $previous = FinanceExpense::query()->sole()->currentEvidence;
+        $response = $driver->get(route('fuel.finance-expense.download', [$fuel, $previous->version]))->assertOk();
+        expect($response->getContent() === $file->get())->toBeTrue();
+        $chunk = DB::table('finance_expense_receipt_objects')->where('evidence_version_id', $previous->id)->first();
+        expect(strlen($chunk->encrypted_chunk))->toBe($previous->receipt_size + 28)
+            ->and($chunk->encrypted_chunk)->not->toContain(substr($file->get(), 0, 16));
+    }
+
+    $driver->post($store, expenseEvidence(['receipt' => null, 'expected_evidence_version_id' => $previous->id]))->assertOk();
+    $expense = FinanceExpense::query()->sole();
+    expect($expense->currentEvidence->receipt_path)->toBe($previous->receipt_path);
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 3);
+    $older = $expense->evidenceVersions()->where('version', 1)->firstOrFail();
+    $driver->get(route('fuel.finance-expense.download', [$fuel, 1]))->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+    $driver->get(route('fuel.finance-expense.download', [$fuel, 4]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    expect(fn () => $older->delete())->toThrow(LogicException::class);
+    expect(fn () => (require database_path('migrations/2026_12_07_182446_create_finance_expense_receipt_objects_table.php'))->down())
+        ->toThrow(RuntimeException::class, 'Cannot roll back');
+    $this->actingAs(User::factory()->create(['role' => 'maintenance']))
+        ->get(route('fuel.finance-expense.download', [$fuel, 4]))->assertForbidden();
+    Storage::disk('finance_receipts')->assertDirectoryEmpty('/');
+});
+
+it('fails closed on corrupt database evidence, invalid keys and cross-expense object references', function () {
+    expenseDatabaseStorage();
+    expenseCleanScanner();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    expensePilot($actor, User::factory()->create(['role' => 'fleet_manager']));
+    $fuel = expenseFuel();
+    $file = UploadedFile::fake()->image('receipt.png');
+    $this->actingAs($actor)->post(route('fuel.finance-expense.store', $fuel), expenseEvidence(['receipt' => $file]))->assertOk();
+    $version = FinanceExpense::query()->sole()->currentEvidence;
+    $receipt = app(FinanceExpenseReceipts::class);
+    $keys = config('finance_expenses.receipt_keys');
+    $download = route('fuel.finance-expense.download', [$fuel, 1]);
+    $this->get($download)->assertOk();
+
+    foreach ([[], ['test-v1' => 'invalid'], ['test-v1' => base64_encode(random_bytes(32))]] as $badKeys) {
+        config(['finance_expenses.receipt_keys' => $badKeys]);
+        $this->get($download)->assertNotFound();
+    }
+    config(['finance_expenses.receipt_keys' => $keys + ['test-v2' => base64_encode(random_bytes(32))],
+        'finance_expenses.receipt_key_version' => 'test-v2']);
+    $this->get($download)->assertOk();
+
+    $copied = clone $version;
+    $copied->finance_expense_id += 100;
+    expect($receipt->verifiedBytes($copied))->toBeNull();
+    $copied = clone $version;
+    $copied->receipt_sha256 = hash('sha256', 'wrong bytes');
+    expect($receipt->verifiedBytes($copied))->toBeNull();
+
+    $query = DB::table('finance_expense_receipt_objects');
+    $chunk = $query->value('encrypted_chunk');
+    $chunk[0] = $chunk[0] ^ "\x01";
+    // A same-named local file must never satisfy the database object.
+    Storage::disk('finance_receipts')->put($version->receipt_path, $file->get());
+    $query->update(['encrypted_chunk' => $chunk]);
+    $this->get($download)->assertNotFound();
+    config(['finance_expenses.receipt_storage_driver' => 'local']);
+    $this->get($download)->assertNotFound();
+});
+
+it('rolls back encrypted chunks and evidence together after an interrupted preparation', function () {
+    expenseDatabaseStorage();
+    expenseCleanScanner();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    expensePilot($actor, User::factory()->create(['role' => 'fleet_manager']));
+    $fuel = expenseFuel();
+    FinanceExpenseEvent::creating(function () {
+        expect(DB::table('finance_expense_receipt_objects')->count())->toBe(2);
+        throw new RuntimeException('Synthetic interruption after database receipt write.');
+    });
+    $fixture = UploadedFile::fake()->createWithContent('rollback.pdf', expenseFixturePdf(1_200_000));
+    $this->withoutExceptionHandling()->actingAs($actor);
+    expect(fn () => $this->post(route('fuel.finance-expense.store', $fuel), expenseEvidence(['receipt' => $fixture])))
+        ->toThrow(RuntimeException::class, 'Synthetic interruption');
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 0);
+    $this->assertDatabaseCount('finance_expense_evidence_versions', 0);
+    $this->assertDatabaseCount('finance_expense_receipt_claims', 0);
+    $this->assertDatabaseCount('finance_expenses', 0);
+    Storage::disk('finance_receipts')->assertDirectoryEmpty('/');
+});
+
+it('caps database receipts and enforces quarantine and readiness without falling back', function () {
+    expenseDatabaseStorage();
+    $actor = User::factory()->create(['role' => 'maintenance']);
+    $validator = User::factory()->create(['role' => 'fleet_manager']);
+    expensePilot($actor, $validator);
+    $fuel = expenseFuel();
+    $store = route('fuel.finance-expense.store', $fuel);
+    $this->actingAs($actor)->post($store, expenseEvidence([
+        'receipt' => UploadedFile::fake()->createWithContent('oversize.pdf', expenseFixturePdf(10_000_001)),
+    ]))->assertUnprocessable()->assertJsonValidationErrors('receipt');
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 0);
+    $this->post($store, expenseEvidence())->assertOk();
+    $version = FinanceExpense::query()->sole()->currentEvidence;
+    expect($version->scan_state)->toBe('quarantined');
+    expenseCleanScanner();
+    $this->actingAs($validator)->postJson(route('fuel.finance-expense.validate', $fuel), ['evidence_version_id' => $version->id])->assertUnprocessable();
+    $this->get(route('fuel.finance-expense.download', [$fuel, 1]))->assertNotFound();
+    config(['finance_expenses.receipt_keys' => []]);
+    $this->actingAs($actor)->post($store, expenseEvidence(['expected_evidence_version_id' => $version->id]))->assertServerError();
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 1);
+    Storage::disk('finance_receipts')->assertDirectoryEmpty('/');
 });
 
 it('resends only after authoritative absence using immutable semantics and a new signed URL', function () {
