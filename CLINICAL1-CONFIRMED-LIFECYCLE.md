@@ -1,5 +1,7 @@
 # Clinic 1 external transport and lifecycle handoff
 
+The [final provider contract](CLINICAL1-PROVIDER-CONTRACT.md) defines the current milestones, cancellation responses, and delivery gates. This document records the earlier release decisions.
+
 The provider contract describes vehicle transport to or from a site outside the requesting hospital campus. Internal ward, room, and department moves stay with Clinic 1. The patient is represented by the existing opaque reference.
 
 ## Proposed provider request

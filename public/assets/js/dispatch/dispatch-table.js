@@ -604,7 +604,7 @@ function renderDispatchTable(dispatches) {
                                     : ""
                             }
                             ${
-                                role === "driver" && status === "Assigned"
+                                role === "driver" && !dispatch.clinic1_linked && status === "Assigned"
                                     ? `
                                         <button type="button" class="action-btn dispatch-start-trip"
                                             data-id="${escapeDispatchHtml(dispatch.id)}"
@@ -614,7 +614,7 @@ function renderDispatchTable(dispatches) {
                                     : ""
                             }
                             ${
-                                role === "driver" && status === "En Route"
+                                role === "driver" && !dispatch.clinic1_linked && status === "En Route"
                                     ? `
                                         <button type="button" class="action-btn dispatch-arrived"
                                             data-id="${escapeDispatchHtml(dispatch.id)}"
@@ -624,7 +624,7 @@ function renderDispatchTable(dispatches) {
                                     : ""
                             }
                             ${
-                                role === "driver" && status === "Arrived"
+                                role === "driver" && !dispatch.clinic1_linked && status === "Arrived"
                                     ? `
                                         <button type="button" class="action-btn dispatch-complete"
                                             data-id="${escapeDispatchHtml(dispatch.id)}"
@@ -634,7 +634,7 @@ function renderDispatchTable(dispatches) {
                                     : ""
                             }
                             ${
-                                role === "dispatcher" &&
+                                role === "dispatcher" && !dispatch.clinic1_linked &&
                                 ["Pending", "Assigned", "En Route"].includes(status)
                                     ? `
                                         <button type="button" class="action-btn dispatch-cancel"

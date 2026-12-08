@@ -42,7 +42,7 @@ beforeEach(function (): void {
     };
 });
 
-it('enqueues real approval and waits for a provider-confirmed dispatched predecessor before recording pickup', function (): void {
+it('enqueues real approval and requires a durable departure predecessor before recording pickup', function (): void {
     Http::fake();
     $this->outbox->recordApproval($this->reservation);
     $this->receipt->forceFill(['pickup_arrived_at' => now()])->save();
@@ -95,6 +95,53 @@ it('keeps delivery disabled until both switches are enabled and retries exact si
     expect(DB::table('clinical1_status_outbox')->whereNotNull('delivered_at')->count())->toBe(3);
 });
 
+it('captures a single signed boarding event and holds completion until the boarding acknowledgement', function (): void {
+    $this->freezeTime();
+    $this->receipt->forceFill([
+        'pickup_departed_at' => now(), 'pickup_arrived_at' => now(), 'boarded_at' => now(), 'safe_delivered_at' => now(),
+    ])->save();
+    ($this->approve)();
+    $this->outbox->recordPickupDeparture($this->receipt);
+    $this->outbox->recordPickupArrival($this->receipt);
+    $this->outbox->recordBoarding($this->receipt);
+    $this->outbox->recordBoarding($this->receipt);
+    $this->outbox->recordSafeDelivery($this->receipt);
+    $events = DB::table('clinical1_status_outbox')->orderBy('id')->get();
+    expect($events->pluck('status')->all())->toBe(['ACCEPTED', 'DISPATCHED', 'ARRIVED', 'BOARDING', 'COMPLETED']);
+
+    Http::fakeSequence()->push(['success' => true, 'data' => ['status' => 'ACCEPTED'], 'request_id' => 'synthetic-1'])
+        ->push(['success' => true, 'data' => ['status' => 'DISPATCHED'], 'request_id' => 'synthetic-2'])
+        ->push(['success' => true, 'data' => ['status' => 'ARRIVED'], 'request_id' => 'synthetic-3'])
+        ->pushStatus(503)
+        ->push(['success' => true, 'data' => ['event_type' => 'PATIENT_BOARDED', 'event_id' => $events[3]->event_id], 'request_id' => 'synthetic-4'])
+        ->push(['success' => true, 'data' => ['status' => 'COMPLETED'], 'request_id' => 'synthetic-5']);
+    for ($index = 0; $index < 3; $index++) {
+        expect($this->outbox->deliverNext($this->client))->toBeTrue();
+    }
+    expect($this->outbox->deliverNext($this->client))->toBeFalse();
+    config(['clinical1.boarding_delivery_approved' => true]);
+    expect($this->outbox->deliverNext($this->client))->toBeTrue()
+        ->and($this->outbox->deliverNext($this->client))->toBeFalse();
+    $this->travel(31)->seconds();
+    expect($this->outbox->deliverNext($this->client))->toBeTrue()
+        ->and($this->outbox->deliverNext($this->client))->toBeTrue()
+        ->and($this->outbox->deliverNext($this->client))->toBeFalse();
+
+    foreach ([3, 4] as $index) {
+        [$request] = Http::recorded()[$index];
+        expect($request->url())->toBe('https://clinic.example.invalid/api/v1/integrations/vrds/webhooks/transport-events')
+            ->and($request->body())->toBe($events[3]->body)
+            ->and($request->data())->toBe([
+                'event_id' => $events[3]->event_id,
+                'external_id' => $this->receipt->external_id,
+                'event_type' => 'PATIENT_BOARDED',
+                'boarded_at' => $this->receipt->boarded_at->utc()->toIso8601String(),
+            ])->and($request->header('X-Webhook-Signature'))->toBe([
+                hash_hmac('sha256', $request->header('X-Webhook-Timestamp')[0].'.'.$request->body(), 'synthetic-signing-secret'),
+            ]);
+    }
+});
+
 it('withholds unsupported statuses and rejects stored payloads outside the signed event contract', function (): void {
     Http::fake();
     ($this->approve)();
@@ -103,9 +150,16 @@ it('withholds unsupported statuses and rejects stored payloads outside the signe
     expect($this->outbox->deliverNext($this->client))->toBeTrue()
         ->and(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('reconciliation_required');
     DB::table('clinical1_status_outbox')->where('id', $event->id)->update([
-        'status' => 'DISPATCHED', 'failed_at' => null, 'failure_code' => null,
+        'status' => 'CANCELLED', 'failed_at' => null, 'failure_code' => null,
     ]);
     expect($this->outbox->deliverNext($this->client))->toBeFalse();
+
+    $legacyDeparture = new StatusEvent($event->event_id, $this->receipt->external_id, 'ACCEPTED', 'DISPATCHED');
+    DB::table('clinical1_status_outbox')->where('id', $event->id)->update([
+        'status' => 'DISPATCHED', 'body' => $legacyDeparture->body(),
+    ]);
+    expect($this->outbox->deliverNext($this->client))->toBeTrue()
+        ->and(DB::table('clinical1_status_outbox')->where('id', $event->id)->value('failure_code'))->toBe('reconciliation_required');
     Http::assertNothingSent();
 });
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Clinical1;
 
+use App\Exceptions\Clinical1\CancellationConflict;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Clinical1\CreateDispatchRequest;
 use App\Services\Clinical1\ReceiveDispatchRequest;
@@ -32,7 +33,10 @@ final class DispatchRequestController extends Controller
     public function cancel(Request $request, TransportLifecycle $lifecycle, string $externalId): JsonResponse
     {
         if (config('clinical1.cancellation_enabled') !== true) {
-            return response()->json(['message' => 'Clinic 1 cancellation processing is blocked. Follow the agreed manual procedure.'], 409);
+            return response()->json([
+                'code' => 'CANCELLATION_DISABLED', 'disposition' => 'BLOCKED',
+                'message' => 'Clinic 1 cancellation processing is blocked. Follow the agreed manual procedure.',
+            ], 409);
         }
 
         $body = $request->getContent();
@@ -40,10 +44,24 @@ final class DispatchRequestController extends Controller
         abort_if(strlen($body) > 1024, 413, 'Cancellation request exceeds the size limit.');
         $payload = json_decode($body, true, 4);
         abort_unless(is_array($payload) && array_diff(array_keys($payload), ['request_ref', 'reason_code']) === []
-            && is_string($payload['request_ref'] ?? null) && mb_strlen($payload['request_ref']) <= 191
+            && is_string($payload['request_ref'] ?? null) && mb_strlen($payload['request_ref']) <= 191 && trim($payload['request_ref']) !== ''
+            && preg_match('/\A[^\p{Cc}]+\z/u', $payload['request_ref']) === 1
             && (! array_key_exists('reason_code', $payload) || in_array($payload['reason_code'], TransportLifecycle::CANCELLATION_REASONS, true)),
             422, 'Invalid Clinic 1 cancellation request.');
-        $ack = $lifecycle->cancel($externalId, $payload['request_ref'], $payload['reason_code'] ?? null);
+        try {
+            $ack = $lifecycle->cancel($externalId, $payload['request_ref'], $payload['reason_code'] ?? null);
+        } catch (CancellationConflict $conflict) {
+            $body = ['code' => $conflict->errorCode, 'disposition' => $conflict->disposition, 'message' => $conflict->getMessage()];
+            if ($conflict->externalId !== null) {
+                $body['external_id'] = $conflict->externalId;
+            }
+
+            return response()->json($body, 409);
+        } catch (QueryException $failure) {
+            Log::error('Clinic 1 cancellation could not be stored.', ['exception_type' => $failure::class]);
+
+            return response()->json(['message' => 'Integration is temporarily unavailable.'], 503);
+        }
 
         return response()->json($ack, $ack['status'] === 'CANCELLATION_PENDING' ? 202 : 200);
     }

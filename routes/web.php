@@ -446,7 +446,7 @@ Route::middleware([
         Route::get('/dispatch/{dispatch}/clinical1', [TransportMilestoneController::class, 'show'])
             ->name('dispatch.clinical1.show');
         Route::post('/dispatch/{dispatch}/clinical1/{milestone}', [TransportMilestoneController::class, 'store'])
-            ->whereIn('milestone', ['pickup-arrival', 'boarding', 'safe-stop'])
+            ->whereIn('milestone', ['pickup-departure', 'pickup-arrival', 'boarding', 'destination-departure', 'destination-arrival', 'safe-delivery', 'safe-stop'])
             ->name('dispatch.clinical1.store');
 
         Route::post(

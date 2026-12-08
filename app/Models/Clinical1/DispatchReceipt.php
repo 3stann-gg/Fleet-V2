@@ -31,6 +31,7 @@ final class DispatchReceipt extends Model
             'pickup_arrived_at' => 'datetime', 'boarded_at' => 'datetime', 'cancelled_at' => 'datetime',
             'cancellation_requested_at' => 'datetime', 'driver_stop_confirmed_at' => 'datetime',
             'cancellation_notification_queued' => 'boolean',
+            'pickup_departed_at' => 'datetime', 'destination_departed_at' => 'datetime', 'safe_delivered_at' => 'datetime',
         ];
     }
 

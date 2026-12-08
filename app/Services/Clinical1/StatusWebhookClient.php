@@ -11,12 +11,34 @@ final class StatusWebhookClient
 {
     private const PATH = '/api/v1/integrations/vrds/webhooks/dispatch-status';
 
+    private const BOARDING_PATH = '/api/v1/integrations/vrds/webhooks/transport-events';
+
     public function deliver(StatusEvent $event): void
     {
         $this->deliverPayload($event->body(), $event->status);
     }
 
     public function deliverPayload(string $body, string $status): void
+    {
+        if (($this->send($body, self::PATH)['status'] ?? null) !== $status) {
+            throw new StatusWebhookFailure('Clinical 1 webhook returned an invalid acknowledgement.');
+        }
+    }
+
+    public function deliverBoarding(string $body, string $eventId): void
+    {
+        if (config('clinical1.lifecycle_delivery_approved') !== true || config('clinical1.boarding_delivery_approved') !== true) {
+            throw new StatusWebhookFailure('Clinical 1 boarding delivery is disabled.');
+        }
+
+        $response = $this->send($body, self::BOARDING_PATH);
+        if (($response['event_type'] ?? null) !== 'PATIENT_BOARDED' || ($response['event_id'] ?? null) !== $eventId) {
+            throw new StatusWebhookFailure('Clinical 1 webhook returned an invalid acknowledgement.');
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function send(string $body, string $path): array
     {
         if (config('clinical1.enabled') !== true || config('clinical1.status_webhook_enabled') !== true) {
             throw new StatusWebhookFailure('Clinical 1 status delivery is disabled.');
@@ -43,7 +65,7 @@ final class StatusWebhookClient
                     'X-Webhook-Signature' => hash_hmac('sha256', $timestamp.'.'.$body, $secret),
                 ])
                 ->withBody($body, 'application/json')
-                ->post($origin.self::PATH);
+                ->post($origin.$path);
         } catch (ConnectionException) {
             throw new StatusWebhookFailure('Clinical 1 webhook connection failed.', retryable: true);
         } catch (Throwable) {
@@ -58,10 +80,12 @@ final class StatusWebhookClient
 
         $payload = strlen($response->body()) <= 8192 ? json_decode($response->body(), true, 8) : null;
         $acknowledgement = $payload['request_id'] ?? null;
-        if (($payload['success'] ?? null) !== true || ($payload['data']['status'] ?? null) !== $status
+        if (($payload['success'] ?? null) !== true || ! is_array($payload['data'] ?? null)
             || ! is_string($acknowledgement) || trim($acknowledgement) === '' || strlen($acknowledgement) > 191) {
             throw new StatusWebhookFailure('Clinical 1 webhook returned an invalid acknowledgement.');
         }
+
+        return $payload['data'];
     }
 
     private function origin(): string

@@ -59,6 +59,10 @@ function clinical1LifecycleRecords(DispatchReceipt $receipt, string $dispatchSta
         'accepted_at' => now(), 'accepted_by' => $driverUser->id, 'started_at' => now(),
     ]);
 
+    if ($dispatchStatus === 'En Route') {
+        $receipt->forceFill(['pickup_departed_at' => $dispatch->started_at])->save();
+    }
+
     return [$driverUser, $vehicle, $driver, $reservation, $staff, $dispatch];
 }
 
@@ -80,10 +84,12 @@ it('accepts optional opaque directional references without changing legacy recei
 it('keeps cancellation off by default and deterministically acknowledges cancellation before assignment', function (): void {
     $payload = ['request_ref' => $this->receipt->request_ref];
     config(['clinical1.cancellation_enabled' => false]);
-    $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertConflict();
+    $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertConflict()
+        ->assertJsonPath('code', 'CANCELLATION_DISABLED')->assertJsonPath('disposition', 'BLOCKED')->assertJsonMissingPath('external_id');
     config(['clinical1.cancellation_enabled' => true]);
     $this->postJson($this->cancelEndpoint, $payload, ['Authorization' => ''])->assertUnauthorized();
-    $this->postJson($this->cancelEndpoint, ['request_ref' => trim($this->receipt->request_ref)], $this->headers)->assertConflict();
+    $this->postJson($this->cancelEndpoint, ['request_ref' => trim($this->receipt->request_ref)], $this->headers)->assertConflict()
+        ->assertJsonPath('code', 'REQUEST_IDENTITY_CONFLICT')->assertJsonPath('disposition', 'BLOCKED')->assertJsonMissingPath('external_id');
     $first = $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertOk()->json();
     expect($first)->toBe(['external_id' => $this->receipt->external_id, 'status' => 'CANCELLED', 'driver_notification' => 'not_required']);
     $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertOk()->assertExactJson($first);
@@ -161,7 +167,9 @@ it('requires the assigned driver to confirm a safe stop before releasing an en-r
 
 it('holds cancellation if provider state is uncertain after a pickup attempt or an expired claim', function (string $status): void {
     $event = new StatusEvent((string) Str::uuid(), $this->receipt->external_id,
-        $status === 'ARRIVED' ? 'DISPATCHED' : 'REQUESTED', $status);
+        match ($status) {
+            'ARRIVED' => 'DISPATCHED', 'DISPATCHED' => 'ACCEPTED', default => 'REQUESTED'
+        }, $status);
     DB::table('clinical1_status_outbox')->insert([
         'receipt_id' => $this->receipt->id, 'event_id' => $event->eventId, 'status' => $status, 'body' => $event->body(),
         'attempts' => 1, 'available_at' => now()->addMinute(),
@@ -169,12 +177,34 @@ it('holds cancellation if provider state is uncertain after a pickup attempt or 
         'leased_until' => $status === 'ACCEPTED' ? now()->subMinute() : null,
     ]);
     $this->postJson($this->cancelEndpoint, ['request_ref' => $this->receipt->request_ref], $this->headers)
-        ->assertConflict()->assertJsonPath('message', 'An in-flight callback or reported pickup arrival requires manual cancellation reconciliation.');
+        ->assertConflict()->assertJsonPath('code', 'WEBHOOK_DELIVERY_UNCERTAIN')->assertJsonPath('disposition', 'REVIEW_REQUIRED')
+        ->assertJsonPath('external_id', $this->receipt->external_id);
     expect($this->receipt->fresh()->cancelled_at)->toBeNull();
     Http::assertNothingSent();
-})->with(['ARRIVED', 'ACCEPTED']);
+})->with(['ARRIVED', 'ACCEPTED', 'DISPATCHED']);
 
-it('requires explicit pickup arrival before boarding and rejects cancellation after boarding or completion', function (): void {
+it('accepts cancellation after acknowledged pickup arrival and keeps the pair assigned until safe stop', function (): void {
+    [$driverUser, $vehicle, $driver, , , $dispatch] = clinical1LifecycleRecords($this->receipt);
+    $this->receipt->forceFill(['pickup_arrived_at' => now()])->save();
+    $event = new StatusEvent((string) Str::uuid(), $this->receipt->external_id, 'DISPATCHED', 'ARRIVED');
+    DB::table('clinical1_status_outbox')->insert([
+        'receipt_id' => $this->receipt->id, 'event_id' => $event->eventId, 'status' => 'ARRIVED',
+        'body' => $event->body(), 'available_at' => now(), 'attempts' => 1, 'delivered_at' => now(),
+    ]);
+    $payload = ['request_ref' => $this->receipt->request_ref, 'reason_code' => 'REQUEST_WITHDRAWN'];
+    $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertAccepted()->assertJsonPath('status', 'CANCELLATION_PENDING');
+    $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertAccepted();
+    expect($vehicle->fresh()->status)->toBe('On Trip')->and($driver->fresh()->status)->toBe('On Duty');
+    $this->actingAs($driverUser)->postJson(route('dispatch.clinical1.store', [$dispatch, 'boarding']))->assertConflict();
+    $this->post(route('dispatch.clinical1.store', [$dispatch, 'safe-stop']))->assertRedirect();
+    $this->postJson($this->cancelEndpoint, $payload, $this->headers)->assertOk()->assertJsonPath('status', 'CANCELLED');
+    expect($vehicle->fresh()->status)->toBe('Available')->and($driver->fresh()->status)->toBe('Available');
+    $this->assertDatabaseCount('fleet_notifications', 1);
+    $this->assertDatabaseCount('clinical1_status_outbox', 1);
+    Http::assertNothingSent();
+});
+
+it('requires explicit pickup arrival before boarding and separately confirms safe patient delivery', function (): void {
     [$driverUser, , , , $staff, $dispatch] = clinical1LifecycleRecords($this->receipt);
     $board = route('dispatch.clinical1.store', [$dispatch, 'boarding']);
     $arrive = route('dispatch.clinical1.store', [$dispatch, 'pickup-arrival']);
@@ -190,8 +220,20 @@ it('requires explicit pickup arrival before boarding and rejects cancellation af
     $this->post($board)->assertRedirect();
     $this->postJson($board)->assertConflict();
     $this->postJson($this->cancelEndpoint, ['request_ref' => $this->receipt->request_ref, 'reason_code' => 'REQUEST_WITHDRAWN'], $this->headers)
-        ->assertConflict();
-    $this->actingAs($staff)->postJson(route('dispatch.transition', $dispatch), ['trip_status' => 'Cancelled'])->assertUnprocessable();
+        ->assertConflict()->assertJsonPath('code', 'PATIENT_BOARDED')->assertJsonPath('disposition', 'BLOCKED');
+    $transition = route('dispatch.transition', $dispatch);
+    $this->postJson($transition, ['trip_status' => 'Arrived'])->assertUnprocessable();
+    $this->postJson($transition, ['trip_status' => 'Arrived', 'clinic1_milestone' => 'destination-arrival'])->assertUnprocessable();
+    $this->post(route('dispatch.clinical1.store', [$dispatch, 'destination-departure']))->assertRedirect();
+    $this->postJson($transition, ['trip_status' => 'Completed', 'clinic1_milestone' => 'safe-delivery'])->assertUnprocessable();
+    $this->post(route('dispatch.clinical1.store', [$dispatch, 'destination-arrival']))->assertRedirect();
+    expect($dispatch->fresh()->trip_status)->toBe('Arrived')->and($this->receipt->fresh()->safe_delivered_at)->toBeNull();
+    $this->postJson($transition, ['trip_status' => 'Completed'])->assertUnprocessable();
+    $this->post(route('dispatch.clinical1.store', [$dispatch, 'safe-delivery']))->assertRedirect();
+    expect($dispatch->fresh()->trip_status)->toBe('Completed')->and($this->receipt->fresh()->safe_delivered_at)->not->toBeNull();
+    $this->postJson($this->cancelEndpoint, ['request_ref' => $this->receipt->request_ref, 'reason_code' => 'REQUEST_WITHDRAWN'], $this->headers)
+        ->assertConflict()->assertJsonPath('code', 'TRANSPORT_COMPLETED');
+    $this->actingAs($staff)->postJson($transition, ['trip_status' => 'Cancelled'])->assertUnprocessable();
     $this->assertDatabaseHas('audit_logs', ['user_id' => $driverUser->id, 'description' => 'Confirmed Clinic 1 patient boarding.']);
     expect($this->receipt->fresh()->cancelled_at)->toBeNull();
 });

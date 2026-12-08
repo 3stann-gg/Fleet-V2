@@ -16,10 +16,18 @@
                 <dl class="row">
                     <dt class="col-sm-4">Fleet trip status</dt>
                     <dd class="col-sm-8">{{ $dispatch->trip_status }}</dd>
+                    <dt class="col-sm-4">Departed towards pickup</dt>
+                    <dd class="col-sm-8">{{ $receipt->pickup_departed_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
                     <dt class="col-sm-4">Arrived at pickup</dt>
                     <dd class="col-sm-8">{{ $receipt->pickup_arrived_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
                     <dt class="col-sm-4">Boarding</dt>
                     <dd class="col-sm-8">{{ $receipt->boarded_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
+                    <dt class="col-sm-4">Departed towards external destination</dt>
+                    <dd class="col-sm-8">{{ $receipt->destination_departed_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
+                    <dt class="col-sm-4">Arrived at external destination</dt>
+                    <dd class="col-sm-8">{{ $dispatch->arrived_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
+                    <dt class="col-sm-4">Safe patient delivery</dt>
+                    <dd class="col-sm-8">{{ $receipt->safe_delivered_at?->format('M j, Y H:i T') ?? 'Awaiting confirmation' }}</dd>
                     <dt class="col-sm-4">Cancellation</dt>
                     <dd class="col-sm-8">
                         @if($receipt->cancelled_at)
@@ -36,22 +44,18 @@
                     </dd>
                 </dl>
 
-                @if($canConfirm && !$receipt->cancelled_at)
-                    @if($receipt->cancellation_requested_at && auth()->user()->hasRole('driver'))
+                @error('milestone')
+                    <p role="alert">{{ $message }}</p>
+                @enderror
+
+                @if($nextMilestone)
+                    @if($nextMilestone[0] === 'safe-stop')
                         <p>Pull over safely and confirm only after the vehicle has stopped and the patient has not boarded.</p>
-                        <form method="POST" action="{{ route('dispatch.clinical1.store', [$dispatch, 'safe-stop']) }}">
-                            @csrf
-                            <button class="btn-primary" type="submit">Confirm safe stop</button>
-                        </form>
-                    @elseif(!$receipt->cancellation_requested_at && !$receipt->boarded_at)
-                        @php($milestone = $receipt->pickup_arrived_at ? 'boarding' : 'pickup-arrival')
-                        <form method="POST" action="{{ route('dispatch.clinical1.store', [$dispatch, $milestone]) }}">
-                            @csrf
-                            <button class="btn-primary" type="submit">
-                                {{ $milestone === 'boarding' ? 'Confirm patient boarded' : 'Confirm arrival at pickup' }}
-                            </button>
-                        </form>
                     @endif
+                    <form method="POST" action="{{ route('dispatch.clinical1.store', [$dispatch, $nextMilestone[0]]) }}">
+                        @csrf
+                        <button class="btn-primary" type="submit">{{ $nextMilestone[1] }}</button>
+                    </form>
                 @endif
             </section>
         </div>
