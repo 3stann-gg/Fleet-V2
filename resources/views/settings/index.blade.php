@@ -890,8 +890,8 @@
 
     @push('scripts')
 
-    <script src="{{ asset('assets/js/settings/settings-store.js') }}"></script>
-    <script src="{{ asset('assets/js/settings/settings.js') }}"></script>
+    <script src="{{ asset('assets/js/settings/settings-store.js') }}?v={{ hash_file('sha256', public_path('assets/js/settings/settings-store.js')) }}"></script>
+    <script src="{{ asset('assets/js/settings/settings.js') }}?v={{ hash_file('sha256', public_path('assets/js/settings/settings.js')) }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
 
     @endpush

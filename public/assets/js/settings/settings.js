@@ -4,6 +4,7 @@
 ========================================== */
 
 let settingsPageInitialized = false;
+let initialSettingsLoad;
 let settingsBaseline = null;
 let themeBaseline = null;
 let settingsDirty = false;
@@ -774,11 +775,14 @@ async function saveFuelStation(station, successMessage) {
 
     fuelStationSaving = true;
     try {
+        await initialSettingsLoad;
         const saved = await persistFleetSettings({ fuel: { fuelStations: [station] } }, { partial: true, url });
         if (!saved) return false;
 
         fuelStations = settingsClone(saved.fuel.fuelStations);
-        settingsBaseline.fuel.fuelStations = settingsClone(fuelStations);
+        if (settingsBaseline) {
+            settingsBaseline.fuel.fuelStations = settingsClone(fuelStations);
+        }
         renderFuelStations();
         renderSettingsLastSaved(saved.updatedAt);
         showToast?.(successMessage, "success");
@@ -1956,12 +1960,13 @@ async function initSettingsPage() {
         return;
     }
     settingsPageInitialized = true;
-    const loaded = await loadFleetSettings();
+    initFuelStationActions();
+    initSettingsSectionNav();
+    initialSettingsLoad = loadFleetSettings();
+    const loaded = await initialSettingsLoad;
     applySettingsToForm(loaded);
     settingsWriteThemeToForm(settingsGetThemePreference());
     captureSettingsBaseline();
-    initSettingsSectionNav();
-    initFuelStationActions();
     const form = document.getElementById("fleetSettingsForm");
     if (form?.dataset.canUpdate !== "true") {
         return;
@@ -1992,9 +1997,7 @@ async function initSettingsPage() {
 }
 
 if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-        initSettingsPage();
-    });
+    document.addEventListener("DOMContentLoaded", initSettingsPage, { once: true });
 } else {
     initSettingsPage();
 }

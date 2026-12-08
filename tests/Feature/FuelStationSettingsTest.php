@@ -12,6 +12,17 @@ function fuelStationSettingsPayload(string $id, string $name, bool $active = tru
     return ['settings' => ['fuel' => ['fuelStations' => [['id' => $id, 'name' => $name, 'active' => $active]]]]];
 }
 
+it('loads the Settings scripts in order with cache keys from their deployed contents', function () {
+    $scripts = ['assets/js/settings/settings-store.js', 'assets/js/settings/settings.js'];
+    $versioned = array_map(fn (string $path): string => asset($path).'?v='.hash_file('sha256', public_path($path)), $scripts);
+
+    $response = $this->actingAs(User::factory()->create(['role' => 'fleet_manager']))
+        ->get(route('settings'))->assertOk()->assertSeeInOrder($versioned, false);
+    foreach ($scripts as $script) {
+        $response->assertDontSee('src="'.asset($script).'"', false);
+    }
+});
+
 it('allows only station changes and preserves existing settings, IDs, and station audit history', function () {
     $manager = User::factory()->create(['role' => 'fleet_manager']);
     $sibling = ['id' => 'station-2', 'name' => 'Other Station', 'active' => false, 'contractType' => 'Contractual'];
