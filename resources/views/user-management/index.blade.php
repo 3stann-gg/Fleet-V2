@@ -74,7 +74,7 @@
 @include('user-management.partials.account-management-modal')
 
 @push('scripts')
-    <script src="{{ asset('assets/js/user-management/account-management.js') }}"></script>
+    <script src="{{ asset('assets/js/user-management/account-management.js') }}?v={{ hash_file('sha256', public_path('assets/js/user-management/account-management.js')) }}"></script>
 @endpush
 
 @endsection

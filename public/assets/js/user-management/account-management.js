@@ -19,7 +19,7 @@ function getAccountRoleLabel(role) {
         driver: "Driver",
         maintenance: "Maintenance",
         department_head: "Department Head",
-        finance: "Finance",
+        finance: "Finance (retired)",
     };
 
     return roleLabels[role] || "Unassigned";
@@ -84,6 +84,7 @@ function renderAccountDirectory(users) {
                 statusValue === "active" ? "Active" : "Inactive";
             const isSelf = isCurrentManagedAccount(user.id);
             const isLastAdmin = isLastActiveItAdmin(user, users);
+            const isRetired = user.role === "finance";
 
             return `
                 <tr>
@@ -112,6 +113,7 @@ function renderAccountDirectory(users) {
                                 data-user-id="${user.id}"
                                 aria-label="Edit ${escapeAccountHtml(displayName)}"
                                 title="Edit account"
+                                ${isRetired ? "disabled" : ""}
                             >
                                 <i class="ph ph-pencil-simple" aria-hidden="true"></i>
                                 <span>Edit</span>
@@ -123,7 +125,7 @@ function renderAccountDirectory(users) {
                                 data-user-id="${user.id}"
                                 aria-label="Reset password for ${escapeAccountHtml(displayName)}"
                                 title="Reset password"
-                                ${isSelf ? "disabled" : ""}
+                                ${isSelf || isRetired ? "disabled" : ""}
                             >
                                 <i class="ph ph-key" aria-hidden="true"></i>
                                 <span>Reset Password</span>
@@ -389,6 +391,7 @@ async function renderAccountUpdateForm(selectedUserId = null) {
         }
         const users = Array.isArray(data?.users) ? data.users : [];
         const options = users
+            .filter((user) => user.role !== "finance")
             .map((user) => {
                 const name =
                     user.name ||
@@ -478,13 +481,14 @@ async function renderAccountResetPasswordForm(selectedUserId = null) {
             throw new Error(data?.message || "Unable to load accounts.");
         }
         const users = Array.isArray(data?.users) ? data.users : [];
+        const eligibleUsers = users.filter((user) => user.role !== "finance");
         const selectedUser = selectedUserId
-            ? users.find((user) => String(user.id) === String(selectedUserId))
+            ? eligibleUsers.find((user) => String(user.id) === String(selectedUserId))
             : null;
         if (selectedUserId && !selectedUser) {
             throw new Error("The selected user account is no longer available.");
         }
-        const options = users
+        const options = eligibleUsers
             .map((user) => {
                 const name =
                     user.name ||
@@ -1435,7 +1439,6 @@ function buildAccountRoleOptions(selectedRole) {
         ["fleet_manager", "Fleet Manager (Admin)"],
         ["dispatcher", "Dispatcher"],
         ["department_head", "Department Head"],
-        ["finance", "Finance"],
         ["maintenance", "Maintenance"],
         ["it_admin", "IT Admin (Super Admin)"],
     ];
@@ -1549,10 +1552,6 @@ function renderAccountCreateForm() {
 
                         <option value="department_head">
                             Department Head
-                        </option>
-
-                        <option value="finance">
-                            Finance
                         </option>
 
                         <option value="maintenance">

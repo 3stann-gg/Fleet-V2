@@ -431,11 +431,27 @@ function expenseProviderOperation(FuelLog $fuel, string $action): string
     return route('fuel.finance-expense.operation', [$fuel, $action]);
 }
 
-function expenseProviderFixture(TestCase $test, ?UploadedFile $receipt = null, bool $inline = false): array
+function expenseProviderFixture(TestCase $test, ?UploadedFile $receipt = null, bool $inline = false, string $preparerRole = 'maintenance'): array
 {
-    $preparer = User::factory()->create(['role' => 'maintenance']);
+    $preparer = User::factory()->create(['role' => $preparerRole]);
     $validator = User::factory()->create(['role' => 'fleet_manager']);
     expenseProviderPilot($preparer, $validator);
+    if ($preparerRole === 'dispatcher') {
+        config([
+            'finance_expenses.pilot_permissions' => [
+                $validator->id => [
+                    'finance_expenses.validate',
+                    'finance_expenses.view_status',
+                ],
+                $preparer->id => [
+                    'finance_expenses.prepare',
+                    'finance_expenses.submit',
+                    'finance_expenses.view_status',
+                    'finance_expenses.request_change',
+                ],
+            ],
+        ]);
+    }
     if ($inline) {
         expenseDatabaseStorage();
         config(['finance_expenses.inline_receipts_enabled' => true, 'finance_expenses.capstone_document_policy' => 'synthetic']);
@@ -719,6 +735,63 @@ it('sends exactly 5 MiB inline as standard padded Base64 without retaining recei
     Http::assertSentCount(1);
 });
 
+it('hands off immutable evidence to a Dispatcher for independent Fleet Manager validation and manual submission', function () {
+    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $fuel = expenseFuel();
+    expenseDatabaseStorage();
+    expenseProviderPilot($dispatcher, $manager);
+    app()->forgetInstance(FinanceExpenseReceiptScanner::class);
+    config([
+        'finance_expenses.inline_receipts_enabled' => true, 'finance_expenses.capstone_document_policy' => 'synthetic',
+        'finance_expenses.pilot_permissions.'.$manager->id => [
+            'finance_expenses.prepare', 'finance_expenses.validate', 'finance_expenses.view_status',
+        ],
+    ]);
+    $store = route('fuel.finance-expense.store', $fuel);
+    $validate = route('fuel.finance-expense.validate', $fuel);
+    $ack = ['capstone_policy_acknowledged' => true];
+    $this->actingAs($manager)->post($store, expenseEvidence($ack))->assertOk();
+    $expense = FinanceExpense::query()->sole();
+    $original = $expense->currentEvidence;
+    $originalAttributes = $original->getRawOriginal();
+    $this->postJson($validate, $ack + ['evidence_version_id' => $original->id])->assertForbidden();
+    config(['finance_expenses.pilot_permissions.'.$manager->id => ['finance_expenses.validate', 'finance_expenses.view_status']]);
+
+    $this->actingAs($dispatcher)->get(route('fuel.finance-expense.show', $fuel))->assertOk();
+    $this->post($store, expenseEvidence($ack + ['expected_evidence_version_id' => $original->id, 'receipt' => null]))->assertOk();
+    $version = $expense->fresh()->currentEvidence;
+    expect($version->prepared_by)->toBe($dispatcher->id)
+        ->and($version->receipt_sha256)->toBe($original->receipt_sha256)
+        ->and($version->receipt_path)->toBe($original->receipt_path)
+        ->and($original->fresh()->getRawOriginal())->toBe($originalAttributes);
+    $this->assertDatabaseCount('finance_expense_receipt_objects', 1);
+    $this->assertDatabaseCount('finance_expense_receipt_claims', 1);
+    $this->assertDatabaseCount('finance_expenses', 1);
+    $this->assertDatabaseCount('fuel_logs', 1);
+    $this->postJson($validate, $ack + ['evidence_version_id' => $version->id])->assertForbidden();
+
+    $confirm = ['confirm' => true, 'evidence_version_id' => $version->id, 'revision' => 1];
+    $submit = expenseProviderOperation($fuel, 'submit');
+    $this->actingAs($manager)->postJson($validate, $ack + ['evidence_version_id' => $version->id])->assertOk();
+    $this->postJson($submit, $confirm)->assertForbidden();
+    Http::assertNothingSent();
+    Http::fake(function (Request $request) use ($expense, $original, $dispatcher, $manager) {
+        $wire = $request->data();
+        expect($request->method())->toBe('POST')
+            ->and($wire['fleet_transaction_id'])->toBe($expense->fleet_transaction_id)
+            ->and($wire['submitted_by'])->toBe((string) $dispatcher->id)
+            ->and($wire['validated_by'])->toBe((string) $manager->id)
+            ->and($wire['evidence']['sha256'])->toBe($original->receipt_sha256)
+            ->and(hash('sha256', base64_decode($wire['evidence']['content_base64'], true)))->toBe($original->receipt_sha256);
+
+        return Http::response(expenseProviderJson($wire) + ['duplicate' => false], 201);
+    });
+    $this->actingAs($dispatcher)->postJson($submit, $confirm)->assertOk();
+    expect($expense->fresh()->provider_observation['status'])->toBe('SUBMITTED');
+    Http::assertSentCount(1);
+});
+
 it('requires capstone acknowledgements and rejects oversized or spoofed inline uploads', function () {
     expenseDatabaseStorage();
     $actor = User::factory()->create(['role' => 'maintenance']);
@@ -862,8 +935,8 @@ it('fails closed on invalid provider success and unexpected later-phase statuses
     'paid' => [['status' => 'PAID']],
 ]);
 
-it('reconciles a returned correction, replaces the old claim only upon acceptance and cancels idempotently', function (bool $inline) {
-    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: $inline);
+it('reconciles a returned correction, replaces the old claim only upon acceptance and cancels idempotently', function (bool $inline, string $preparerRole) {
+    [$actor, $validator, $fuel, $expense, $confirmation] = expenseProviderFixture($this, inline: $inline, preparerRole: $preparerRole);
     $acknowledgement = $inline ? ['capstone_policy_acknowledged' => true] : [];
     $provider = null;
     $failCorrection = true;
@@ -944,7 +1017,12 @@ it('reconciles a returned correction, replaces the old claim only upon acceptanc
         ->and($expense->operations()->where('kind', 'cancel')->sole()->attempts)->toBe(1)
         ->and($expense->providerEvents()->count())->toBe(4);
     Http::assertSentCount(6);
-})->with(['signed receipt' => [false], 'inline receipt' => [true]]);
+})->with([
+    'maintenance signed receipt' => [false, 'maintenance'],
+    'maintenance inline receipt' => [true, 'maintenance'],
+    'dispatcher signed receipt' => [false, 'dispatcher'],
+    'dispatcher inline receipt' => [true, 'dispatcher'],
+]);
 
 it('retains the claim when Finance rejects the expense and ignores older observations', function () {
     [$actor, , $fuel, $expense, $confirmation] = expenseProviderFixture($this);

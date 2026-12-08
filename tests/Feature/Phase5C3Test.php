@@ -288,7 +288,7 @@ it('prevents terminal violation state :status from regressing', function (string
 
 it('keeps payment data informational and separate from review status', function () {
     $violation = TrafficViolation::factory()->create(['status' => 'for_settlement']);
-    $this->actingAs(p5c3User('finance'))->putJson(route('traffic-violations.settlement', $violation), [
+    $this->actingAs(p5c3User('fleet_manager'))->putJson(route('traffic-violations.settlement', $violation), [
         'fine_amount' => 500, 'payment_status' => 'paid', 'payment_date' => now()->toDateString(),
         'payment_reference' => 'OR-C3', 'settlement_notes' => 'Receipt recorded.',
     ])->assertSuccessful();
@@ -366,7 +366,7 @@ it('does not let generic user updates bypass :status permission', function (stri
         'fleet_rbac.permissions.dispatcher' => ['users.view', 'users.update'],
     ]);
     $operator = p5c3User('dispatcher');
-    $target = p5c3User('finance', ['status' => $status === 'active' ? 'inactive' : 'active']);
+    $target = p5c3User('maintenance', ['status' => $status === 'active' ? 'inactive' : 'active']);
     $this->actingAs($operator)->patchJson(route('settings.accounts.update', $target),
         p5c3AccountPayload($target, ['status' => $status]))->assertForbidden();
 })->with(['active', 'inactive']);
@@ -381,7 +381,7 @@ it('preserves self-deactivation and last active IT administrator protections', f
     $admin = p5c3User('it_admin');
     $this->actingAs($admin)->deleteJson(route('settings.accounts.destroy', $admin))->assertUnprocessable();
     $this->actingAs($admin)->patchJson(route('settings.accounts.update', $admin),
-        p5c3AccountPayload($admin, ['role' => 'finance']))->assertUnprocessable();
+        p5c3AccountPayload($admin, ['role' => 'maintenance']))->assertUnprocessable();
     expect($admin->fresh()->status)->toBe('active')->and($admin->fresh()->role)->toBe('it_admin');
 });
 
@@ -390,21 +390,21 @@ it('preserves role assignment authorization', function () {
         'fleet_rbac.modules.settings.dispatcher' => 'full',
         'fleet_rbac.permissions.dispatcher' => ['users.view', 'users.update'],
     ]);
-    $target = p5c3User('finance');
+    $target = p5c3User('maintenance');
     $this->actingAs(p5c3User('dispatcher'))->patchJson(route('settings.accounts.update', $target),
         p5c3AccountPayload($target, ['role' => 'fleet_manager']))->assertForbidden();
-    expect($target->fresh()->role)->toBe('finance');
+    expect($target->fresh()->role)->toBe('maintenance');
 });
 
 it('preserves driver-role safeguards', function () {
     $admin = p5c3User('it_admin');
-    $normalUser = p5c3User('finance');
+    $normalUser = p5c3User('maintenance');
     $driver = p5c3User('driver');
     $this->actingAs($admin)->patchJson(route('settings.accounts.update', $normalUser),
         p5c3AccountPayload($normalUser, ['role' => 'driver']))->assertUnprocessable();
     $this->actingAs($admin)->patchJson(route('settings.accounts.update', $driver), [
-        'middle_name' => $driver->middle_name, 'email' => $driver->email, 'role' => 'finance',
+        'middle_name' => $driver->middle_name, 'email' => $driver->email, 'role' => 'maintenance',
         'department' => $driver->department, 'job_title' => $driver->job_title, 'status' => 'active',
     ])->assertSuccessful();
-    expect($normalUser->fresh()->role)->toBe('finance')->and($driver->fresh()->role)->toBe('driver');
+    expect($normalUser->fresh()->role)->toBe('maintenance')->and($driver->fresh()->role)->toBe('driver');
 });

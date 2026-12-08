@@ -47,7 +47,7 @@ beforeEach(function () {
 
 it('keeps canonical role keys and uses the approved hierarchy labels', function () {
     expect(array_keys(config('fleet_rbac.roles')))->toBe([
-        'it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance',
+        'it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance',
     ])->and(config('fleet_rbac.roles.it_admin'))->toBe('IT Admin (Super Admin)')
         ->and(config('fleet_rbac.roles.fleet_manager'))->toBe('Fleet Manager (Admin)');
 });
@@ -83,7 +83,7 @@ it('retains role specific budget and reassignment authority', function (string $
         ->and($policy->rejectReassignment($user, new Dispatch))->toBe($review);
 })->with([
     ['it_admin', false, false], ['fleet_manager', false, false], ['dispatcher', false, true],
-    ['finance', true, false], ['driver', false, false], ['maintenance', false, false], ['department_head', false, false],
+    ['finance', false, false], ['driver', false, false], ['maintenance', false, false], ['department_head', false, false],
 ]);
 
 it('preserves each roles operational module boundaries', function (string $role, array $denied) {
@@ -106,7 +106,6 @@ it('preserves each roles operational module boundaries', function (string $role,
     ['it_admin', []], ['fleet_manager', []], ['dispatcher', ['maintenance', 'cost_analysis', 'audit_logs']],
     ['driver', ['maintenance', 'cost_analysis', 'reports', 'audit_logs']],
     ['department_head', ['vehicles', 'drivers', 'maintenance', 'fuel', 'route_planning', 'cost_analysis', 'reports', 'audit_logs']],
-    ['finance', ['drivers', 'reservations', 'dispatch', 'route_planning', 'audit_logs']],
     ['maintenance', ['drivers', 'reservations', 'dispatch', 'route_planning', 'audit_logs']],
 ]);
 
@@ -146,11 +145,11 @@ it('renders role labels and only shows administration links to IT Admin', functi
             expect(view($mail->view, $mail->viewData)->render())->toContain(config('fleet_rbac.roles.'.$role));
         }
     }
-})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance']);
+})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance']);
 
 it('denies non IT account administration and protected settings without side effects', function (string $role, string $operation) {
     $actor = hierarchyUser($role);
-    $target = hierarchyUser('finance');
+    $target = hierarchyUser('maintenance');
     $before = hierarchyAccountState();
     $this->actingAs($actor);
     $response = match ($operation) {
@@ -172,7 +171,7 @@ it('denies non IT account administration and protected settings without side eff
     expect(hierarchyAccountState())->toBe($before);
     Http::assertNothingSent();
     Notification::assertNothingSent();
-})->with(['fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance'])
+})->with(['fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance'])
     ->with(['create', 'assign_other', 'self_escalate', 'reset_password', 'deactivate', 'settings', 'settings_reset', 'directory']);
 
 it('allows only explicit privileged role creation and preserves the existing Fleet Manager account', function (string $role) {
@@ -191,13 +190,13 @@ it('allows only explicit privileged role creation and preserves the existing Fle
 
 it('audits privileged role assignments with stable old and new keys', function (string $role) {
     $admin = hierarchyUser('it_admin');
-    $target = hierarchyUser('finance');
+    $target = hierarchyUser('maintenance');
     $this->actingAs($admin)->patchJson(route('settings.accounts.update', $target), hierarchyAccountPayload($target, ['role' => $role]))
         ->assertSuccessful();
     $audit = AuditLog::query()->sole();
     expect($target->fresh()->role)->toBe($role)
         ->and($audit->user_id)->toBe($admin->id)
-        ->and($audit->old_values['role'])->toBe('finance')->and($audit->new_values['role'])->toBe($role);
+        ->and($audit->old_values['role'])->toBe('maintenance')->and($audit->new_values['role'])->toBe($role);
 })->with(['it_admin', 'fleet_manager']);
 
 it('protects the sole Super Admin against self role status and deactivation changes', function (string $operation) {

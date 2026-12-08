@@ -55,7 +55,7 @@
         const button = event.submitter;
         if (!button || button.disabled || !feedback) return;
         const receipt = form.querySelector("[data-receipt-max-bytes]");
-        if (receipt?.files[0]?.size > Number(receipt.dataset.receiptMaxBytes)) {
+        if (receipt && receipt.files[0]?.size > Number(receipt.dataset.receiptMaxBytes)) {
             feedback.textContent = `Choose a receipt no larger than ${Number(receipt.dataset.receiptMaxBytes).toLocaleString()} bytes.`;
             receipt.focus();
             return;

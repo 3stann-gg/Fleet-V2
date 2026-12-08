@@ -171,6 +171,5 @@ it('does not expose fleet-wide ratio data to restricted roles', function (string
 })->with([
     'driver' => 'driver',
     'department head' => 'department_head',
-    'finance' => 'finance',
     'maintenance' => 'maintenance',
 ]);

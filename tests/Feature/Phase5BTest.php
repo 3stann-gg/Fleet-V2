@@ -55,7 +55,6 @@ it('denies the user management page to unauthorized roles', function (string $ro
     'Driver' => 'driver',
     'Maintenance' => 'maintenance',
     'Department Head' => 'department_head',
-    'Finance' => 'finance',
 ]);
 
 it('shows the sidebar link only to users with the view permission', function () {
@@ -67,7 +66,7 @@ it('shows the sidebar link only to users with the view permission', function () 
         ->assertSee(route('user-management.index'), false)
         ->assertSeeText('User Management');
 
-    foreach (['fleet_manager', 'dispatcher', 'driver', 'maintenance', 'department_head', 'finance'] as $role) {
+    foreach (['fleet_manager', 'dispatcher', 'driver', 'maintenance', 'department_head'] as $role) {
         $this->actingAs(phase5bUser($role))
             ->get(route('dashboard'))
             ->assertSuccessful()
@@ -97,7 +96,7 @@ it('preserves create and directory flows with audit logging', function () {
             'middle_name' => 'By',
             'last_name' => 'Admin',
             'email' => 'created.user@example.test',
-            'role' => 'finance',
+            'role' => 'maintenance',
             'department' => 'Finance',
             'job_title' => 'Analyst',
             'password' => 'SecurePassword123!',
@@ -108,7 +107,7 @@ it('preserves create and directory flows with audit logging', function () {
 
     $createdUser = User::query()->where('email', 'created.user@example.test')->firstOrFail();
 
-    expect($createdUser->role)->toBe('finance')
+    expect($createdUser->role)->toBe('maintenance')
         ->and(Hash::check('SecurePassword123!', $createdUser->password))->toBeTrue();
 
     $this->assertDatabaseHas('audit_logs', [
@@ -123,14 +122,14 @@ it('preserves create and directory flows with audit logging', function () {
         ->assertSuccessful()
         ->assertJsonFragment([
             'email' => 'created.user@example.test',
-            'role' => 'finance',
+            'role' => 'maintenance',
         ]);
 });
 
 it('preserves account updates and separately authorizes role assignment', function () {
     Notification::fake();
     $itAdmin = phase5bUser('it_admin');
-    $target = phase5bUser('finance', [
+    $target = phase5bUser('maintenance', [
         'first_name' => 'Original',
         'last_name' => 'Name',
         'name' => 'Original Name',
@@ -155,7 +154,7 @@ it('preserves account updates and separately authorizes role assignment', functi
 
     $this->actingAs($limitedAdministrator)
         ->patchJson(route('settings.accounts.update', $target), phase5bUpdatePayload($target, [
-            'role' => 'finance',
+            'role' => 'maintenance',
         ]))
         ->assertForbidden();
 
@@ -165,7 +164,7 @@ it('preserves account updates and separately authorizes role assignment', functi
 it('protects password reset with its fine grained update permission', function () {
     Notification::fake();
     $itAdmin = phase5bUser('it_admin');
-    $target = phase5bUser('finance');
+    $target = phase5bUser('maintenance');
 
     $this->actingAs($itAdmin)
         ->postJson(route('settings.accounts.reset-password', $target), [
@@ -195,7 +194,7 @@ it('preserves self protection for role status password and deactivation actions'
 
     $this->actingAs($itAdmin)
         ->patchJson(route('settings.accounts.update', $itAdmin), phase5bUpdatePayload($itAdmin, [
-            'role' => 'finance',
+            'role' => 'maintenance',
         ]))
         ->assertUnprocessable();
 
@@ -233,7 +232,7 @@ it('protects the last active IT admin from demotion and deactivation', function 
         ->patchJson(
             route('settings.accounts.update', $lastActiveItAdmin),
             phase5bUpdatePayload($lastActiveItAdmin, [
-                'role' => 'finance',
+                'role' => 'maintenance',
             ])
         )
         ->assertUnprocessable();
@@ -249,7 +248,7 @@ it('protects the last active IT admin from demotion and deactivation', function 
 it('deactivation and activation remain status changes and are audited', function () {
     Notification::fake();
     $itAdmin = phase5bUser('it_admin');
-    $target = phase5bUser('finance');
+    $target = phase5bUser('maintenance');
 
     $this->actingAs($itAdmin)
         ->deleteJson(route('settings.accounts.destroy', $target))
@@ -277,7 +276,7 @@ it('deactivation and activation remain status changes and are audited', function
 it('preserves driver role protections', function () {
     Notification::fake();
     $itAdmin = phase5bUser('it_admin');
-    $normalUser = phase5bUser('finance');
+    $normalUser = phase5bUser('maintenance');
 
     $this->actingAs($itAdmin)
         ->patchJson(route('settings.accounts.update', $normalUser), phase5bUpdatePayload($normalUser, [
@@ -291,14 +290,14 @@ it('preserves driver role protections', function () {
         ->patchJson(route('settings.accounts.update', $driver), [
             'middle_name' => $driver->middle_name,
             'email' => $driver->email,
-            'role' => 'finance',
+            'role' => 'maintenance',
             'department' => $driver->department,
             'job_title' => $driver->job_title,
             'status' => 'active',
         ])
         ->assertSuccessful();
 
-    expect($normalUser->fresh()->role)->toBe('finance')
+    expect($normalUser->fresh()->role)->toBe('maintenance')
         ->and($driver->fresh()->role)->toBe('driver');
 });
 
@@ -309,7 +308,7 @@ it('rejects direct actions without fine grained permissions', function () {
     ]);
 
     $dispatcher = phase5bUser('dispatcher');
-    $target = phase5bUser('finance');
+    $target = phase5bUser('maintenance');
 
     $this->actingAs($dispatcher)
         ->postJson(route('settings.accounts.store'), [])
@@ -327,7 +326,7 @@ it('rejects direct actions without fine grained permissions', function () {
 it('does not introduce a super admin role and rejects that assignment', function () {
     Notification::fake();
     $itAdmin = phase5bUser('it_admin');
-    $target = phase5bUser('finance');
+    $target = phase5bUser('maintenance');
 
     expect(config('fleet_rbac.roles'))->not->toHaveKey('super_admin');
 
@@ -338,7 +337,7 @@ it('does not introduce a super admin role and rejects that assignment', function
         ->assertUnprocessable()
         ->assertJsonValidationErrors('role');
 
-    expect($target->fresh()->role)->toBe('finance');
+    expect($target->fresh()->role)->toBe('maintenance');
 });
 
 it('keeps row account actions bound to their selected user without a replacement selector', function () {

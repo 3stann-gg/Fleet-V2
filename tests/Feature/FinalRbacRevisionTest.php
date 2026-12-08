@@ -124,7 +124,7 @@ it('permits only the final approved non-view permissions for privileged roles', 
     ['it_admin', ['users.create', 'users.update', 'users.activate', 'users.deactivate', 'users.assign_role', 'settings.general.update']],
     ['fleet_manager', ['vehicles.create', 'vehicles.update', 'vehicles.archive', 'battery_health.update',
         'drivers.create', 'drivers.update', 'drivers.archive', 'driver_qualifications.update', 'reservations.approve', 'reservations.reject',
-        'traffic_violations.review', 'traffic_violations.archive', 'settings.fuel_stations.update']],
+        'traffic_violations.review', 'traffic_violations.archive', 'traffic_violations.settlement', 'settings.fuel_stations.update']],
 ]);
 
 dataset('final rbac operational writes', [
@@ -143,7 +143,6 @@ dataset('final rbac operational writes', [
     ['POST', '/fuel-records'], ['PUT', '/fuel-records/{fuelLog}'], ['DELETE', '/fuel-records/{fuelLog}'], ['DELETE', '/fuel-records/bulk-delete'],
     ['POST', '/charging-records'], ['POST', '/sanitation'], ['PUT', '/sanitation/{sanitationLog}'], ['POST', '/sanitation/{sanitationLog}/transition'],
     ['POST', '/traffic-violations'], ['PUT', '/traffic-violations/{trafficViolation}'],
-    ['PUT', '/traffic-violations/{trafficViolation}/settlement'],
     ['PUT', '/cost-analysis/budget'], ['DELETE', '/cost-analysis/budget'], ['DELETE', '/cost-analysis/budget/history'],
     ['PUT', '/settings'], ['POST', '/settings/reset'], ['POST', '/drivers/{driver}/create-account'],
     ['POST', '/reports/secure-export/authorize'], ['POST', '/reports/secure-export/csv'], ['POST', '/reports/audit-export'],
@@ -166,6 +165,24 @@ it('rejects direct operational writes before validation or side effects', functi
     Notification::assertNothingSent();
     Http::assertNothingSent();
 })->with('final rbac operational writes')->with(['it_admin', 'fleet_manager']);
+
+it('separates settlement authorization from missing payment evidence without side effects', function (string $role) {
+    Http::preventStrayRequests();
+    Notification::fake();
+    $user = User::factory()->create(['role' => $role, 'status' => 'active']);
+    $violation = TrafficViolation::factory()->create(['status' => 'for_settlement', 'payment_status' => 'unpaid']);
+    $this->actingAs($user);
+    $before = finalRbacDatabaseState();
+    $response = $this->putJson(route('traffic-violations.settlement', $violation), ['payment_status' => 'paid']);
+    if ($role === 'fleet_manager') {
+        $response->assertUnprocessable()->assertJsonValidationErrors(['payment_date', 'payment_reference']);
+    } else {
+        $response->assertForbidden();
+    }
+    expect(finalRbacDatabaseState())->toBe($before);
+    Notification::assertNothingSent();
+    Http::assertNothingSent();
+})->with(['it_admin', 'dispatcher', 'driver', 'maintenance', 'department_head', 'fleet_manager']);
 
 it('denies IT Admin vehicle driver and reservation decision mutations', function (string $method, string $uri) {
     Http::preventStrayRequests();

@@ -71,7 +71,7 @@ it('preserves real dashboard bindings and authorized sidebar navigation for ever
     if (getenv('FLEET_UI_PHASE') !== 'before') {
         $response->assertSee('class="app-identity-subtitle" title="Logistics">Logistics</span>', false);
     }
-    expect(array_sum(array_column($data['weekly_activity'], 'total')))->toBe(in_array($role, ['finance', 'maintenance'], true) ? 0 : 1);
+    expect(array_sum(array_column($data['weekly_activity'], 'total')))->toBe($role === 'maintenance' ? 0 : 1);
     foreach ([
         'dashboardReadyVehicles', 'dashboardDriversOnDuty', 'dashboardActiveDispatches',
         'dashboardVehiclesNeedingAttention', 'dashboardEmergencyRequests', 'dashboardWeeklyChart',
@@ -171,7 +171,7 @@ it('preserves real dashboard bindings and authorized sidebar navigation for ever
         }
     }
     Http::assertNothingSent();
-})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance']);
+})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance']);
 
 it('preserves maintenance severity and occurrence order in compact dashboard fixtures', function (string $scenario, int $count) {
     Http::preventStrayRequests();
@@ -282,7 +282,7 @@ it('renders remaining workspaces only through their existing role access rules',
         }
     }
     Http::assertNothingSent();
-})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance']);
+})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance']);
 
 it('displays genuine empty activity and configured organization identity safely', function () {
     Http::preventStrayRequests();
@@ -497,4 +497,4 @@ it('preserves operational module visibility and permitted creation controls for 
         }
     }
     Http::assertNothingSent();
-})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'finance', 'maintenance']);
+})->with(['it_admin', 'fleet_manager', 'dispatcher', 'driver', 'department_head', 'maintenance']);

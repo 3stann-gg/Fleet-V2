@@ -277,3 +277,52 @@ One confirmation freezes the actor, validation timestamp, amount, revision and e
 Manual status synchronization processes up to three list pages in a 90-second run, with page size 50. It durably records cursor and inclusive anchor, checks repeated cursors and uses the detail endpoint for abbreviated observations. The watermark progresses only from processed list timestamps, so an abbreviated list may replay the same boundary. Matching observations are deduplicated by provider sequence. Fleet stores only recognized local expenses available to the authorized operator.
 
 Fleet holds unexplained differences between the operational refuel date and receipt date. It sends the verified receipt date and keeps both dates locally. Decimal tolerance is inclusive at PHP 0.05 using unrounded product arithmetic. Finance hard-blocks its documented duplicate receipt claims and matching AP bills, while petty cash matches are reviewer warnings. Fleet's local receipt matching covers Fleet data available to it and does not attest to external coverage.
+
+## Pilot handoff and retirement of the internal Finance role
+
+Authorized Dispatchers prepare expense evidence and manually
+submit independently validated expenses. Fleet Managers
+perform operational evidence validation. The external
+Financial Management System owns financial review, budget
+administration, vouchers and payment.
+
+Fleet Manager, Maintenance and IT Admin retain authorized
+read access to Finance Budget Overview. Historical Fleet
+budgets and traffic settlement records remain preserved.
+
+Local budget-management write permissions remain retired.
+Fleet Managers may record externally verified traffic
+settlement information. Paid and partially paid statuses
+require a payment date and supporting payment reference.
+Financial approval and payment processing remain outside Fleet.
+
+### Before an authorized rollout
+
+1. An IT Admin opens **System → User Management** and verifies that account 1 is the active Fleet Manager, account 5 is the legacy Finance account, and the assigned operator is an active Dispatcher. The authorized account detail endpoint is `GET /settings/accounts/{user}`. Confirm only the ID, role and status needed for the handoff. The Dispatcher ID must come from the account directory and the operational owner.
+2. With approved read-only database access, inventory every row with `users.role = 'finance'` and confirm applicable account IDs and status. Count the references before retirement. The verified pre-retirement inventory for legacy account ID 5 contains eight historical audit references and five authentication code references. Check `audit_logs.user_id` and account-target audit records, `authentication_codes.user_id`, `finance_expense_evidence_versions.prepared_by`, `finance_expense_requests.validated_by` and `submitted_by`, and `finance_expense_operations.actor_id` and `finance_expense_events.actor_id`. Review declared user references through MariaDB `information_schema.KEY_COLUMN_USAGE` scoped to the Fleet schema, plus application-managed user references without foreign keys. Keep the audit, authentication code and evidence identities as originally recorded.
+3. Keep `FINANCE_EXPENSE_WRITE_ENABLED=false` and `FINANCE_EXPENSE_AUTO_SYNC_ENABLED=false`. During the authorized rollout, replace the existing `FINANCE_EXPENSE_PILOT_PERMISSIONS` with the verified configuration below. User ID 1 is the Fleet Manager validator. User ID 7 is the authorized Dispatcher preparer and submitter. Remove all pilot grants from retired Finance account ID 5. Verify effective permissions in every application worker without displaying credentials.
+
+```json
+{
+  "1": [
+    "finance_expenses.validate",
+    "finance_expenses.view_status"
+  ],
+  "7": [
+    "finance_expenses.prepare",
+    "finance_expenses.submit",
+    "finance_expenses.view_status",
+    "finance_expenses.request_change"
+  ]
+}
+```
+
+Dispatcher ID 7 is authorized to request expense corrections and cancellations, subject to existing workflow safeguards. No synchronization grant is required. Fuel Log authorization and feature switches continue to apply to every action.
+
+4. After authorized deployment, the IT Admin uses **Deactivate** in User Management for each confirmed legacy account. This sets the status to inactive and records an account audit event. The role string and user ID stay in place. Verify denied login and revoked access from an existing session, and compare the historical references with the pre-retirement inventory. No database migration, direct database update, deletion, or role reassignment is needed. If the application release is rolled back, keep the retired accounts inactive, leave their pilot grants removed and keep expense writes and automatic synchronization off. Any account reactivation requires separate access approval.
+
+### Existing synthetic draft FUEL-2026-12001
+
+1. Open the existing Fuel Log and confirm vehicle P-01, 10 liters, PHP 560.00, Company Account and `CAPSTONE TEST ONLY`. Confirm that the existing Finance expense is editable and has no accepted revision, provider reference, or submission operations. If the current attempt is frozen or its remote result is uncertain, stop for a separately authorized reconciliation.
+2. Have the named Dispatcher open the existing evidence editor and save a new evidence version while retaining the existing encrypted receipt. Confirm the permanent transaction ID `FLEET-DJNRMHS-FLEET-FUEL-000001`, the same vendor/document identity and claim, and the original evidence version 1 prepared by Fleet Manager ID 1. Preserve the original evidence, receipt checksum, transaction identity and historical attribution. Keep the amount and source Fuel Log unchanged. Use genuine procurement screening evidence if screening needs renewal. Reusing the same reference preserves the old screening timestamp.
+3. Have account 1 independently review and validate the Dispatcher's new evidence version. The Dispatcher must create the new evidence version before Fleet Manager validation. Confirm the validator snapshot refers to that version and the original preparation history remains intact. Stop at validated evidence while writes are disabled. Any later approved manual submission must come from the Dispatcher, who is distinct from the validator. Financial approval remains in the external system.

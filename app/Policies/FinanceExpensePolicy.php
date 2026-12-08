@@ -11,6 +11,10 @@ class FinanceExpensePolicy
 {
     public function assigned(User $user, string $ability): bool
     {
+        if ($user->isRetiredFinanceAccount()) {
+            return false;
+        }
+
         $assignments = config('finance_expenses.pilot_permissions');
         $abilities = is_array($assignments) ? ($assignments[$user->getKey()] ?? null) : null;
 

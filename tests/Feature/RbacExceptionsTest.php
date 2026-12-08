@@ -130,7 +130,7 @@ it('rejects mixed review payloads with any protected fields and leaves all recor
 ]);
 
 it('rejects citation writes outside each role authorization boundary', function (string $role, string $method, string $action) {
-    $user = User::factory()->create(['role' => $role]);
+    $user = User::factory()->create(['role' => $role, 'remember_token' => null]);
     $violation = TrafficViolation::factory()->create(['status' => 'closed', 'archived_at' => $action === 'restore' ? now() : null]);
     $before = rbacExceptionState();
     $url = $action === 'store' ? route('traffic-violations.store') : route('traffic-violations.'.$action, $violation);
@@ -139,14 +139,14 @@ it('rejects citation writes outside each role authorization boundary', function 
     expect(rbacExceptionState())->toBe($before);
 })->with([
     ['it_admin', 'PUT', 'review'], ['it_admin', 'POST', 'archive'], ['it_admin', 'POST', 'restore'],
-    ['fleet_manager', 'POST', 'store'], ['fleet_manager', 'PUT', 'update'], ['fleet_manager', 'PUT', 'settlement'],
+    ['fleet_manager', 'POST', 'store'], ['fleet_manager', 'PUT', 'update'],
     ['dispatcher', 'PUT', 'review'], ['dispatcher', 'POST', 'archive'], ['dispatcher', 'PUT', 'settlement'],
     ['finance', 'PUT', 'review'], ['finance', 'POST', 'archive'], ['finance', 'POST', 'restore'],
 ]);
 
-it('keeps the settlement decision separate from the Finance payment record', function () {
+it('reviews historical payment records without allowing retired Finance accounts to settle', function () {
     $manager = User::factory()->create(['role' => 'fleet_manager']);
-    $finance = User::factory()->create(['role' => 'finance']);
+    $finance = User::factory()->create(['role' => 'finance', 'remember_token' => null]);
     $violation = TrafficViolation::factory()->create(['status' => 'for_settlement', 'payment_status' => 'unpaid', 'fine_amount' => 500]);
     $before = rbacExceptionState();
     $this->actingAs($manager)->putJson(route('traffic-violations.review', $violation), rbacExceptionReview(['status' => 'settled']))
@@ -155,12 +155,12 @@ it('keeps the settlement decision separate from the Finance payment record', fun
     $details = $this->getJson(route('traffic-violations.show', $violation))->assertSuccessful();
     expect($details->json('review_statuses'))->not->toContain('settled');
     $this->actingAs($finance)->putJson(route('traffic-violations.settlement', $violation), ['payment_status' => 'salary_deducted'])
-        ->assertUnprocessable()->assertJsonValidationErrors('payment_status');
+        ->assertForbidden();
     expect(rbacExceptionState())->toBe($before);
-    $this->putJson(route('traffic-violations.settlement', $violation), [
+    $violation->update([
         'fine_amount' => 500, 'payment_status' => 'paid', 'payment_date' => today()->toDateString(),
         'payment_reference' => 'SYNTHETIC-RECEIPT',
-    ])->assertSuccessful();
+    ]);
     expect($violation->fresh()->status)->toBe('for_settlement');
     $this->actingAs($manager)->putJson(route('traffic-violations.review', $violation), rbacExceptionReview(['status' => 'settled']))->assertSuccessful();
     expect($violation->fresh()->status)->toBe('settled')->and($violation->fresh()->payment_status)->toBe('paid');
@@ -222,7 +222,7 @@ it('renders the authorized settings and citation controls', function (string $ro
         'data-action="review" data-id="'.$active->id.'"' => $manager,
         'data-action="archive" data-id="'.$active->id.'"' => false,
         'data-action="archive" data-id="'.$closed->id.'"' => $manager,
-        'data-action="settlement" data-id="'.$active->id.'"' => $role === 'finance',
+        'data-action="settlement" data-id="'.$active->id.'"' => $manager,
         'id="addTrafficViolationBtn"' => $role === 'dispatcher',
         'id="reviewPaymentStatus"' => false,
     ] as $marker => $visible) {
@@ -246,4 +246,26 @@ it('renders the authorized settings and citation controls', function (string $ro
             file_put_contents($directory.'/v23-'.$role.'-settings.html', $this->get(route('settings'))->assertSuccessful()->getContent());
         }
     }
-})->with(['fleet_manager', 'it_admin', 'dispatcher', 'finance']);
+})->with(['fleet_manager', 'it_admin', 'dispatcher']);
+
+it('requires payment evidence before recording settlement', function (string $status) {
+    $manager = User::factory()->create(['role' => 'fleet_manager']);
+    $violation = TrafficViolation::factory()->create([
+        'status' => 'for_settlement',
+        'payment_status' => 'unpaid',
+    ]);
+
+    $before = rbacExceptionState();
+
+    $this->actingAs($manager)
+        ->putJson(route('traffic-violations.settlement', $violation), [
+            'payment_status' => $status,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors([
+            'payment_date',
+            'payment_reference',
+        ]);
+
+    expect(rbacExceptionState())->toBe($before);
+})->with(['paid', 'partially_paid']);
