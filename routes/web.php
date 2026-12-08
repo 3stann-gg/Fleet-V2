@@ -983,6 +983,9 @@ Route::middleware([
             [SettingsController::class, 'update']
         )->name('settings.update');
 
+        Route::put('/settings/fuel-stations', [SettingsController::class, 'updateFuelStation'])
+            ->name('settings.fuel-stations.update');
+
         Route::post(
             '/settings/reset',
             [SettingsController::class, 'reset']

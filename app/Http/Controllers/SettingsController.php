@@ -9,7 +9,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SettingsController extends Controller
@@ -172,6 +174,67 @@ class SettingsController extends Controller
         return response()->json([
             'message' => 'Fleet settings saved successfully.',
             'settings' => $record->settings,
+            'updated_at' => $record->updated_at,
+        ]);
+    }
+
+    public function updateFuelStation(Request $request): JsonResponse
+    {
+        Gate::authorize('settings.fuel_stations.update');
+
+        abort_if(array_diff(array_keys($request->all()), ['settings', '_token', '_method']) !== [], 403);
+        $input = $request->validate([
+            'settings' => ['required', 'array:fuel'],
+            'settings.fuel' => ['required', 'array:fuelStations'],
+            'settings.fuel.fuelStations' => ['required', 'array', 'list', 'size:1'],
+            'settings.fuel.fuelStations.0' => ['required', 'array:id,name,active'],
+            'settings.fuel.fuelStations.0.id' => ['required', 'string', 'max:160'],
+            'settings.fuel.fuelStations.0.name' => ['required', 'string', 'max:120'],
+            'settings.fuel.fuelStations.0.active' => ['required', 'boolean'],
+        ])['settings']['fuel']['fuelStations'][0];
+        $station = ['id' => $input['id'], 'name' => $input['name'], 'contractType' => 'Contractual', 'active' => (bool) $input['active']];
+
+        $record = DB::transaction(function () use ($request, $station): FleetSetting {
+            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $settings = $record->settings ?? [];
+            $fuel = $settings['fuel'] ?? [];
+            abort_unless(is_array($fuel), 422, 'The stored Fuel settings are invalid.');
+            $stations = $fuel['fuelStations'] ?? [];
+            abort_unless(is_array($stations) && array_is_list($stations), 422, 'The stored fuel stations are invalid.');
+
+            $index = count($stations);
+            foreach ($stations as $key => $existing) {
+                if (trim((string) ($existing['id'] ?? '')) === $station['id']) {
+                    $index = $key;
+                } elseif (Str::lower(trim((string) ($existing['name'] ?? ''))) === Str::lower($station['name'])) {
+                    throw ValidationException::withMessages([
+                        'settings.fuel.fuelStations.0.name' => 'That fuel station already exists.',
+                    ]);
+                }
+            }
+            $oldStation = $stations[$index] ?? [];
+            $newStation = array_replace($oldStation, $station);
+            if ($newStation === $oldStation) {
+                return $record;
+            }
+
+            $stations[$index] = $newStation;
+            $settings['fuel'] = array_replace($fuel, ['fuelStations' => $stations]);
+            $record->settings = $settings;
+            $record->updated_by = $request->user()->id;
+            $record->save();
+
+            AuditLogService::log(
+                module: 'Settings', action: 'Updated', description: 'Updated a contractual fuel station.', record: $record,
+                oldValues: ['fuelStation' => $oldStation], newValues: ['fuelStation' => $newStation],
+            );
+
+            return $record;
+        }, 3);
+
+        return response()->json([
+            'message' => 'Fuel station saved successfully.',
+            'settings' => ['fuel' => ['fuelStations' => $record->settings['fuel']['fuelStations']]],
             'updated_at' => $record->updated_at,
         ]);
     }

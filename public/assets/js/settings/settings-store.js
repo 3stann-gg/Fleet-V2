@@ -553,7 +553,7 @@ async function loadFleetSettings() {
 
 async function persistFleetSettings(
   settings,
-  { partial = false } = {}
+  { partial = false, url = "/settings" } = {}
 ) {
   try {
     const normalized =
@@ -567,7 +567,7 @@ async function persistFleetSettings(
         ?.getAttribute("content");
 
     const response = await fetch(
-      "/settings",
+      url,
       {
         method: "PUT",
         credentials: "same-origin",

@@ -702,8 +702,8 @@ class FuelLogController extends Controller
         |--------------------------------------------------------------------------
         |
         | Active stations are required for new selections.
-        | An inactive station may remain only when it is the
-        | existing station of this historical fuel record.
+        | A historical record may retain its existing station after
+        | the station is renamed or deactivated.
         |
         */
         if ($submittedStation !== '') {
@@ -713,24 +713,11 @@ class FuelLogController extends Controller
                     $fuelStations
                 );
 
-            $isCurrentInactiveStation =
-                $currentStation !== '' &&
-                strcasecmp(
-                    $submittedStation,
-                    $currentStation
-                ) === 0 &&
-                $this->isConfiguredFuelStation(
-                    $currentStation,
-                    $fuelStations
-                ) &&
-                ! $this->isActiveFuelStation(
-                    $currentStation,
-                    $fuelStations
-                );
+            $isExistingStation = $submittedStation === $currentStation;
 
             if (
                 ! $isActiveStation &&
-                ! $isCurrentInactiveStation
+                ! $isExistingStation
             ) {
                 return response()->json([
                     'success' => false,
@@ -1007,34 +994,6 @@ class FuelLogController extends Controller
                 ($station['contractType'] ?? 'Contractual') ===
                     'Contractual' &&
                 ($station['active'] ?? true) === true &&
-                strcasecmp(
-                    trim((string) ($station['name'] ?? '')),
-                    $stationName
-                ) === 0
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function isConfiguredFuelStation(
-        ?string $stationName,
-        array $fuelStations
-    ): bool {
-        $stationName = trim(
-            (string) $stationName
-        );
-
-        if ($stationName === '') {
-            return false;
-        }
-
-        foreach ($fuelStations as $station) {
-            if (
-                ($station['contractType'] ?? 'Contractual') ===
-                    'Contractual' &&
                 strcasecmp(
                     trim((string) ($station['name'] ?? '')),
                     $stationName

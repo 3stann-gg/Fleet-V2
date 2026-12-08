@@ -124,7 +124,7 @@ it('permits only the final approved non-view permissions for privileged roles', 
     ['it_admin', ['users.create', 'users.update', 'users.activate', 'users.deactivate', 'users.assign_role', 'settings.general.update']],
     ['fleet_manager', ['vehicles.create', 'vehicles.update', 'vehicles.archive', 'battery_health.update',
         'drivers.create', 'drivers.update', 'drivers.archive', 'driver_qualifications.update', 'reservations.approve', 'reservations.reject',
-        'traffic_violations.review', 'traffic_violations.archive']],
+        'traffic_violations.review', 'traffic_violations.archive', 'settings.fuel_stations.update']],
 ]);
 
 dataset('final rbac operational writes', [
@@ -234,15 +234,20 @@ it('renders the final role actions without changing module visibility or design'
     $settings = $this->get(route('settings'))->assertSuccessful()
         ->assertDontSee('id="resetFleetSettings"', false)->assertDontSee('id="exportFleetSettings"', false);
     if ($manager) {
-        $settings->assertSee('Read-only access.')->assertDontSee('id="saveFleetSettings"', false);
+        $settings->assertSee('You can manage contractual fuel stations')
+            ->assertSee('id="addFuelStation"', false)->assertDontSee('id="saveFleetSettings"', false);
     } else {
-        $settings->assertSee('You can edit General Fleet settings.')->assertSee('id="saveFleetSettings"', false);
+        $settings->assertSee('You can edit General Fleet settings.')
+            ->assertSee('id="saveFleetSettings"', false)->assertDontSee('id="addFuelStation"', false);
     }
     $document = new DOMDocument;
     @$document->loadHTML($settings->getContent());
-    $fields = (new DOMXPath($document))->query('//fieldset[contains(@class,"settings-permission-fields")]');
+    $xpath = new DOMXPath($document);
+    $fields = $xpath->query('//fieldset[contains(@class,"settings-permission-fields")]');
     expect($fields->item(0)?->hasAttribute('disabled'))->toBe($manager)
-        ->and($fields->item(1)?->hasAttribute('disabled'))->toBeTrue();
+        ->and($fields->item(1)?->hasAttribute('disabled'))->toBeTrue()
+        ->and($xpath->query('//*[@id="settingsFuelRequireStation"]/ancestor::fieldset')->item(0)?->hasAttribute('disabled'))->toBeTrue()
+        ->and($xpath->query('//*[@id="fuelStationsTableBody"]/ancestor::fieldset')->item(0)?->hasAttribute('disabled'))->toBe(! $manager);
     if ($manager) {
         $this->get(route('user-management.index'))->assertForbidden();
     } else {

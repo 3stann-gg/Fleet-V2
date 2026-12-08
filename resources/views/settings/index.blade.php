@@ -7,6 +7,7 @@
         @php
             $canUpdateAllSettings = auth()->user()->can('settings.update');
             $canUpdateGeneral = auth()->user()->can('settings.general.update');
+            $canManageFuelStations = auth()->user()->can('settings.fuel_stations.update');
         @endphp
 
         <section class="page-wrapper fleet-module-workspace" data-fleet-module="settings" data-fleet-phase="2">
@@ -23,6 +24,8 @@
                 </p>
                 @if($canUpdateGeneral)
                   <p class="settings-note">You can edit General Fleet settings. Other sections are read-only.</p>
+                @elseif($canManageFuelStations)
+                  <p class="settings-note">You can manage contractual fuel stations in the Fuel section.</p>
                 @elseif(!$canUpdateAllSettings)
                   <p class="settings-note">Read-only access. System settings cannot be changed from this account.</p>
                 @endif
@@ -561,6 +564,7 @@
                     </div>
                 </section>
 
+                </fieldset>
                 <!-- Fuel -->
                 <section class="card settings-card" id="settingsFuel">
                   <div class="card-header">
@@ -569,6 +573,7 @@
                       <p class="card-subtitle">Fuel entry rules, charging records, and cost alerts.</p>
                     </div>
                   </div>
+                  <fieldset class="settings-permission-fields" @disabled(!$canUpdateAllSettings || $canUpdateGeneral)>
                   <div class="settings-check-list">
                     <label class="settings-check">
                       <input type="checkbox" id="settingsFuelRequireOdo" />
@@ -585,6 +590,8 @@
                       <input type="number" id="settingsFuelHighCost" min="0" step="0.01" />
                     </div>
                   </div>
+                  </fieldset>
+                  <fieldset class="settings-permission-fields" @disabled(!$canManageFuelStations)>
                   <div class="settings-subsection">
                       <div class="card-header">
                           <div>
@@ -603,6 +610,7 @@
                           </div>
                       </div>
                       <div class="settings-data-actions">
+                          @if($canManageFuelStations)
                           <button
                               type="button"
                               class="btn-primary"
@@ -614,6 +622,7 @@
                               ></i>
                               Add Fuel Station
                           </button>
+                          @endif
                       </div>
                       <div class="table-responsive">
                           <table class="fleet-table" aria-label="Contractual fuel stations">
@@ -625,7 +634,8 @@
                                       <th>Actions</th>
                                   </tr>
                               </thead>
-                              <tbody id="fuelStationsTableBody"></tbody>
+                              <tbody id="fuelStationsTableBody"
+                                  @if($canManageFuelStations) data-update-url="{{ route('settings.fuel-stations.update') }}" @endif></tbody>
                           </table>
                       </div>
                       <p class="settings-note">
@@ -633,8 +643,10 @@
                           available for selection in Fuel transactions.
                       </p>
                   </div>
+                  </fieldset>
                 </section>
 
+                <fieldset class="settings-permission-fields" @disabled(!$canUpdateAllSettings || $canUpdateGeneral)>
                 <!-- Routes -->
                 <section
                     class="card settings-card"
