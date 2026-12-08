@@ -68,7 +68,7 @@ it('adds the comparison without changing legacy responses for authorized fleet v
     expect(array_keys($response->json('periodComparison')))->toBe([
         'timezone', 'as_of_date', 'scope', 'previous', 'current', 'changes', 'advisory',
     ]);
-})->with(['fleet_manager', 'dispatcher', 'finance', 'maintenance', 'it_admin']);
+})->with(['fleet_manager', 'dispatcher', 'maintenance', 'it_admin']);
 
 it('denies department heads and unauthenticated clients', function () {
     $this->getJson(route('fuel.index'))->assertUnauthorized();

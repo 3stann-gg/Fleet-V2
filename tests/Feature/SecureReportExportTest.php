@@ -52,10 +52,10 @@ it('allows finalized authorized roles to confirm permitted exports', function (s
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 })->with([
     ['dispatcher', 'overview'],
-    ['finance', 'overview'],
+    ['maintenance', 'overview'],
     ['dispatcher', 'trips'],
     ['maintenance', 'maintenance'],
-    ['finance', 'fuel'],
+    ['maintenance', 'fuel'],
 ]);
 
 it('rejects an incorrect current password without an audit record', function () {
@@ -146,9 +146,9 @@ it('rejects report types outside the authorized role scope', function () {
 });
 
 it('preserves stricter module access for non reports exports', function () {
-    $finance = User::factory()->create(['role' => 'finance']);
+    $maintenance = User::factory()->create(['role' => 'maintenance']);
 
-    secureExportClient($this)->actingAs($finance)
+    secureExportClient($this)->actingAs($maintenance)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
             'context' => 'dispatch',
             'report_type' => null,

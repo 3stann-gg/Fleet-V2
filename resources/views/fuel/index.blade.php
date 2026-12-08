@@ -480,7 +480,7 @@
     <script src="{{ asset('assets/js/fuel/fuel-add.js') }}"></script>
     <script src="{{ asset('assets/js/fuel/fuel-view.js') }}"></script>
     @if(auth()->user() && app(\App\Policies\FinanceExpensePolicy::class)->assigned(auth()->user(), 'view_status'))
-      <script src="{{ asset('assets/js/fuel/finance-expense.js') }}" defer></script>
+      <script src="{{ asset('assets/js/fuel/finance-expense.js') }}?v={{ hash_file('sha256', public_path('assets/js/fuel/finance-expense.js')) }}" defer></script>
     @endif
     <script src="{{ asset('assets/js/fuel/fuel-edit.js') }}"></script>
     <script src="{{ asset('assets/js/fuel/fuel-delete.js') }}"></script>

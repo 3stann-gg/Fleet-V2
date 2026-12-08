@@ -61,7 +61,6 @@ class DashboardController extends Controller
             'canSeeMaintenance' => $user->hasRole(
                 'fleet_manager',
                 'dispatcher',
-                'finance',
                 'maintenance',
                 'it_admin'
             ),
@@ -84,7 +83,7 @@ class DashboardController extends Controller
         | Vehicle Scope
         |--------------------------------------------------------------------------
         |
-        | Fleet Manager / Dispatcher / Finance / Maintenance / IT Admin
+        | Fleet Manager / Dispatcher / Maintenance / IT Admin
         |     -> fleet-wide
         |
         | Driver
@@ -148,7 +147,7 @@ class DashboardController extends Controller
         | Dispatch Scope
         |--------------------------------------------------------------------------
         |
-        | Fleet Manager / Dispatcher / Finance / IT Admin
+        | Fleet Manager / Dispatcher / IT Admin
         |     -> fleet-wide read
         |
         | Driver
@@ -221,7 +220,7 @@ class DashboardController extends Controller
             |--------------------------------------------------------------------------
             */
             elseif (
-                $user->hasRole('maintenance', 'finance')
+                $user->hasRole('maintenance')
             ) {
                 $query->whereRaw('1 = 0');
             }
@@ -241,7 +240,7 @@ class DashboardController extends Controller
                 $department
                     ? $query->where('department', $department)
                     : $query->whereRaw('1 = 0');
-            } elseif ($user->hasRole('maintenance', 'finance')) {
+            } elseif ($user->hasRole('maintenance')) {
                 $query->whereRaw('1 = 0');
             }
 

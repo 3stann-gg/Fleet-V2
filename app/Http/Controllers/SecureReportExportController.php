@@ -6,8 +6,8 @@ use App\Http\Requests\SecureReportExportRequest;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\SecureReportCsvExportService;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
@@ -237,7 +237,7 @@ class SecureReportExportController extends Controller
 
         $allowedTypes = match ($user->role) {
             'dispatcher' => ['overview', 'utilization', 'trips', 'reservations', 'drivers'],
-            'maintenance', 'finance' => ['overview', 'utilization', 'maintenance', 'fuel'],
+            'maintenance' => ['overview', 'utilization', 'maintenance', 'fuel'],
             default => ['overview', 'utilization', 'trips', 'reservations', 'maintenance', 'fuel', 'drivers'],
         };
 

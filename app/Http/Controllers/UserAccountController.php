@@ -243,6 +243,8 @@ class UserAccountController extends Controller
 
         Gate::authorize('users.update');
 
+        abort_if($user->isRetiredFinanceAccount(), 403, 'Retired Finance accounts cannot be edited.');
+
         $rules = [
             'first_name' => [
                 'required',
@@ -504,6 +506,8 @@ class UserAccountController extends Controller
             $request->user();
 
         Gate::authorize('users.update');
+
+        abort_if($user->isRetiredFinanceAccount(), 403, 'Retired Finance accounts cannot reset their password.');
 
         if ($currentUser->is($user)) {
             return response()->json([

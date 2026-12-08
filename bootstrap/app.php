@@ -4,6 +4,7 @@ use App\Http\Middleware\FleetModuleAccess;
 use App\Http\Middleware\FleetModuleAction;
 use App\Http\Middleware\FleetSessionSecurity;
 use App\Http\Middleware\PreventBackHistory;
+use App\Http\Middleware\RejectRetiredFinanceAccounts;
 use App\Services\FinanceExpenseEvidenceDelivery;
 use App\Support\Log1IntegrationResponse;
 use Illuminate\Foundation\Application;
@@ -39,6 +40,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 Request::HEADER_X_FORWARDED_PORT |
                 Request::HEADER_X_FORWARDED_PROTO
         );
+
+        $middleware->web(append: [RejectRetiredFinanceAccounts::class]);
 
         $middleware->alias([
             'fleet.module' => FleetModuleAccess::class,

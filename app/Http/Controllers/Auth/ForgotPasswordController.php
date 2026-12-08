@@ -15,8 +15,7 @@ class ForgotPasswordController extends Controller
 {
     public function __construct(
         private AuthenticationCodeService $codeService
-    ) {
-    }
+    ) {}
 
     public function create(): View
     {
@@ -49,7 +48,7 @@ class ForgotPasswordController extends Controller
          * Do not reveal whether the email
          * exists in the system.
          */
-        if ($user) {
+        if ($user && ! $user->isRetiredFinanceAccount()) {
             $code = $this->codeService->issue(
                 $user,
                 AuthenticationCodeService::TYPE_FORGOT_PASSWORD
@@ -81,7 +80,7 @@ class ForgotPasswordController extends Controller
             'password_recovery_email'
         );
 
-        if (!$email) {
+        if (! $email) {
             return redirect()
                 ->route('password.request');
         }
@@ -94,8 +93,7 @@ class ForgotPasswordController extends Controller
         return view(
             'auth.verify-forgot-password',
             [
-                'resendCooldown' =>
-                    $resendStatus['cooldown'],
+                'resendCooldown' => $resendStatus['cooldown'],
             ]
         );
     }
@@ -114,12 +112,11 @@ class ForgotPasswordController extends Controller
             'password_recovery_email'
         );
 
-        if (!$email) {
+        if (! $email) {
             return redirect()
                 ->route('password.request')
                 ->withErrors([
-                    'email' =>
-                        'Your recovery session has expired. Please request a new code.',
+                    'email' => 'Your recovery session has expired. Please request a new code.',
                 ]);
         }
 
@@ -131,8 +128,9 @@ class ForgotPasswordController extends Controller
             ->first();
 
         if (
-            !$user ||
-            !$this->codeService->verify(
+            ! $user ||
+            $user->isRetiredFinanceAccount() ||
+            ! $this->codeService->verify(
                 $user,
                 AuthenticationCodeService::TYPE_FORGOT_PASSWORD,
                 $validated['code']
@@ -140,17 +138,14 @@ class ForgotPasswordController extends Controller
         ) {
             return back()
                 ->withErrors([
-                    'code' =>
-                        'The verification code is invalid or has expired.',
+                    'code' => 'The verification code is invalid or has expired.',
                 ]);
         }
 
         session([
-            'password_recovery_user_id' =>
-                $user->id,
+            'password_recovery_user_id' => $user->id,
 
-            'password_recovery_verified_at' =>
-                now()->timestamp,
+            'password_recovery_verified_at' => now()->timestamp,
         ]);
 
         return redirect()
@@ -164,12 +159,11 @@ class ForgotPasswordController extends Controller
             'password_recovery_email'
         );
 
-        if (!$email) {
+        if (! $email) {
             return redirect()
                 ->route('password.request')
                 ->withErrors([
-                    'email' =>
-                        'Your recovery session has expired. Please request a new recovery code.',
+                    'email' => 'Your recovery session has expired. Please request a new recovery code.',
                 ]);
         }
 
@@ -178,12 +172,11 @@ class ForgotPasswordController extends Controller
                 AuthenticationCodeService::TYPE_FORGOT_PASSWORD
             );
 
-        if (!$resendStatus['allowed']) {
+        if (! $resendStatus['allowed']) {
             return back()
                 ->withErrors([
-                    'code' =>
-                        'Please wait ' .
-                        $resendStatus['cooldown'] .
+                    'code' => 'Please wait '.
+                        $resendStatus['cooldown'].
                         ' seconds before requesting another code.',
                 ]);
         }
@@ -198,7 +191,7 @@ class ForgotPasswordController extends Controller
         /*
         * Keep account existence private.
         */
-        if ($user) {
+        if ($user && ! $user->isRetiredFinanceAccount()) {
             $code = $this->codeService->issue(
                 $user,
                 AuthenticationCodeService::TYPE_FORGOT_PASSWORD
@@ -217,15 +210,13 @@ class ForgotPasswordController extends Controller
         );
     }
 
-    public function showRecoveryPassword():
-        View|RedirectResponse
+    public function showRecoveryPassword(): View|RedirectResponse
     {
-        if (!$this->hasValidRecoverySession()) {
+        if (! $this->hasValidRecoverySession()) {
             return redirect()
                 ->route('password.request')
                 ->withErrors([
-                    'email' =>
-                        'Your password recovery session has expired. Please start again.',
+                    'email' => 'Your password recovery session has expired. Please start again.',
                 ]);
         }
 
@@ -237,12 +228,11 @@ class ForgotPasswordController extends Controller
     public function updateRecoveryPassword(
         Request $request
     ): RedirectResponse {
-        if (!$this->hasValidRecoverySession()) {
+        if (! $this->hasValidRecoverySession()) {
             return redirect()
                 ->route('password.request')
                 ->withErrors([
-                    'email' =>
-                        'Your password recovery session has expired. Please start again.',
+                    'email' => 'Your password recovery session has expired. Please start again.',
                 ]);
         }
 
@@ -259,7 +249,7 @@ class ForgotPasswordController extends Controller
             session('password_recovery_user_id')
         );
 
-        if (!$user) {
+        if (! $user || $user->isRetiredFinanceAccount()) {
             session()->forget([
                 'password_recovery_email',
                 'password_recovery_user_id',
@@ -269,16 +259,14 @@ class ForgotPasswordController extends Controller
             return redirect()
                 ->route('password.request')
                 ->withErrors([
-                    'email' =>
-                        'Unable to complete password recovery. Please try again.',
+                    'email' => 'Unable to complete password recovery. Please try again.',
                 ]);
         }
 
         $user->update([
-            'password' =>
-                Hash::make(
-                    $validated['password']
-                ),
+            'password' => Hash::make(
+                $validated['password']
+            ),
 
             /*
              * Require 2FA again after password
@@ -311,7 +299,7 @@ class ForgotPasswordController extends Controller
             'password_recovery_verified_at'
         );
 
-        if (!$userId || !$verifiedAt) {
+        if (! $userId || ! $verifiedAt) {
             return false;
         }
 

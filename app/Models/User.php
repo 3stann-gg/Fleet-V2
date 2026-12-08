@@ -57,6 +57,11 @@ class User extends Authenticatable
         );
     }
 
+    public function isRetiredFinanceAccount(): bool
+    {
+        return $this->role === 'finance';
+    }
+
     public function hasPermission(string $permission): bool
     {
         return in_array(
@@ -68,7 +73,7 @@ class User extends Authenticatable
 
     public function moduleAccess(string $module): string
     {
-        if (!$this->role) {
+        if (! $this->role) {
             return 'none';
         }
 
@@ -119,14 +124,14 @@ class User extends Authenticatable
     public function driverProfile()
     {
         return $this->hasOne(
-            \App\Models\Driver::class
+            Driver::class
         );
     }
 
     public function reservationsRequested()
     {
         return $this->hasMany(
-            \App\Models\Reservation::class,
+            Reservation::class,
             'requested_by'
         );
     }
@@ -134,7 +139,7 @@ class User extends Authenticatable
     public function auditLogs()
     {
         return $this->hasMany(
-            \App\Models\AuditLog::class
+            AuditLog::class
         );
     }
 

@@ -31,8 +31,8 @@ class SettleTrafficViolationRequest extends FormRequest
             'fine_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'due_date' => ['nullable', 'date'],
             'payment_status' => ['required', Rule::in(array_keys(TrafficViolation::PAYMENT_STATUS_LABELS))],
-            'payment_date' => ['nullable', 'required_if:payment_status,paid', 'date'],
-            'payment_reference' => ['nullable', 'string', 'max:150'],
+            'payment_date' => ['nullable', 'required_if:payment_status,paid,partially_paid', 'date'],
+            'payment_reference' => ['nullable', 'required_if:payment_status,paid,partially_paid', 'string', 'max:150'],
             'settlement_notes' => ['nullable', 'string', 'max:5000'],
         ];
     }

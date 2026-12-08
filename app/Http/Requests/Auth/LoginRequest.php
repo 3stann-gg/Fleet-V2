@@ -87,7 +87,7 @@ class LoginRequest extends FormRequest
             ]);
         }
 
-        if ($user->status !== 'active') {
+        if ($user->status !== 'active' || $user->isRetiredFinanceAccount()) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([

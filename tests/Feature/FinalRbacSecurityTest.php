@@ -76,10 +76,10 @@ it('enforces the final permission matrix for :role and :permission', function (
     'department head views dispatch status' => ['department_head', 'dispatch.view', true],
     'department head cannot create dispatches' => ['department_head', 'dispatch.create', false],
     'department head cannot view audit logs' => ['department_head', 'audit_logs.view', false],
-    'finance views fuel transactions' => ['finance', 'fuel.view', true],
-    'finance views charging transactions' => ['finance', 'charging.view', true],
-    'finance views cost analysis' => ['finance', 'cost_analysis.view', true],
-    'finance exports financial reports' => ['finance', 'reports.export', true],
+    'retired finance cannot view fuel transactions' => ['finance', 'fuel.view', false],
+    'retired finance cannot view charging transactions' => ['finance', 'charging.view', false],
+    'retired finance cannot view cost analysis' => ['finance', 'cost_analysis.view', false],
+    'retired finance cannot export financial reports' => ['finance', 'reports.export', false],
     'finance cannot update vehicles' => ['finance', 'vehicles.update', false],
     'finance cannot create dispatches' => ['finance', 'dispatch.create', false],
     'finance cannot manage users' => ['finance', 'users.create', false],
@@ -220,7 +220,7 @@ it('audits an authorized canonical role assignment', function () {
         'first_name' => 'Target',
         'last_name' => 'Account',
         'name' => 'Target Account',
-        'role' => 'finance',
+        'role' => 'maintenance',
     ]);
 
     $this->actingAs($itAdmin)

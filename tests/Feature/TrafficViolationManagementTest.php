@@ -222,11 +222,11 @@ it('accepts null fine and rejects negative fine', function () {
 });
 
 it('requires payment date for paid status and audits settlement', function () {
-    $finance = violationUser('finance');
+    $manager = violationUser('fleet_manager');
     $violation = TrafficViolation::factory()->create();
-    $this->actingAs($finance)->putJson(route('traffic-violations.settlement', $violation), ['payment_status' => 'paid'])
+    $this->actingAs($manager)->putJson(route('traffic-violations.settlement', $violation), ['payment_status' => 'paid'])
         ->assertUnprocessable()->assertJsonValidationErrors('payment_date');
-    $this->actingAs($finance)->putJson(route('traffic-violations.settlement', $violation), [
+    $this->actingAs($manager)->putJson(route('traffic-violations.settlement', $violation), [
         'fine_amount' => 500, 'payment_status' => 'paid', 'payment_date' => '2026-10-12',
         'payment_reference' => 'OR-123', 'settlement_notes' => 'Receipt recorded.',
     ])->assertSuccessful();
@@ -238,16 +238,16 @@ it('enforces :role :permission as :expected', function (string $role, string $pe
 })->with([
     'fm view' => ['fleet_manager', 'traffic_violations.view', true], 'fm create' => ['fleet_manager', 'traffic_violations.create', false],
     'fm update' => ['fleet_manager', 'traffic_violations.update', false], 'fm review' => ['fleet_manager', 'traffic_violations.review', true],
-    'fm archive' => ['fleet_manager', 'traffic_violations.archive', true], 'fm settle' => ['fleet_manager', 'traffic_violations.settlement', false],
+    'fm archive' => ['fleet_manager', 'traffic_violations.archive', true], 'fm settle' => ['fleet_manager', 'traffic_violations.settlement', true],
     'dispatcher view' => ['dispatcher', 'traffic_violations.view', true], 'dispatcher create' => ['dispatcher', 'traffic_violations.create', true],
     'dispatcher update' => ['dispatcher', 'traffic_violations.update', true], 'dispatcher review' => ['dispatcher', 'traffic_violations.review', false],
     'dispatcher archive' => ['dispatcher', 'traffic_violations.archive', false], 'dispatcher settle' => ['dispatcher', 'traffic_violations.settlement', false],
     'driver view' => ['driver', 'traffic_violations.view', true], 'driver create' => ['driver', 'traffic_violations.create', false],
     'driver update' => ['driver', 'traffic_violations.update', false], 'driver review' => ['driver', 'traffic_violations.review', false],
     'driver archive' => ['driver', 'traffic_violations.archive', false], 'driver settle' => ['driver', 'traffic_violations.settlement', false],
-    'finance view' => ['finance', 'traffic_violations.view', true], 'finance create' => ['finance', 'traffic_violations.create', false],
+    'finance view' => ['finance', 'traffic_violations.view', false], 'finance create' => ['finance', 'traffic_violations.create', false],
     'finance update' => ['finance', 'traffic_violations.update', false], 'finance review' => ['finance', 'traffic_violations.review', false],
-    'finance archive' => ['finance', 'traffic_violations.archive', false], 'finance settle' => ['finance', 'traffic_violations.settlement', true],
+    'finance archive' => ['finance', 'traffic_violations.archive', false], 'finance settle' => ['finance', 'traffic_violations.settlement', false],
     'maintenance view' => ['maintenance', 'traffic_violations.view', true], 'maintenance create' => ['maintenance', 'traffic_violations.create', false],
     'maintenance update' => ['maintenance', 'traffic_violations.update', false], 'maintenance review' => ['maintenance', 'traffic_violations.review', false],
     'maintenance archive' => ['maintenance', 'traffic_violations.archive', false], 'maintenance settle' => ['maintenance', 'traffic_violations.settlement', false],
@@ -318,17 +318,18 @@ it('archives and restores without deleting linked records', function () {
 });
 
 it('blocks mutation of archived records', function (string $routeName) {
+
     [$role, $payload] = match ($routeName) {
         'traffic-violations.update' => ['dispatcher', violationPayload()],
         'traffic-violations.review' => ['fleet_manager', reviewPayload()],
-        'traffic-violations.settlement' => ['finance', ['payment_status' => 'not_applicable']],
+        'traffic-violations.settlement' => ['fleet_manager', ['payment_status' => 'not_applicable']],
     };
     $actor = violationUser($role);
     $violation = TrafficViolation::factory()->create(['archived_at' => now(), 'archived_by' => $actor->id]);
     $this->actingAs($actor)->putJson(route($routeName, $violation), $payload)->assertUnprocessable();
 })->with(['traffic-violations.update', 'traffic-violations.review', 'traffic-violations.settlement']);
 
-it('keeps finance settlement-only and department head denied while IT Admin is read-only', function () {
+it('denies retired finance and department head while IT Admin is read-only', function () {
     $violation = TrafficViolation::factory()->create();
     $this->actingAs(violationUser('finance'))->putJson(route('traffic-violations.update', $violation), violationPayload())->assertForbidden();
     $this->actingAs(violationUser('it_admin'))->putJson(route('traffic-violations.update', $violation), violationPayload())->assertForbidden();

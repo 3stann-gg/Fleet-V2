@@ -75,7 +75,7 @@ class ReportController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Fleet Manager / Finance / IT Admin
+        | Fleet Manager / IT Admin
         |--------------------------------------------------------------------------
         |
         | Full report datasets.
@@ -122,27 +122,6 @@ class ReportController extends Controller
                     'vehicle',
                     'driver',
                 ])
-                ->get();
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Finance
-        |--------------------------------------------------------------------------
-        |
-        | Financial and asset-cost sources only. Reservation, patient, dispatch,
-        | and driver records are intentionally excluded.
-        |--------------------------------------------------------------------------
-        */
-        elseif ($user->hasRole('finance')) {
-            $vehicles = Vehicle::query()->get();
-
-            $maintenance = Maintenance::query()
-                ->with('vehicle')
-                ->get();
-
-            $fuel = FuelLog::query()
-                ->with('vehicle')
                 ->get();
         }
 
@@ -444,16 +423,9 @@ class ReportController extends Controller
                 'fuel',
             ],
 
-            'finance' => [
-                'overview',
-                'utilization',
-                'maintenance',
-                'fuel',
-            ],
-
             /*
             |--------------------------------------------------------------------------
-            | Fleet Manager / Finance /
+            | Fleet Manager /
             | Department Head / IT Admin
             |--------------------------------------------------------------------------
             */

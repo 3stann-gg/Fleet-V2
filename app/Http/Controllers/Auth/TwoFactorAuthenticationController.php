@@ -232,8 +232,10 @@ class TwoFactorAuthenticationController extends Controller
             return null;
         }
 
-        return User::query()
+        $user = User::query()
             ->where('status', 'active')
             ->find($userId);
+
+        return $user?->isRetiredFinanceAccount() ? null : $user;
     }
 }
