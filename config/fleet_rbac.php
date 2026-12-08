@@ -240,7 +240,7 @@ return [
             'sanitation.view', 'maintenance.view',
             'fuel.view', 'charging.view', 'routes.view',
             'cost_analysis.view', 'reports.view', 'audit_logs.view',
-            'settings.view', 'profile.view', 'hospital_facilities.view',
+            'settings.view', 'settings.fuel_stations.update', 'profile.view', 'hospital_facilities.view',
         ],
 
         'it_admin' => [

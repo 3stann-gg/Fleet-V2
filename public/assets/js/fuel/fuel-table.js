@@ -212,7 +212,9 @@ function renderFuelTable(fuelLogs) {
         const estimatedEfficiency =
             fuel.estimated_fuel_efficiency_km_per_liter ?? null;
         const fuelType = fuel.fuel_type || "";
-        const station = fuel.fuel_station || "Not provided";
+        const station = String(fuel.fuel_station ?? "")
+            .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
         const receipt = fuel.receipt_number || "";
         const payment = fuel.payment_method || "";
         const notes = fuel.notes || "";
@@ -329,7 +331,7 @@ function renderFuelTable(fuelLogs) {
                     <!-- Fuel Station -->
                     <td>
                         <span class="fuel-station">
-                            ${station}
+                            ${station || "Not provided"}
                         </span>
                     </td>
 

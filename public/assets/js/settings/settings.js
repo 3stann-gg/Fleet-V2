@@ -763,7 +763,29 @@ function fuelStationGenerateId() {
 function fuelStationEscapeText(value) {
     const div = document.createElement("div");
     div.textContent = value ?? "";
-    return div.innerHTML;
+    return div.innerHTML.replaceAll('"', "&quot;");
+}
+
+let fuelStationSaving = false;
+
+async function saveFuelStation(station, successMessage) {
+    const url = document.getElementById("fuelStationsTableBody")?.dataset.updateUrl;
+    if (!url || fuelStationSaving) return false;
+
+    fuelStationSaving = true;
+    try {
+        const saved = await persistFleetSettings({ fuel: { fuelStations: [station] } }, { partial: true, url });
+        if (!saved) return false;
+
+        fuelStations = settingsClone(saved.fuel.fuelStations);
+        settingsBaseline.fuel.fuelStations = settingsClone(fuelStations);
+        renderFuelStations();
+        renderSettingsLastSaved(saved.updatedAt);
+        showToast?.(successMessage, "success");
+        return true;
+    } finally {
+        fuelStationSaving = false;
+    }
 }
 
 function renderFuelStations() {
@@ -1029,7 +1051,7 @@ function openFuelStationEditor(station = null) {
     );
     form?.addEventListener(
         "submit",
-        (event) => {
+        async (event) => {
             event.preventDefault();
             const name =
                 document
@@ -1064,43 +1086,13 @@ function openFuelStationEditor(station = null) {
                 );
                 return;
             }
-            if (isEdit) {
-                const target =
-                    fuelStations.find(
-                        (item) =>
-                            item.id ===
-                            station.id,
-                    );
-                if (target) {
-                    target.name = name;
-                    target.active =
-                        active;
-                    /*
-                     * Fuel stations are always
-                     * contractual.
-                     */
-                    target.contractType =
-                        "Contractual";
-                }
-            } else {
-                fuelStations.push({
-                    id:
-                        fuelStationGenerateId(),
-                    name,
-                    contractType:
-                        "Contractual",
-                    active,
-                });
-            }
-            renderFuelStations();
-            markSettingsDirty();
-            close();
-            showToast?.(
+            const saved = await saveFuelStation(
+                { id: station?.id ?? fuelStationGenerateId(), name, active },
                 isEdit
                     ? "Fuel station updated."
                     : "Fuel station added.",
-                "success",
             );
+            if (saved) close();
         },
     );
     document
@@ -1238,8 +1230,13 @@ function applySettingsToForm(settings, options = {}) {
         settingsWriteThemeToForm(settingsGetThemePreference());
     }
 
-    if (s.updatedAt) {
-        const d = new Date(s.updatedAt);
+    renderSettingsLastSaved(s.updatedAt);
+    updateBrowserNotificationStatus();
+}
+
+function renderSettingsLastSaved(updatedAt) {
+    if (updatedAt) {
+        const d = new Date(updatedAt);
         settingsSetText(
             "settingsLastSaved",
             Number.isNaN(d.getTime())
@@ -1250,7 +1247,6 @@ function applySettingsToForm(settings, options = {}) {
         settingsSetText("settingsLastSaved", "Last saved: Not saved yet");
     }
 
-    updateBrowserNotificationStatus();
 }
 
 function readSettingsFromForm() {
@@ -1926,40 +1922,30 @@ function initSettingsDataActions() {
                 );
             }
         });
+}
+
+function initFuelStationActions() {
+    const table = document.getElementById("fuelStationsTableBody");
+    if (!table?.dataset.updateUrl) return;
 
     document.getElementById("addFuelStation")?.addEventListener("click", () => {
         openFuelStationEditor();
     });
-    document
-        .getElementById("fuelStationsTableBody")
-        ?.addEventListener("click", (event) => {
-            const editButton = event.target.closest(".edit-fuel-station");
-            const toggleButton = event.target.closest(".toggle-fuel-station");
-            if (editButton) {
-                const id = editButton.dataset.id;
-                const station = fuelStations.find((item) => item.id === id);
-                if (station) {
-                    openFuelStationEditor(station);
-                }
-                return;
-            }
-            if (toggleButton) {
-                const id = toggleButton.dataset.id;
-                const station = fuelStations.find((item) => item.id === id);
-                if (!station) {
-                    return;
-                }
-                station.active = !station.active;
-                renderFuelStations();
-                markSettingsDirty();
-                showToast?.(
-                    station.active
-                        ? "Fuel station activated."
-                        : "Fuel station deactivated.",
-                    "success",
-                );
-            }
-        });
+    table.addEventListener("click", async (event) => {
+        const button = event.target.closest(".edit-fuel-station, .toggle-fuel-station");
+        const station = fuelStations.find((item) => item.id === button?.dataset.id);
+        if (!station) return;
+
+        if (button.matches(".edit-fuel-station")) {
+            openFuelStationEditor(station);
+            return;
+        }
+
+        await saveFuelStation(
+            { id: station.id, name: station.name, active: !station.active },
+            station.active ? "Fuel station deactivated." : "Fuel station activated.",
+        );
+    });
 }
 
 async function initSettingsPage() {
@@ -1975,6 +1961,7 @@ async function initSettingsPage() {
     settingsWriteThemeToForm(settingsGetThemePreference());
     captureSettingsBaseline();
     initSettingsSectionNav();
+    initFuelStationActions();
     const form = document.getElementById("fleetSettingsForm");
     if (form?.dataset.canUpdate !== "true") {
         return;
