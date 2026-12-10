@@ -2,1817 +2,558 @@
 
 namespace App\Services;
 
-use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
-use RuntimeException;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+use Throwable;
 
+/**
+ * Rule-based dispatch recommendation for decision support.
+ *
+ * Only pairs the existing dispatch gate marks selectable (Phase 1B eligibility plus
+ * the dispatch suitability gate) are ranked; the scorer never re-implements or relaxes
+ * those rules. The score is a sum of documented points, not a probability or a trained
+ * prediction. Nothing here writes assignments, dispatches or statuses.
+ */
 class DispatchRecommendationService
 {
+    public const ALGORITHM_VERSION = 'rule-based-v2';
+
+    public const MAX_SCORE = 60;
+
+    public const MAX_RETURNED_CANDIDATES = 10;
+
+    /** Upper bound on TomTom requests per recommendation request (one per vehicle). */
+    public const MAX_TRAFFIC_REQUESTS = 3;
+
+    public const TRAFFIC_TIMEOUT_SECONDS = 5.0;
+
+    /** GPS positions older than this are not treated as the vehicle's current location. */
+    public const GPS_FRESH_SECONDS = 120;
+
+    /** @var array<string, array{label: string, max_points: int, source: string}> */
+    public const FACTORS = [
+        'proximity' => [
+            'label' => 'Distance to pickup',
+            'max_points' => 15,
+            'source' => 'Straight-line distance from a GPS position at most 120 seconds old to the route plan pickup coordinates; 15 points at 0 km down to 0 points at 20 km or more.',
+        ],
+        'assigned_fit' => [
+            'label' => 'Current reservation assignment',
+            'max_points' => 10,
+            'source' => '5 points when the vehicle and 5 points when the driver match the approved reservation assignment.',
+        ],
+        'traffic' => [
+            'label' => 'Traffic-aware ETA to pickup',
+            'max_points' => 15,
+            'source' => 'TomTom road ETA (up to 10 points) and traffic delay ratio (up to 5 points). Disabled unless separately enabled.',
+        ],
+        'energy' => [
+            'label' => 'Energy level',
+            'max_points' => 10,
+            'source' => 'Recorded fuel level for vehicles that use liquid fuel, battery level for battery-electric vehicles: 10 at 75% or more, 8 at 50%, 6 at 35%, 3 at 20%, otherwise 0.',
+        ],
+        'vehicle_type' => [
+            'label' => 'Vehicle type for request',
+            'max_points' => 5,
+            'source' => 'Request type matched against the vehicle type.',
+        ],
+        'maintenance' => [
+            'label' => 'Maintenance outlook',
+            'max_points' => 5,
+            'source' => 'Existing maintenance advisory: 5 when not due, 3 when due soon.',
+        ],
+    ];
+
     public function __construct(
-        private TomTomRoutingService $tomTomRouting
-    ) {
-    }
+        private DispatchSuitabilityService $suitability,
+        private TomTomRoutingService $tomTomRouting,
+    ) {}
 
-    /**
-     * Generate ranked dispatch candidates for a Reservation.
-     *
-     * This is an explainable application-level recommendation engine.
-     * It does NOT automatically modify the Reservation.
-     */
-    public function recommend(
-        Reservation $reservation
-    ): array {
-        $reservation->load([
-            'vehicle',
-            'driver',
-            'routePlan',
-        ]);
-        /*
-        |--------------------------------------------------------------------------
-        | Get Available Vehicles
-        |--------------------------------------------------------------------------
-        |
-        | Only non-archived vehicles are considered.
-        |
-        */
-        $vehicles = Vehicle::query()
-            ->with([
-                'drivers' => function ($query) {
-                    $query
-                        ->where(
-                            'status',
-                            'Available'
-                        )
-                        ->whereNull(
-                            'archived_at'
-                        )
-                        ->orderBy(
-                            'id'
-                        );
-                },
-                'latestLocation',
-                'maintenances' => function ($query) {
-                    $query
-                        ->orderByDesc(
-                            'maintenance_date'
-                        )
-                        ->orderByDesc(
-                            'id'
-                        );
-                },
-            ])
-            ->where(
-                'status',
-                'Available'
-            )
-            ->whereNull(
-                'archived_at'
-            )
-            ->orderBy(
-                'id'
-            )
-            ->get();
-        /*
-        |--------------------------------------------------------------------------
-        | Build Complete Vehicle + Driver Candidates
-        |--------------------------------------------------------------------------
-        |
-        | Every available driver assigned to every available vehicle
-        | becomes an individual recommendation candidate.
-        |
-        */
-        $candidates = $vehicles
-            ->flatMap(
-                function (
-                    Vehicle $vehicle
-                ) use (
-                    $reservation
-                ) {
-                    if (
-                        $vehicle->drivers->isEmpty()
-                    ) {
-                        return [];
-                    }
-
-                    return $vehicle->drivers->map(
-                        function (
-                            Driver $driver
-                        ) use (
-                            $reservation,
-                            $vehicle
-                        ) {
-                            return $this->scoreCandidate(
-                                $reservation,
-                                $vehicle,
-                                $driver
-                            );
-                        }
-                    );
-                }
-            )
-            ->sortByDesc(
-                'score'
-            )
-            ->values();
-        /*
-        |--------------------------------------------------------------------------
-        | Current Assigned Vehicle + Driver
-        |--------------------------------------------------------------------------
-        */
-        $assignedVehicle =
-            $reservation->vehicle;
-        $assignedDriver =
-            $reservation->driver;
-        $assignedCandidate =
-            null;
-        if (
-            $assignedVehicle &&
-            $assignedDriver
-        ) {
-            $assignedCandidate =
-                $this->scoreAssignedResource(
-                    $reservation,
-                    $assignedVehicle,
-                    $assignedDriver
-                );
-        }
-        /*
-        |--------------------------------------------------------------------------
-        | Get Top Recommendation
-        |--------------------------------------------------------------------------
-        */
-        $recommended =
-            $candidates->first();
-        /*
-        |--------------------------------------------------------------------------
-        | No Available Pair
-        |--------------------------------------------------------------------------
-        */
-        if (!$recommended) {
-            return [
-                'success' =>
-                    true,
-                'recommended' =>
-                    null,
-                'assigned' =>
-                    $assignedCandidate,
-                'candidates' =>
-                    [],
-                'message' =>
-                    'No vehicle and driver combination is currently available for recommendation.',
-            ];
-        }
-        /*
-        |--------------------------------------------------------------------------
-        | Return Ranked Candidates
-        |--------------------------------------------------------------------------
-        */
-        return [
-            'success' =>
-                true,
-            'recommended' =>
-                $recommended,
-            'assigned' =>
-                $assignedCandidate,
-            'candidates' =>
-                $candidates->all(),
-            'message' =>
-                'Dispatch recommendation generated successfully.',
-        ];
-    }
-
-    public function recommendReplacementDriver(
-        Reservation $reservation,
-        int $currentDriverId
-    ): array {
-        $reservation->load([
-            'vehicle',
-            'driver',
-            'routePlan',
-        ]);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Available Vehicle + Driver Pool
-        |--------------------------------------------------------------------------
-        |
-        | Reassignment now evaluates COMPLETE vehicle + driver combinations.
-        |
-        | Example:
-        | Honda Hiace - Maria
-        | Toyota Hiace - Juan
-        | Ford Transit - Ana
-        |
-        | The current driver is excluded.
-        |
-        */
-        $vehicles = Vehicle::query()
-            ->with([
-                'drivers' => function ($query) use ($currentDriverId) {
-                    $query
-                        ->where('status', 'Available')
-                        ->whereNull('archived_at')
-                        ->where(
-                            'id',
-                            '!=',
-                            $currentDriverId
-                        )
-                        ->orderBy('id');
-                },
-
-                'latestLocation',
-
-                'maintenances' => function ($query) {
-                    $query
-                        ->orderByDesc(
-                            'maintenance_date'
-                        )
-                        ->orderByDesc('id');
-                },
-            ])
-            ->where('status', 'Available')
-            ->whereNull('archived_at')
-            ->orderBy('id')
-            ->get();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Build Vehicle + Driver Candidates
-        |--------------------------------------------------------------------------
-        |
-        | Every available driver assigned to an available vehicle
-        | becomes one complete recommendation candidate.
-        |
-        */
-        $candidates = $vehicles
-            ->flatMap(
-                function (
-                    Vehicle $vehicle
-                ) use ($reservation) {
-
-                    if (
-                        $vehicle->drivers->isEmpty()
-                    ) {
-                        return [];
-                    }
-
-                    return $vehicle->drivers->map(
-                        function (
-                            Driver $driver
-                        ) use (
-                            $reservation,
-                            $vehicle
-                        ) {
-                            return $this->scoreCandidate(
-                                $reservation,
-                                $vehicle,
-                                $driver
-                            );
-                        }
-                    );
-                }
-            )
-            ->sortByDesc('score')
+    /** @return array<string, mixed> */
+    public function recommend(Reservation $reservation): array
+    {
+        $generatedAt = CarbonImmutable::now();
+        $comparison = $this->suitability->comparePairs($reservation);
+        $evaluated = collect($comparison['candidates']);
+        $eligible = $evaluated
+            ->filter(fn (array $candidate): bool => ($candidate['pair_selectable'] ?? false) === true)
             ->values();
 
-        /*
-        |--------------------------------------------------------------------------
-        | No Available Vehicle + Driver Pair
-        |--------------------------------------------------------------------------
-        */
-        if ($candidates->isEmpty()) {
-            return [
-                'success' => true,
+        $reservation->loadMissing('routePlan');
+        $pickup = $this->pickupCoordinates($reservation);
+        $vehicles = Vehicle::query()
+            ->with('latestLocation')
+            ->whereKey($eligible->pluck('vehicle_id')->unique()->values()->all())
+            ->get()
+            ->keyBy('id');
+        $positions = $vehicles->map(fn (Vehicle $vehicle): array => $this->gpsPosition($vehicle, $generatedAt));
+        $traffic = $this->trafficEstimates($positions, $pickup, $generatedAt);
 
-                'recommended' => null,
-
-                'candidates' => [],
-
-                'message' =>
-                    'No available vehicle and driver combination is currently available for reassignment.',
-            ];
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Recommended Pair
-        |--------------------------------------------------------------------------
-        */
-        $recommended =
-            $candidates->first();
+        $ranked = $eligible
+            ->map(fn (array $candidate): array => $this->scoreCandidate(
+                $reservation,
+                $candidate,
+                $vehicles->get($candidate['vehicle_id']),
+                $positions->get($candidate['vehicle_id']),
+                $pickup,
+                $traffic['results'],
+                $traffic['state'],
+            ))
+            ->sort(fn (array $first, array $second): int => [
+                $second['score'],
+                count($first['data_gaps']),
+                $first['vehicle_id'],
+                $first['driver_id'],
+            ] <=> [
+                $first['score'],
+                count($second['data_gaps']),
+                $second['vehicle_id'],
+                $second['driver_id'],
+            ])
+            ->values()
+            ->map(fn (array $candidate, int $index): array => ['rank' => $index + 1, ...$candidate]);
 
         return [
             'success' => true,
-
-            'recommended' =>
-                $recommended,
-
-            'candidates' =>
-                $candidates->all(),
-
-            'message' =>
-                'Vehicle and driver reassignment recommendation generated successfully.',
+            'algorithm' => [
+                'type' => 'rule_based',
+                'version' => self::ALGORITHM_VERSION,
+                'max_score' => self::MAX_SCORE,
+                'factors' => collect(self::FACTORS)
+                    ->map(fn (array $factor, string $key): array => ['key' => $key, ...$factor])
+                    ->values()
+                    ->all(),
+                'ordering' => 'Highest suitability score first, then fewer unavailable factors, then lowest vehicle ID, then lowest driver ID.',
+            ],
+            'generated_at' => $generatedAt->toIso8601String(),
+            'reservation' => [
+                'id' => $reservation->id,
+                'reservation_number' => $reservation->reservation_number,
+                'priority' => $reservation->priority_label,
+            ],
+            'evaluated_pair_count' => $evaluated->count(),
+            'eligible_count' => $eligible->count(),
+            'excluded_count' => $evaluated->count() - $eligible->count(),
+            'recommended' => $ranked->first(),
+            'candidates' => $ranked->take(self::MAX_RETURNED_CANDIDATES)->all(),
+            'traffic' => [
+                'state' => $traffic['state'],
+                'requests' => $traffic['requests'],
+                'request_limit' => self::MAX_TRAFFIC_REQUESTS,
+            ],
+            'message' => $eligible->isEmpty()
+                ? ($comparison['no_eligible_pair_message'] ?? 'No vehicle and driver pair currently meets the mandatory dispatch requirements.')
+                : "Ranked {$eligible->count()} eligible vehicle and driver ".($eligible->count() === 1 ? 'pair.' : 'pairs.'),
+            'notice' => 'Rule-based recommendation. The suitability score is a sum of documented points out of '.self::MAX_SCORE
+                .' for pairs that already passed every mandatory dispatch check. It is not a probability or a trained-model prediction. '
+                .'Unavailable factors earn no points. The dispatcher makes the final selection.',
         ];
     }
 
     /**
-     * Score one available Vehicle + Driver combination.
+     * @param  array<string, mixed>  $candidate
+     * @param  array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float}|null  $position
+     * @param  array{0: float, 1: float}|null  $pickup
+     * @param  array<int, array{status: string, points: int, detail: string}>  $trafficResults
+     * @return array<string, mixed>
      */
     private function scoreCandidate(
         Reservation $reservation,
-        Vehicle $vehicle,
-        Driver $driver
+        array $candidate,
+        ?Vehicle $vehicle,
+        ?array $position,
+        ?array $pickup,
+        array $trafficResults,
+        string $trafficState,
     ): array {
-        /*
-        |--------------------------------------------------------------------------
-        | Score Weights
-        |--------------------------------------------------------------------------
-        |
-        | Total possible score = 100
-        |
-        | Availability          25
-        | GPS Proximity         15
-        | Assigned Fit          10
-        | Priority Suitability  10
-        | GPS Freshness           5
-        | Traffic ETA            15
-        | Fuel Level             10
-        | Vehicle Suitability     5
-        | Maintenance Status      5
-        |
-        */
+        $factors = [
+            'proximity' => $this->proximityFactor($position, $pickup),
+            'assigned_fit' => $this->assignedFitFactor($reservation, $candidate),
+            'traffic' => $trafficResults[$candidate['vehicle_id']] ?? $this->trafficUnavailable($trafficState, $position, $pickup),
+            'energy' => $this->energyFactor($candidate, $vehicle),
+            'vehicle_type' => $this->vehicleTypeFactor($reservation, $candidate),
+            'maintenance' => $this->maintenanceFactor($candidate),
+        ];
 
-        $availabilityScore = 25;
-
-        $proximity =
-            $this->calculateProximityScore(
-                $reservation,
-                $vehicle
-            );
-
-        $assignedFit = 0;
-
-        if (
-            $reservation->vehicle &&
-            (int) $reservation->vehicle->id ===
-                (int) $vehicle->id
-        ) {
-            $assignedFit += 5;
-        }
-
-        if (
-            $reservation->driver &&
-            (int) $reservation->driver->id ===
-                (int) $driver->id
-        ) {
-            $assignedFit += 5;
-        }
-
-        $priorityScore =
-            $this->calculatePrioritySuitability(
-                $reservation,
-                $vehicle
-            );
-
-        $gpsFreshness =
-            $this->calculateGpsFreshnessScore(
-                $vehicle
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Traffic-aware ETA
-        |--------------------------------------------------------------------------
-        */
-        $traffic =
-            $this->calculateTrafficScore(
-                $reservation,
-                $vehicle
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Fuel
-        |--------------------------------------------------------------------------
-        */
-        $fuel =
-            $this->calculateFuelScore(
-                $vehicle
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Vehicle Suitability
-        |--------------------------------------------------------------------------
-        */
-        $suitability =
-            $this->calculateVehicleSuitabilityScore(
-                $reservation,
-                $vehicle
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Maintenance
-        |--------------------------------------------------------------------------
-        */
-        $maintenance =
-            $this->calculateMaintenanceScore(
-                $vehicle
-            );
-
-        $score = (int) round(
-            $availabilityScore +
-            $proximity['score'] +
-            $assignedFit +
-            $priorityScore +
-            $gpsFreshness +
-            $traffic['score'] +
-            $fuel['score'] +
-            $suitability['score'] +
-            $maintenance['score']
-        );
-
-        $score = max(
-            0,
-            min(100, $score)
-        );
-
-        $reasons =
-            array_merge(
-                [
-                    'Vehicle is currently Available.',
-                    'Driver is currently Available.',
-                ],
-                $proximity['reasons'],
-                $this->getAssignedFitReasons(
-                    $reservation,
-                    $vehicle,
-                    $driver
-                ),
-                $this->getPriorityReasons(
-                    $reservation,
-                    $vehicle
-                ),
-                $this->getGpsFreshnessReasons(
-                    $vehicle
-                ),
-                $traffic['reasons'],
-                $fuel['reasons'],
-                $suitability['reasons'],
-                $maintenance['reasons']
-            );
+        $factorList = collect($factors)
+            ->map(fn (array $factor, string $key): array => [
+                'key' => $key,
+                'label' => self::FACTORS[$key]['label'],
+                'points' => max(0, min(self::FACTORS[$key]['max_points'], $factor['points'])),
+                'max_points' => self::FACTORS[$key]['max_points'],
+                'status' => $factor['status'],
+                'detail' => $factor['detail'],
+            ])
+            ->values();
 
         return [
-            'vehicle_id' =>
-                $vehicle->id,
+            'vehicle_id' => $candidate['vehicle_id'],
+            'vehicle_label' => $candidate['vehicle_label'],
+            'plate_number' => $candidate['plate_number'],
+            'vehicle_type' => $candidate['vehicle_type'],
+            'powertrain_label' => $candidate['powertrain_label'],
+            'driver_id' => $candidate['driver_id'],
+            'driver_name' => $candidate['driver_name'],
+            'is_current_assignment' => (bool) ($candidate['selected'] ?? false),
+            'score' => $factorList->sum('points'),
+            'max_score' => self::MAX_SCORE,
+            'factors' => $factorList->all(),
+            'data_gaps' => $factorList->where('status', 'unavailable')->pluck('label')->values()->all(),
+            'advisories' => collect([
+                ...($candidate['warnings'] ?? []),
+                ...($candidate['information_gaps'] ?? []),
+                ...collect($candidate['eligibility']['advisories'] ?? [])->pluck('message')->all(),
+            ])->filter()->unique()->values()->all(),
+        ];
+    }
 
-            'vehicle_label' =>
-                $this->getVehicleLabel(
-                    $vehicle
-                ),
+    /** @return array{0: float, 1: float}|null */
+    private function pickupCoordinates(Reservation $reservation): ?array
+    {
+        $latitude = $reservation->routePlan?->origin_latitude;
+        $longitude = $reservation->routePlan?->origin_longitude;
 
-            'plate_number' =>
-                $vehicle->plate_number,
+        if (! is_numeric($latitude) || ! is_numeric($longitude)) {
+            return null;
+        }
 
-            'vehicle_type' =>
-                $vehicle->vehicle_type,
+        return [(float) $latitude, (float) $longitude];
+    }
 
-            'vehicle_status' =>
-                $vehicle->status,
+    /** @return array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float} */
+    private function gpsPosition(Vehicle $vehicle, CarbonImmutable $now): array
+    {
+        $location = $vehicle->latestLocation;
 
-            'driver_id' =>
-                $driver->id,
+        if ($location === null || $location->latitude === null || $location->longitude === null) {
+            return ['state' => 'missing', 'age_seconds' => null, 'latitude' => null, 'longitude' => null];
+        }
 
-            'driver_name' =>
-                $this->getDriverName(
-                    $driver
-                ),
+        if ($location->recorded_at === null) {
+            return ['state' => 'undated', 'age_seconds' => null, 'latitude' => null, 'longitude' => null];
+        }
 
-            'driver_status' =>
-                $driver->status,
+        // Signed age from timestamps; Carbon 3 diff methods are signed and would hide stale positions.
+        $ageSeconds = $now->getTimestamp() - $location->recorded_at->getTimestamp();
 
-            'score' =>
-                $score,
+        if ($ageSeconds < -60) {
+            return ['state' => 'future', 'age_seconds' => $ageSeconds, 'latitude' => null, 'longitude' => null];
+        }
 
-            'proximity_score' =>
-                $proximity['score'],
+        $ageSeconds = max(0, $ageSeconds);
 
-            'assigned_fit_score' =>
-                $assignedFit,
-
-            'priority_score' =>
-                $priorityScore,
-
-            'gps_freshness_score' =>
-                $gpsFreshness,
-
-            'traffic_score' =>
-                $traffic['score'],
-            
-            'fuel_score' =>
-                $fuel['score'],
-
-            'fuel_percentage' =>
-                $fuel['percentage'],
-
-            'vehicle_suitability_score' =>
-                $suitability['score'],
-
-            'maintenance_score' =>
-                $maintenance['score'],
-
-            'maintenance_status' =>
-                $maintenance['status'],
-
-            'maintenance_next_schedule' =>
-                $maintenance['next_schedule'],
-
-            'distance_to_pickup_km' =>
-                $proximity['distance_km'],
-
-            'traffic_eta_minutes' =>
-                $traffic['eta_minutes'],
-
-            'traffic_delay_minutes' =>
-                $traffic['delay_minutes'],
-
-            'traffic_live_travel_time_seconds' =>
-                $traffic['live_travel_time_seconds'],
-
-            'traffic_no_traffic_travel_time_seconds' =>
-                $traffic['no_traffic_travel_time_seconds'],
-
-            'traffic_provider' =>
-                $traffic['provider'],
-
-            'has_live_location' =>
-                $proximity['has_location'],
-
-            'location_age_seconds' =>
-                $proximity['age_seconds'],
-
-            'reasons' =>
-                array_values(
-                    array_unique(
-                        $reasons
-                    )
-                ),
-
-            'is_current_assignment' =>
-                (
-                    $reservation->vehicle &&
-                    (int) $reservation->vehicle->id ===
-                        (int) $vehicle->id
-                ) &&
-                (
-                    $reservation->driver &&
-                    (int) $reservation->driver->id ===
-                        (int) $driver->id
-                ),
+        return [
+            'state' => $ageSeconds <= self::GPS_FRESH_SECONDS ? 'fresh' : 'stale',
+            'age_seconds' => $ageSeconds,
+            'latitude' => (float) $location->latitude,
+            'longitude' => (float) $location->longitude,
         ];
     }
 
     /**
-     * Score current Reservation assignment for comparison.
+     * @param  array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float}|null  $position
+     * @param  array{0: float, 1: float}|null  $pickup
+     * @return array{status: string, points: int, detail: string}
      */
-    private function scoreAssignedResource(
-        Reservation $reservation,
-        Vehicle $vehicle,
-        Driver $driver
-    ): array {
-        $vehicleAvailable =
-            $vehicle->status === 'Available';
+    private function proximityFactor(?array $position, ?array $pickup): array
+    {
+        if ($pickup === null) {
+            return $this->unavailable('Pickup coordinates are not recorded on the route plan.');
+        }
 
-        $driverAvailable =
-            $driver->status === 'Available';
+        $gpsIssue = $this->gpsIssue($position);
 
-        $proximity =
-            $this->calculateProximityScore(
-                $reservation,
-                $vehicle
-            );
+        if ($gpsIssue !== null) {
+            return $this->unavailable($gpsIssue);
+        }
 
-        $priorityScore =
-            $this->calculatePrioritySuitability(
-                $reservation,
-                $vehicle
-            );
-
-        $gpsFreshness =
-            $this->calculateGpsFreshnessScore(
-                $vehicle
-            );
-
-        $traffic =
-            $this->calculateTrafficScore(
-                $reservation,
-                $vehicle
-            );
-        
-        $fuel =
-            $this->calculateFuelScore(
-                $vehicle
-            );
-
-        $suitability =
-            $this->calculateVehicleSuitabilityScore(
-                $reservation,
-                $vehicle
-            );
-
-        $maintenance =
-            $this->calculateMaintenanceScore(
-                $vehicle
-            );
-
-        $assignedFit = 10;
-
-        $score =
-            25 +
-            $proximity['score'] +
-            $assignedFit +
-            $priorityScore +
-            $gpsFreshness +
-            $traffic['score'] +
-            $fuel['score'] +
-            $suitability['score'] +
-            $maintenance['score'];
+        $distanceKm = $this->straightLineKm($position['latitude'], $position['longitude'], $pickup[0], $pickup[1]);
 
         return [
-            'vehicle_id' =>
-                $vehicle->id,
-
-            'driver_id' =>
-                $driver->id,
-
-            'vehicle_label' =>
-                $this->getVehicleLabel(
-                    $vehicle
-                ),
-
-            'driver_name' =>
-                $this->getDriverName(
-                    $driver
-                ),
-
-            'vehicle_available' =>
-                $vehicleAvailable,
-
-            'driver_available' =>
-                $driverAvailable,
-
-            'distance_to_pickup_km' =>
-                $proximity['distance_km'],
-
-            'traffic_eta_minutes' =>
-                $traffic['eta_minutes'],
-
-            'traffic_delay_minutes' =>
-                $traffic['delay_minutes'],
-
-            'traffic_score' =>
-                $traffic['score'],
-
-            'fuel_score' =>
-                $fuel['score'],
-
-            'fuel_percentage' =>
-                $fuel['percentage'],
-
-            'vehicle_suitability_score' =>
-                $suitability['score'],
-
-            'maintenance_score' =>
-                $maintenance['score'],
-
-            'maintenance_status' =>
-                $maintenance['status'],
-
-            'maintenance_next_schedule' =>
-                $maintenance['next_schedule'],
-
-            'priority_score' =>
-                $priorityScore,
-
-            'gps_freshness_score' =>
-                $gpsFreshness,
-
-            'score' =>
-                max(
-                    0,
-                    min(100, $score)
-                ),
-
-            'traffic_provider' =>
-                $traffic['provider'],
-
-            'is_current_assignment' =>
-                true,
-        ];
-    }
-
-    /**
-     * Calculate proximity score using latest GPS.
-     *
-     * Maximum: 15 points.
-     */
-    private function calculateProximityScore(
-        Reservation $reservation,
-        Vehicle $vehicle
-    ): array {
-        $routePlan =
-            $reservation->routePlan;
-
-        $pickupLatitude =
-            $routePlan?->origin_latitude;
-
-        $pickupLongitude =
-            $routePlan?->origin_longitude;
-
-        $location =
-            $vehicle->latestLocation;
-
-        if (
-            $pickupLatitude === null ||
-            $pickupLongitude === null ||
-            !$location
-        ) {
-            return [
-                'score' => 0,
-                'distance_km' => null,
-                'has_location' => false,
-                'age_seconds' => null,
-                'reasons' => [
-                    'No current GPS proximity score available.',
-                ],
-            ];
-        }
-
-        $distanceKm =
-            $this->haversineDistance(
-                (float) $pickupLatitude,
-                (float) $pickupLongitude,
-                (float) $location->latitude,
-                (float) $location->longitude
-            );
-
-        $score = max(
-            0,
-            15 * (
-                1 -
-                min($distanceKm, 20) / 20
-            )
-        );
-
-        $ageSeconds = null;
-
-        if ($location->recorded_at) {
-            $ageSeconds =
-                max(
-                    0,
-                    now()->diffInSeconds(
-                        $location->recorded_at
-                    )
-                );
-        }
-
-        if (
-            $ageSeconds !== null &&
-            $ageSeconds > 120
-        ) {
-            return [
-                'score' => 0,
-                'distance_km' => null,
-                'has_location' => true,
-                'age_seconds' => $ageSeconds,
-                'reasons' => [
-                    'GPS proximity score skipped because the vehicle GPS position is stale.',
-                ],
-            ];
-        }
-
-        $reasons = [
-            sprintf(
-                'Vehicle is approximately %.1f km from pickup.',
-                $distanceKm
+            'status' => 'scored',
+            'points' => (int) round(15 * (1 - min($distanceKm, 20) / 20)),
+            'detail' => sprintf(
+                'About %.1f km straight-line distance to pickup (not road distance); GPS position is %d seconds old.',
+                $distanceKm,
+                $position['age_seconds'],
             ),
         ];
+    }
 
-        if (
-            $ageSeconds !== null &&
-            $ageSeconds <= 120
-        ) {
-            $reasons[] =
-                'Vehicle GPS location is recent.';
-        }
+    /** @param  array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float}|null  $position */
+    private function gpsIssue(?array $position): ?string
+    {
+        return match ($position['state'] ?? 'missing') {
+            'fresh' => null,
+            'stale' => sprintf(
+                'Latest GPS position is %s old, so it is not treated as the current location.',
+                $this->duration((int) $position['age_seconds']),
+            ),
+            'future' => 'Latest GPS timestamp is in the future, so the position is not used.',
+            'undated' => 'Latest GPS position has no recorded time, so it is not used.',
+            default => 'No GPS position is recorded for this vehicle.',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @return array{status: string, points: int, detail: string}
+     */
+    private function assignedFitFactor(Reservation $reservation, array $candidate): array
+    {
+        $vehicleMatches = (int) $reservation->vehicle_id === (int) $candidate['vehicle_id'];
+        $driverMatches = (int) $reservation->driver_id === (int) $candidate['driver_id'];
 
         return [
-            'score' =>
-                (int) round($score),
-
-            'distance_km' =>
-                round(
-                    $distanceKm,
-                    2
-                ),
-
-            'has_location' =>
-                true,
-
-            'age_seconds' =>
-                $ageSeconds,
-
-            'reasons' =>
-                $reasons,
+            'status' => 'scored',
+            'points' => ($vehicleMatches ? 5 : 0) + ($driverMatches ? 5 : 0),
+            'detail' => match (true) {
+                $vehicleMatches && $driverMatches => 'Vehicle and driver are the approved reservation assignment.',
+                $vehicleMatches => 'Vehicle matches the approved reservation assignment.',
+                $driverMatches => 'Driver matches the approved reservation assignment.',
+                default => 'Differs from the approved reservation assignment.',
+            },
         ];
     }
 
     /**
-     * Calculate traffic-aware ETA score.
+     * One TomTom request per vehicle with a current GPS position, nearest first, capped per request.
      *
-     * Maximum: 15 points.
+     * @param  Collection<int, array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float}>  $positions
+     * @param  array{0: float, 1: float}|null  $pickup
+     * @return array{state: string, requests: int, results: array<int, array{status: string, points: int, detail: string}>}
      */
-    private function calculateTrafficScore(
-        Reservation $reservation,
-        Vehicle $vehicle
-    ): array {
-        $routePlan =
-            $reservation->routePlan;
-
-        $pickupLatitude =
-            $routePlan?->origin_latitude;
-
-        $pickupLongitude =
-            $routePlan?->origin_longitude;
-
-        $location =
-            $vehicle->latestLocation;
-
-        $empty = [
-            'score' => 0,
-            'eta_minutes' => null,
-            'delay_minutes' => null,
-            'live_travel_time_seconds' => null,
-            'no_traffic_travel_time_seconds' => null,
-            'provider' => null,
-            'reasons' => [
-                'Traffic-aware ETA is unavailable without a current vehicle GPS position.',
-            ],
-        ];
-
-        if (
-            $pickupLatitude === null ||
-            $pickupLongitude === null ||
-            !$location
-        ) {
-            return $empty;
+    private function trafficEstimates(Collection $positions, ?array $pickup, CarbonImmutable $now): array
+    {
+        if (config('services.dispatch_recommendations.traffic_eta_enabled', false) !== true) {
+            return ['state' => 'disabled', 'requests' => 0, 'results' => []];
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Ignore stale GPS for traffic routing.
-        |--------------------------------------------------------------------------
-        */
-        if ($location->recorded_at) {
-            $ageSeconds =
-                max(
-                    0,
-                    now()->diffInSeconds(
-                        $location->recorded_at
-                    )
+        if (blank(config('services.tomtom.key'))) {
+            return ['state' => 'not_configured', 'requests' => 0, 'results' => []];
+        }
+
+        if ($pickup === null) {
+            return ['state' => 'no_pickup', 'requests' => 0, 'results' => []];
+        }
+
+        $ordered = $positions
+            ->filter(fn (array $position): bool => $position['state'] === 'fresh')
+            ->map(fn (array $position): float => $this->straightLineKm($position['latitude'], $position['longitude'], $pickup[0], $pickup[1]))
+            ->sortKeys()
+            ->sort()
+            ->keys();
+
+        $results = [];
+        $requests = 0;
+
+        foreach ($ordered as $vehicleId) {
+            if ($requests >= self::MAX_TRAFFIC_REQUESTS) {
+                $results[$vehicleId] = $this->unavailable(
+                    'Not evaluated: the limit of '.self::MAX_TRAFFIC_REQUESTS.' TomTom requests per recommendation was reached (nearer vehicles were evaluated first).'
                 );
 
-            if ($ageSeconds > 120) {
-                return [
-                    ...$empty,
-                    'reasons' => [
-                        'Traffic-aware ETA skipped because the vehicle GPS position is stale.',
-                    ],
-                ];
+                continue;
             }
-        }
 
-        try {
-            $result =
-                $this->tomTomRouting->calculateRoute(
+            $requests++;
+            $position = $positions->get($vehicleId);
+
+            try {
+                $route = $this->tomTomRouting->calculateRoute(
                     [
-                        [
-                            'latitude' =>
-                                (float) $location->latitude,
-                            'longitude' =>
-                                (float) $location->longitude,
-                        ],
-                        [
-                            'latitude' =>
-                                (float) $pickupLatitude,
-                            'longitude' =>
-                                (float) $pickupLongitude,
-                        ],
+                        ['latitude' => $position['latitude'], 'longitude' => $position['longitude']],
+                        ['latitude' => $pickup[0], 'longitude' => $pickup[1]],
                     ],
-                    now()->toIso8601String()
+                    $now->toIso8601String(),
+                    false,
+                    self::TRAFFIC_TIMEOUT_SECONDS,
                 );
-
-            $liveSeconds =
-                isset(
-                    $result['live_traffic_travel_time_seconds']
-                )
-                    ? (int)
-                        $result['live_traffic_travel_time_seconds']
-                    : null;
-
-            $noTrafficSeconds =
-                isset(
-                    $result['no_traffic_travel_time_seconds']
-                )
-                    ? (int)
-                        $result['no_traffic_travel_time_seconds']
-                    : null;
-
-            $travelSeconds =
-                isset(
-                    $result['travel_time_seconds']
-                )
-                    ? (int)
-                        $result['travel_time_seconds']
-                    : null;
-
-            if (
-                !$travelSeconds &&
-                $liveSeconds
-            ) {
-                $travelSeconds =
-                    $liveSeconds;
+                $results[$vehicleId] = $this->trafficFactor($route);
+            } catch (Throwable) {
+                $results[$vehicleId] = $this->unavailable('TomTom could not provide a traffic-aware ETA for this vehicle.');
             }
-
-            if (
-                !$travelSeconds ||
-                $travelSeconds <= 0
-            ) {
-                return [
-                    ...$empty,
-                    'reasons' => [
-                        'TomTom did not return a valid traffic-aware ETA.',
-                    ],
-                ];
-            }
-
-            $etaMinutes =
-                round(
-                    $travelSeconds / 60,
-                    1
-                );
-
-            $delaySeconds =
-                $result['traffic_delay_seconds'] ??
-                null;
-
-            if (
-                $delaySeconds === null &&
-                $liveSeconds !== null &&
-                $noTrafficSeconds !== null
-            ) {
-                $delaySeconds =
-                    max(
-                        0,
-                        $liveSeconds -
-                        $noTrafficSeconds
-                    );
-            }
-
-            $delayMinutes =
-                $delaySeconds !== null
-                    ? round(
-                        max(
-                            0,
-                            (int) $delaySeconds
-                        ) / 60,
-                        1
-                    )
-                    : null;
-
-            /*
-            |--------------------------------------------------------------------------
-            | ETA Component
-            |--------------------------------------------------------------------------
-            |
-            | 10 points maximum.
-            |--------------------------------------------------------------------------
-            */
-            $etaScore =
-                match (true) {
-                    $etaMinutes <= 5 => 10,
-                    $etaMinutes <= 10 => 8,
-                    $etaMinutes <= 20 => 6,
-                    $etaMinutes <= 30 => 4,
-                    $etaMinutes <= 45 => 2,
-                    default => 0,
-                };
-
-            /*
-            |--------------------------------------------------------------------------
-            | Traffic Condition Component
-            |--------------------------------------------------------------------------
-            |
-            | 5 points maximum.
-            |--------------------------------------------------------------------------
-            */
-            $trafficScore = 5;
-
-            if (
-                $delaySeconds !== null &&
-                $noTrafficSeconds !== null &&
-                $noTrafficSeconds > 0
-            ) {
-                $delayRatio =
-                    max(
-                        0,
-                        $delaySeconds /
-                            $noTrafficSeconds
-                    );
-
-                $trafficScore =
-                    match (true) {
-                        $delayRatio <= 0.05 => 5,
-                        $delayRatio <= 0.15 => 4,
-                        $delayRatio <= 0.30 => 2,
-                        default => 0,
-                    };
-            } elseif (
-                $delayMinutes !== null &&
-                $delayMinutes <= 1
-            ) {
-                $trafficScore = 5;
-            } elseif (
-                $delayMinutes !== null &&
-                $delayMinutes <= 3
-            ) {
-                $trafficScore = 3;
-            } elseif (
-                $delayMinutes !== null
-            ) {
-                $trafficScore = 1;
-            }
-
-            $totalScore =
-                min(
-                    15,
-                    $etaScore +
-                    $trafficScore
-                );
-
-            $reasons = [
-                sprintf(
-                    'Traffic-aware ETA to pickup is approximately %.1f minutes.',
-                    $etaMinutes
-                ),
-            ];
-
-            if (
-                $delayMinutes !== null &&
-                $delayMinutes > 0
-            ) {
-                $reasons[] =
-                    sprintf(
-                        'TomTom estimates approximately %.1f minutes of traffic delay.',
-                        $delayMinutes
-                    );
-            } else {
-                $reasons[] =
-                    'TomTom detected little or no traffic delay on the approach to pickup.';
-            }
-
-            return [
-                'score' =>
-                    $totalScore,
-
-                'eta_minutes' =>
-                    $etaMinutes,
-
-                'delay_minutes' =>
-                    $delayMinutes,
-
-                'live_travel_time_seconds' =>
-                    $liveSeconds,
-
-                'no_traffic_travel_time_seconds' =>
-                    $noTrafficSeconds,
-
-                'provider' =>
-                    $result['provider'] ??
-                    'TomTom',
-
-                'reasons' =>
-                    $reasons,
-            ];
-        } catch (\Throwable $error) {
-            return [
-                ...$empty,
-                'reasons' => [
-                    'Traffic-aware ETA could not be calculated at this time.',
-                ],
-            ];
         }
+
+        return ['state' => 'enabled', 'requests' => $requests, 'results' => $results];
     }
 
     /**
-     * Calculate fuel level score.
-     *
-     * Maximum: 10 points.
+     * @param  array<string, mixed>  $route
+     * @return array{status: string, points: int, detail: string}
      */
-    private function calculateFuelScore(
-        Vehicle $vehicle
-    ): array {
-        $currentFuel =
-            $vehicle->current_fuel;
+    private function trafficFactor(array $route): array
+    {
+        $travelSeconds = (int) ($route['travel_time_seconds'] ?? $route['live_traffic_travel_time_seconds'] ?? 0);
 
-        $tankCapacity =
-            $vehicle->tank_capacity;
-
-        if (
-            $currentFuel === null ||
-            $tankCapacity === null ||
-            (float) $tankCapacity <= 0
-        ) {
-            return [
-                'score' => 0,
-                'percentage' => null,
-                'reasons' => [
-                    'Fuel level could not be evaluated.',
-                ],
-            ];
+        if ($travelSeconds <= 0) {
+            return $this->unavailable('TomTom did not return a valid traffic-aware ETA.');
         }
 
-        $percentage =
-            max(
-                0,
-                min(
-                    100,
-                    ((float) $currentFuel /
-                        (float) $tankCapacity) * 100
-                )
-            );
+        $etaMinutes = round($travelSeconds / 60, 1);
+        $etaPoints = match (true) {
+            $etaMinutes <= 5 => 10,
+            $etaMinutes <= 10 => 8,
+            $etaMinutes <= 20 => 6,
+            $etaMinutes <= 30 => 4,
+            $etaMinutes <= 45 => 2,
+            default => 0,
+        };
 
-        $score =
-            match (true) {
-                $percentage >= 75 => 10,
-                $percentage >= 50 => 8,
-                $percentage >= 35 => 6,
-                $percentage >= 20 => 3,
-                default => 0,
-            };
-
-        $reasons = [
-            sprintf(
-                'Vehicle fuel level is approximately %.0f%%.',
-                $percentage
-            ),
-        ];
-
-        if ($percentage >= 50) {
-            $reasons[] =
-                'Vehicle has sufficient fuel for dispatch consideration.';
-        } elseif ($percentage >= 20) {
-            $reasons[] =
-                'Vehicle fuel level is moderate and should be monitored.';
-        } else {
-            $reasons[] =
-                'Vehicle fuel level is low and may require refueling before dispatch.';
-        }
-
-        return [
-            'score' =>
-                $score,
-
-            'percentage' =>
-                round(
-                    $percentage,
-                    1
-                ),
-
-            'reasons' =>
-                $reasons,
-        ];
-    }
-
-    /**
-     * Calculate vehicle suitability for the reservation.
-     *
-     * Maximum: 5 points.
-     */
-    private function calculateVehicleSuitabilityScore(
-        Reservation $reservation,
-        Vehicle $vehicle
-    ): array {
-        $requestType =
-            strtolower(
-                trim(
-                    (string)
-                        $reservation->request_type
-                )
-            );
-
-        $vehicleType =
-            strtolower(
-                trim(
-                    (string)
-                        $vehicle->vehicle_type
-                )
-            );
-
-        $score = 0;
-        $reason = null;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Emergency / Patient Transport
-        |--------------------------------------------------------------------------
-        */
-        if (
-            str_contains(
-                $requestType,
-                'emergency'
-            )
-        ) {
-            if (
-                str_contains(
-                    $vehicleType,
-                    'ambulance'
-                )
-            ) {
-                $score = 5;
-                $reason =
-                    'Ambulance is suitable for emergency transport.';
-            } else {
-                $score = 2;
-                $reason =
-                    'Vehicle is available, but it is not an ambulance.';
-            }
-        } elseif (
-            str_contains(
-                $requestType,
-                'patient'
-            ) ||
-            str_contains(
-                $requestType,
-                'medical'
-            ) ||
-            str_contains(
-                $requestType,
-                'laboratory'
-            )
-        ) {
-            if (
-                str_contains(
-                    $vehicleType,
-                    'ambulance'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'patient'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'van'
-                )
-            ) {
-                $score = 5;
-                $reason =
-                    'Vehicle type is suitable for patient-related transport.';
-            } else {
-                $score = 3;
-                $reason =
-                    'Vehicle can be considered for the requested transport type.';
-            }
-        } elseif (
-            str_contains(
-                $requestType,
-                'supply'
-            )
-        ) {
-            if (
-                str_contains(
-                    $vehicleType,
-                    'van'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'truck'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'delivery'
-                )
-            ) {
-                $score = 5;
-                $reason =
-                    'Vehicle type is suitable for supply transport.';
-            } else {
-                $score = 3;
-                $reason =
-                    'Vehicle is available for supply transport consideration.';
-            }
-        } elseif (
-            str_contains(
-                $requestType,
-                'staff'
-            )
-        ) {
-            if (
-                str_contains(
-                    $vehicleType,
-                    'van'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'suv'
-                ) ||
-                str_contains(
-                    $vehicleType,
-                    'car'
-                )
-            ) {
-                $score = 5;
-                $reason =
-                    'Vehicle type is suitable for staff transport.';
-            } else {
-                $score = 3;
-                $reason =
-                    'Vehicle is available for staff transport consideration.';
-            }
-        } else {
-            $score = 3;
-            $reason =
-                'Vehicle is available and suitable for general dispatch consideration.';
-        }
-
-        return [
-            'score' =>
-                $score,
-
-            'reasons' =>
-                $reason
-                    ? [$reason]
-                    : [],
-        ];
-    }
-
-    /**
-     * Calculate maintenance suitability.
-     *
-     * Maximum: 5 points.
-     */
-    private function calculateMaintenanceScore(
-        Vehicle $vehicle
-    ): array {
-        $maintenance =
-            $vehicle->maintenances
-                ?->first();
-
-        /*
-        |--------------------------------------------------------------------------
-        | No maintenance record
-        |--------------------------------------------------------------------------
-        */
-        if (!$maintenance) {
-            return [
-                'score' => 3,
-                'status' => 'No maintenance record',
-                'next_schedule' => null,
-                'reasons' => [
-                    'No recent maintenance record is available for this vehicle.'
-                ],
-            ];
-        }
-
-        $status = strtolower(
-            trim(
-                (string) $maintenance->status
-            )
+        $liveSeconds = isset($route['live_traffic_travel_time_seconds']) ? (int) $route['live_traffic_travel_time_seconds'] : null;
+        $freeFlowSeconds = isset($route['no_traffic_travel_time_seconds']) ? (int) $route['no_traffic_travel_time_seconds'] : null;
+        $delaySeconds = $route['traffic_delay_seconds'] ?? (
+            $liveSeconds !== null && $freeFlowSeconds !== null ? max(0, $liveSeconds - $freeFlowSeconds) : null
         );
 
-        /*
-        |--------------------------------------------------------------------------
-        | Active maintenance
-        |--------------------------------------------------------------------------
-        */
-        $activeStatuses = [
-            'in progress',
-            'in-progress',
-            'ongoing',
-            'under maintenance',
-            'maintenance',
-            'repair',
-            'repairing',
-        ];
-
-        if (
-            in_array(
-                $status,
-                $activeStatuses,
-                true
-            )
-        ) {
+        if ($delaySeconds === null || $freeFlowSeconds === null || $freeFlowSeconds <= 0) {
             return [
-                'score' => 0,
-                'status' => $maintenance->status,
-                'next_schedule' =>
-                    $maintenance->next_schedule
-                        ?->format('Y-m-d'),
-                'reasons' => [
-                    'Vehicle has an active maintenance status.'
-                ],
+                'status' => 'scored',
+                'points' => $etaPoints,
+                'detail' => sprintf('TomTom traffic-aware road ETA about %.1f minutes; traffic delay was not reported, so no delay points were awarded.', $etaMinutes),
             ];
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Normalize scheduled / pending states
-        |--------------------------------------------------------------------------
-        */
-        $scheduledStatuses = [
-            'scheduled',
-            'pending',
-            'upcoming',
-        ];
+        $delayRatio = max(0, (int) $delaySeconds) / $freeFlowSeconds;
+        $delayPoints = match (true) {
+            $delayRatio <= 0.05 => 5,
+            $delayRatio <= 0.15 => 4,
+            $delayRatio <= 0.30 => 2,
+            default => 0,
+        };
 
-        if (
-            in_array(
-                $status,
-                $scheduledStatuses,
-                true
-            )
-        ) {
-            $nextSchedule =
-                $maintenance->next_schedule;
-
-            if (
-                $nextSchedule &&
-                $nextSchedule->isPast()
-            ) {
-                return [
-                    'score' => 1,
-                    'status' => 'Overdue maintenance',
-                    'next_schedule' =>
-                        $nextSchedule->format('Y-m-d'),
-                    'reasons' => [
-                        'Vehicle has an overdue maintenance schedule.'
-                    ],
-                ];
-            }
-
-            return [
-                'score' => 3,
-                'status' => $maintenance->status,
-                'next_schedule' =>
-                    $nextSchedule
-                        ?->format('Y-m-d'),
-                'reasons' => [
-                    $nextSchedule
-                        ? 'Vehicle has scheduled maintenance on ' .
-                            $nextSchedule->format('M d, Y') . '.'
-                        : 'Vehicle has scheduled maintenance.'
-                ],
-            ];
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Completed / clear maintenance
-        |--------------------------------------------------------------------------
-        */
-        if (
-            str_contains(
-                $status,
-                'completed'
-            ) ||
-            str_contains(
-                $status,
-                'complete'
-            ) ||
-            str_contains(
-                $status,
-                'done'
-            ) ||
-            str_contains(
-                $status,
-                'closed'
-            )
-        ) {
-            $nextSchedule =
-                $maintenance->next_schedule;
-
-            /*
-            |--------------------------------------------------------------------------
-            | Completed but next maintenance is overdue
-            |--------------------------------------------------------------------------
-            */
-            if (
-                $nextSchedule &&
-                $nextSchedule->isPast()
-            ) {
-                return [
-                    'score' => 1,
-                    'status' => 'Maintenance overdue',
-                    'next_schedule' =>
-                        $nextSchedule->format('Y-m-d'),
-                    'reasons' => [
-                        'Vehicle maintenance schedule is overdue.'
-                    ],
-                ];
-            }
-
-            return [
-                'score' => 5,
-                'status' => $maintenance->status,
-                'next_schedule' =>
-                    $nextSchedule
-                        ?->format('Y-m-d'),
-                'reasons' => [
-                    'Vehicle has a completed maintenance record and is not overdue for its next schedule.'
-                ],
-            ];
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Unknown status
-        |--------------------------------------------------------------------------
-        |
-        | Avoid giving full points when the maintenance state
-        | cannot be confidently evaluated.
-        |--------------------------------------------------------------------------
-        */
         return [
-            'score' => 3,
-            'status' => $maintenance->status,
-            'next_schedule' =>
-                $maintenance->next_schedule
-                    ?->format('Y-m-d'),
-            'reasons' => [
-                'Vehicle maintenance status is available but requires monitoring.'
-            ],
+            'status' => 'scored',
+            'points' => $etaPoints + $delayPoints,
+            'detail' => sprintf(
+                'TomTom traffic-aware road ETA about %.1f minutes with about %.1f minutes of traffic delay.',
+                $etaMinutes,
+                max(0, (int) $delaySeconds) / 60,
+            ),
         ];
     }
 
     /**
-     * Maximum: 10 points.
+     * @param  array{state: string, age_seconds: ?int, latitude: ?float, longitude: ?float}|null  $position
+     * @param  array{0: float, 1: float}|null  $pickup
+     * @return array{status: string, points: int, detail: string}
      */
-    private function calculatePrioritySuitability(
-        Reservation $reservation,
-        Vehicle $vehicle
-    ): int {
-        $priority =
-            strtolower(
-                trim(
-                    (string)
-                        $reservation->priority
-                )
-            );
-
-        $vehicleType =
-            strtolower(
-                trim(
-                    (string)
-                        $vehicle->vehicle_type
-                )
-            );
-
-        if (
-            in_array(
-                $priority,
-                [
-                    'emergency',
-                    'high',
-                ],
-                true
-            )
-        ) {
-            return str_contains(
-                $vehicleType,
-                'ambulance'
-            )
-                ? 10
-                : 6;
-        }
-
-        return 8;
+    private function trafficUnavailable(string $state, ?array $position, ?array $pickup): array
+    {
+        return match ($state) {
+            'disabled' => ['status' => 'disabled', 'points' => 0, 'detail' => 'Traffic-aware ETA is not enabled for recommendations; no TomTom request was made.'],
+            'not_configured' => ['status' => 'disabled', 'points' => 0, 'detail' => 'TomTom is not configured; no traffic-aware ETA is available.'],
+            'no_pickup' => $this->unavailable('Pickup coordinates are not recorded on the route plan.'),
+            default => $this->unavailable(
+                'Traffic-aware ETA requires a current GPS position: '.lcfirst((string) $this->gpsIssue($position))
+            ),
+        };
     }
 
     /**
-     * Maximum: 5 points.
+     * @param  array<string, mixed>  $candidate
+     * @return array{status: string, points: int, detail: string}
      */
-    private function calculateGpsFreshnessScore(
-        Vehicle $vehicle
-    ): int {
-        $location =
-            $vehicle->latestLocation;
+    private function energyFactor(array $candidate, ?Vehicle $vehicle): array
+    {
+        $usesLiquidFuel = $vehicle?->supportsLiquidFuel() ?? ($candidate['powertrain_type'] !== 'electric');
+        $percent = $usesLiquidFuel ? $candidate['fuel_level_percent'] : $candidate['battery_level_percent'];
+        $source = $usesLiquidFuel ? 'Fuel' : 'Battery';
 
-        if (
-            !$location ||
-            !$location->recorded_at
-        ) {
-            return 0;
+        if ($percent === null) {
+            return $this->unavailable("{$source} level is not recorded.");
         }
 
-        $age =
-            now()->diffInSeconds(
-                $location->recorded_at
-            );
+        $percent = (float) $percent;
+        $detail = sprintf('%s level is about %.0f%%.', $source, $percent);
 
-        if ($age <= 30) {
-            return 5;
-        }
-
-        if ($age <= 120) {
-            return 4;
-        }
-
-        if ($age <= 300) {
-            return 2;
-        }
-
-        return 0;
-    }
-
-    private function getAssignedFitReasons(
-        Reservation $reservation,
-        Vehicle $vehicle,
-        Driver $driver
-    ): array {
-        $reasons = [];
-
-        if (
-            $reservation->vehicle &&
-            (int) $reservation->vehicle->id ===
-                (int) $vehicle->id
-        ) {
-            $reasons[] =
-                'Vehicle is already assigned to this Reservation.';
-        }
-
-        if (
-            $reservation->driver &&
-            (int) $reservation->driver->id ===
-                (int) $driver->id
-        ) {
-            $reasons[] =
-                'Driver is already assigned to this Reservation.';
-        }
-
-        return $reasons;
-    }
-
-    private function getPriorityReasons(
-        Reservation $reservation,
-        Vehicle $vehicle
-    ): array {
-        $priority =
-            strtolower(
-                trim(
-                    (string)
-                        $reservation->priority
-                )
-            );
-
-        $vehicleType =
-            strtolower(
-                trim(
-                    (string)
-                        $vehicle->vehicle_type
-                )
-            );
-
-        if (
-            in_array(
-                $priority,
-                ['emergency', 'high'],
-                true
-            ) &&
-            str_contains(
-                $vehicleType,
-                'ambulance'
-            )
-        ) {
-            return [
-                'Vehicle type is suitable for the Reservation priority.',
-            ];
-        }
-
-        return [];
-    }
-
-    private function getGpsFreshnessReasons(
-        Vehicle $vehicle
-    ): array {
-        $location =
-            $vehicle->latestLocation;
-
-        if (
-            !$location ||
-            !$location->recorded_at
-        ) {
-            return [
-                'No recent GPS location is available.',
-            ];
-        }
-
-        $age =
-            now()->diffInSeconds(
-                $location->recorded_at
-            );
-
-        if ($age <= 120) {
-            return [
-                'Recent GPS position is available.',
-            ];
+        if ($candidate['powertrain_type'] === 'plug_in_hybrid') {
+            $detail .= ' Battery charge is reported separately and is not combined into a range.';
         }
 
         return [
-            'GPS position is older than two minutes.',
+            'status' => 'scored',
+            'points' => match (true) {
+                $percent >= 75 => 10,
+                $percent >= 50 => 8,
+                $percent >= 35 => 6,
+                $percent >= 20 => 3,
+                default => 0,
+            },
+            'detail' => $detail,
         ];
     }
 
-    private function getVehicleLabel(
-        Vehicle $vehicle
-    ): string {
-        $brandModel =
-            trim(
-                implode(
-                    ' ',
-                    array_filter([
-                        $vehicle->brand,
-                        $vehicle->model,
-                    ])
-                )
-            );
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @return array{status: string, points: int, detail: string}
+     */
+    private function vehicleTypeFactor(Reservation $reservation, array $candidate): array
+    {
+        $requestType = strtolower(trim((string) $reservation->request_type));
+        $vehicleType = strtolower(trim((string) $candidate['vehicle_type']));
+        $matches = fn (array $types): bool => collect($types)->contains(fn (string $type): bool => str_contains($vehicleType, $type));
 
-        if (
-            $brandModel &&
-            $vehicle->vehicle_type
-        ) {
-            return $brandModel .
-                ' - ' .
-                $vehicle->vehicle_type;
-        }
+        // Supply requests are checked before patient requests so "medical supply" is treated as supply.
+        [$points, $detail] = match (true) {
+            str_contains($requestType, 'emergency') => $matches(['ambulance'])
+                ? [5, 'Ambulance suits an emergency request.']
+                : [2, 'Not an ambulance for an emergency request.'],
+            str_contains($requestType, 'supply') => $matches(['van', 'truck', 'delivery'])
+                ? [5, 'Vehicle type suits supply transport.']
+                : [3, 'Vehicle type can be considered for supply transport.'],
+            str_contains($requestType, 'patient') || str_contains($requestType, 'medical') || str_contains($requestType, 'laboratory') => $matches(['ambulance', 'patient', 'van'])
+                ? [5, 'Vehicle type suits patient-related transport.']
+                : [3, 'Vehicle type can be considered for this transport type.'],
+            str_contains($requestType, 'staff') => $matches(['van', 'suv', 'car'])
+                ? [5, 'Vehicle type suits staff transport.']
+                : [3, 'Vehicle type can be considered for staff transport.'],
+            default => [3, 'General request type; no specific vehicle-type preference.'],
+        };
 
-        return $brandModel ||
-            $vehicle->vehicle_type ||
-            $vehicle->plate_number ||
-            'Vehicle';
-    }
-
-    private function getDriverName(
-        Driver $driver
-    ): string {
-        return trim(
-            ($driver->first_name ?? '') .
-            ' ' .
-            ($driver->last_name ?? '')
-        ) ?: 'Driver';
+        return ['status' => 'scored', 'points' => $points, 'detail' => $detail];
     }
 
     /**
-     * Haversine distance in kilometers.
+     * @param  array<string, mixed>  $candidate
+     * @return array{status: string, points: int, detail: string}
      */
-    private function haversineDistance(
-        float $latitude1,
-        float $longitude1,
-        float $latitude2,
-        float $longitude2
-    ): float {
+    private function maintenanceFactor(array $candidate): array
+    {
+        return match ($candidate['maintenance']['state'] ?? null) {
+            'not_due' => ['status' => 'scored', 'points' => 5, 'detail' => 'Maintenance is not currently due.'],
+            'due_soon' => ['status' => 'scored', 'points' => 3, 'detail' => 'Maintenance is due soon.'],
+            'due', 'overdue' => ['status' => 'scored', 'points' => 0, 'detail' => 'Maintenance is due.'],
+            default => $this->unavailable('Maintenance schedule information is not sufficient for a due-date check.'),
+        };
+    }
+
+    /** @return array{status: string, points: int, detail: string} */
+    private function unavailable(string $detail): array
+    {
+        return ['status' => 'unavailable', 'points' => 0, 'detail' => $detail];
+    }
+
+    private function duration(int $seconds): string
+    {
+        return match (true) {
+            $seconds < 120 => "{$seconds} seconds",
+            $seconds < 7200 => intdiv($seconds, 60).' minutes',
+            $seconds < 172800 => intdiv($seconds, 3600).' hours',
+            default => intdiv($seconds, 86400).' days',
+        };
+    }
+
+    private function straightLineKm(float $latitude1, float $longitude1, float $latitude2, float $longitude2): float
+    {
         $earthRadiusKm = 6371.0088;
+        $latitudeDelta = deg2rad($latitude2 - $latitude1);
+        $longitudeDelta = deg2rad($longitude2 - $longitude1);
+        $a = sin($latitudeDelta / 2) ** 2
+            + cos(deg2rad($latitude1)) * cos(deg2rad($latitude2)) * sin($longitudeDelta / 2) ** 2;
 
-        $latitudeDelta =
-            deg2rad(
-                $latitude2 -
-                $latitude1
-            );
-
-        $longitudeDelta =
-            deg2rad(
-                $longitude2 -
-                $longitude1
-            );
-
-        $a =
-            sin($latitudeDelta / 2) ** 2 +
-            cos(
-                deg2rad($latitude1)
-            ) *
-            cos(
-                deg2rad($latitude2)
-            ) *
-            sin($longitudeDelta / 2) ** 2;
-
-        $c =
-            2 *
-            atan2(
-                sqrt($a),
-                sqrt(1 - $a)
-            );
-
-        return $earthRadiusKm * $c;
+        return $earthRadiusKm * 2 * atan2(sqrt($a), sqrt(1 - $a));
     }
 }

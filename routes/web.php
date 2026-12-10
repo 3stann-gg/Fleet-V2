@@ -409,6 +409,13 @@ Route::middleware([
         )->name('dispatch.candidate-vehicles');
 
         Route::get(
+            '/dispatch/recommendation/{reservation}',
+            [DispatchController::class, 'recommendation']
+        )->whereNumber('reservation')
+            ->middleware('throttle:dispatch-recommendations')
+            ->name('dispatch.recommendation');
+
+        Route::get(
             '/dispatch/next-number',
             [DispatchController::class, 'nextNumber']
         )->name('dispatch.next-number');

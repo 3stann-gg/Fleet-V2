@@ -166,17 +166,7 @@ function createDispatchCandidateRow(prefix, candidate, allowSelection) {
                 "This vehicle and driver pair is not currently eligible for dispatch.";
         }
         button.addEventListener("click", () => {
-            const state = dispatchCandidateState.get(prefix);
-            if (!state) {
-                return;
-            }
-            state.candidates.forEach((item) => {
-                item.selected =
-                    item.vehicle_id === candidate.vehicle_id &&
-                    item.driver_id === candidate.driver_id;
-            });
-            renderDispatchCandidateComparison(prefix, state);
-            renderDispatchSelectedCandidate(prefix, candidate);
+            selectDispatchCandidatePair(prefix, candidate.vehicle_id, candidate.driver_id);
         });
         actionCell.appendChild(button);
     } else {
@@ -184,6 +174,30 @@ function createDispatchCandidateRow(prefix, candidate, allowSelection) {
     }
 
     return row;
+}
+
+/**
+ * Select a pair from the loaded candidate comparison. Only pairs the server marked
+ * selectable can be chosen; this fills the form and never submits or assigns.
+ */
+function selectDispatchCandidatePair(prefix, vehicleId, driverId) {
+    const state = dispatchCandidateState.get(prefix);
+    const candidate = (state?.candidates || []).find(
+        (item) =>
+            Number(item.vehicle_id) === Number(vehicleId) &&
+            Number(item.driver_id) === Number(driverId),
+    );
+    if (!candidate || candidate.pair_selectable !== true) {
+        return null;
+    }
+
+    state.candidates.forEach((item) => {
+        item.selected = item === candidate;
+    });
+    renderDispatchCandidateComparison(prefix, state);
+    renderDispatchSelectedCandidate(prefix, candidate);
+
+    return candidate;
 }
 
 function renderDispatchCandidateComparison(prefix, data) {

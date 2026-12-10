@@ -480,7 +480,7 @@ it('dispatches an eligible emergency reservation without an added approval step'
         ->assertJsonPath('dispatch.trip_status', 'Pending');
 });
 
-it('keeps candidate comparison restricted and AI recommendation routes absent', function () {
+it('keeps candidate comparison restricted and AI recommendation write routes absent', function () {
     $vehicle = p1bVehicle();
     $reservation = p1bReservation($vehicle, p1bDriver($vehicle));
 
@@ -488,8 +488,11 @@ it('keeps candidate comparison restricted and AI recommendation routes absent', 
         ->getJson(route('dispatch.candidate-vehicles', $reservation))
         ->assertForbidden();
 
-    expect(Route::has('dispatch.recommendation'))->toBeFalse()
-        ->and(Route::has('dispatch.reassignments.recommendation'))->toBeFalse()
+    $this->actingAs(p1bUser())
+        ->getJson(route('dispatch.recommendation', $reservation))
+        ->assertNotFound();
+
+    expect(Route::has('dispatch.reassignments.recommendation'))->toBeFalse()
         ->and(Route::has('reservation.apply-dispatch-recommendation'))->toBeFalse();
 });
 

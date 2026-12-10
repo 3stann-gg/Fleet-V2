@@ -44,6 +44,8 @@
         <server name="FLEET_ROUTE_PLANNED_APPLY_ENABLED" value="false"/>
         <server name="FLEET_ROUTE_PLANNED_SAVE_ENABLED" value="false"/>
         <server name="FLEET_ROUTE_PROVENANCE_RECORDING_ENABLED" value="false"/>
+        <server name="FLEET_DISPATCH_RECOMMENDATIONS_ENABLED" value="false"/>
+        <server name="FLEET_DISPATCH_RECOMMENDATION_TRAFFIC_ENABLED" value="false"/>
         <server name="TOMTOM_API_KEY" value=""/>
         <server name="GEMINI_API_KEY" value=""/>
         <server name="LOG1_INTEGRATION_ENABLED" value="false"/>

@@ -1731,3 +1731,37 @@
         grid-column: auto;
     }
 }
+
+/* =========================================================
+   RULE-BASED DISPATCH RECOMMENDATION
+   ========================================================= */
+.dispatch-recommendation [hidden] {
+    display: none !important;
+}
+
+.dispatch-recommendation .dispatch-ai-actions {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.dispatch-recommendation .dispatch-ai-message:empty {
+    display: none;
+}
+
+.dispatch-recommendation .dispatch-ai-message[data-state="stale"],
+.dispatch-recommendation .dispatch-ai-message[data-state="error"] {
+    border-left-color: var(--color-warning, #d97706);
+}
+
+.dispatch-recommendation-notice {
+    display: block;
+    margin-top: var(--space-3);
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+}
+
+@media (max-width: 480px) {
+    .dispatch-recommendation .dispatch-ai-actions button {
+        flex: 1 1 100%;
+    }
+}

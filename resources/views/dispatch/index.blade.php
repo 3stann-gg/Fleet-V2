@@ -389,6 +389,9 @@
     <script src="{{ asset('assets/js/components/dropdown.js') }}"></script>
     <script src="{{ asset('assets/js/dispatch/dispatch-modal.js') }}"></script>
     <script src="{{ asset('assets/js/dispatch/dispatch-candidate-vehicles.js') }}"></script>
+    @if(config('services.dispatch_recommendations.enabled', false) === true)
+    <script src="{{ asset('assets/js/dispatch/dispatch-recommendation.js') }}"></script>
+    @endif
     <script src="{{ asset('assets/js/dispatch/dispatch-add.js') }}"></script>
     <script src="{{ asset('assets/js/dispatch/dispatch-view.js') }}"></script>
     <script src="{{ asset('assets/js/dispatch/dispatch-edit.js') }}"></script>
