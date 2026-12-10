@@ -521,6 +521,8 @@ async function initFuelAdd() {
                     .getElementById("fuelNumber")
                     ?.value.trim(),
                 fuel_amount: document.getElementById("fuelQuantity")?.value,
+                fill_type:
+                    document.getElementById("fuelFillType")?.value || null,
                 cost_per_liter:
                     document.getElementById("fuelCostPerLiter")?.value,
                 odometer:

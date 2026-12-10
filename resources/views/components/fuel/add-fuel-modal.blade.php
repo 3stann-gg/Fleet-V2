@@ -119,6 +119,17 @@
             />
           </div>
 
+          <div class="form-group">
+            <label for="fuelFillType">Fill type</label>
+            <select id="fuelFillType">
+              <option value="">Not recorded</option>
+              @foreach (\App\Models\FuelLog::FILL_TYPES as $fillValue => $fillLabel)
+                <option value="{{ $fillValue }}">{{ $fillLabel }}</option>
+              @endforeach
+            </select>
+            <small>Measured km/L needs consecutive full-tank fills. Partial fills are added to the next full-tank interval.</small>
+          </div>
+
           <div class="form-section-heading">
             <h3>Cost &amp; Odometer</h3>
             <p>Record unit cost, calculated total, and vehicle mileage.</p>

@@ -882,6 +882,16 @@ Route::middleware([
         )->name('cost-analysis.energy-analytics');
 
         Route::get(
+            '/cost-analysis/fuel-prices',
+            [CostAnalysisController::class, 'fuelPrices']
+        )->name('cost-analysis.fuel-prices');
+
+        Route::get(
+            '/cost-analysis/fuel-projection',
+            [CostAnalysisController::class, 'fuelProjection']
+        )->name('cost-analysis.fuel-projection');
+
+        Route::get(
             '/cost-analysis/budget',
             [CostBudgetController::class, 'show']
         )->name('cost-analysis.budget.show');

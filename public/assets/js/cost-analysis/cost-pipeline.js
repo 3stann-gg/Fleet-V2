@@ -754,6 +754,7 @@ async function refreshCostAnalysis(options = {}) {
               costAnalysisState.sources,
           );
           window.renderEnergyAnalytics?.(energyAnalytics);
+          await window.loadFuelPriceMonitoring?.(range, filters, costAnalysisState.sources);
       }
 
       if (

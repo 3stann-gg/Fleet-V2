@@ -210,6 +210,10 @@
               step="0.01"
               placeholder="58240"
             />
+            <label class="form-check-label" for="vehicleOdometerUnknown">
+              <input type="checkbox" id="vehicleOdometerUnknown" name="odometer_unknown" value="1" />
+              Odometer reading is unknown (do not record 0 km)
+            </label>
           </div>
 
           <div class="form-group" data-powertrain-field="fuel">

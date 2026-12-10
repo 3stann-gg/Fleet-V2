@@ -7,6 +7,7 @@ use App\Models\FleetSetting;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
+use App\Services\VehicleOdometerService;
 use App\Services\VehicleOperationalHealthService;
 use App\Services\VehicleRegistrationService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -135,6 +136,7 @@ class VehicleController extends Controller
                 'tank_capacity' => $vehicle->tank_capacity,
                 'current_fuel' => $vehicle->current_fuel,
                 'current_odometer' => $vehicle->current_odometer,
+                'odometer_state' => app(VehicleOdometerService::class)->state($vehicle),
                 'battery_capacity_kwh' => $vehicle->battery_capacity_kwh,
                 'battery_level_percent' => $vehicle->battery_level_percent,
                 'estimated_range_km' => $vehicle->estimated_range_km,
@@ -349,9 +351,17 @@ class VehicleController extends Controller
                     ...($usesLiquidFuel ? ['lte:tank_capacity'] : []),
                 ],
                 'current_odometer' => [
-                    'required',
+                    Rule::requiredIf(! $request->boolean('odometer_unknown')),
+                    Rule::prohibitedIf($request->boolean('odometer_unknown') && filled($request->input('current_odometer'))),
+                    'nullable',
                     'numeric',
                     'min:0',
+                    'max:'.VehicleOdometerService::MAX_READING_KM,
+                    'decimal:0,2',
+                ],
+                'odometer_unknown' => [
+                    'nullable',
+                    'boolean',
                 ],
                 'battery_capacity_kwh' => [
                     'nullable',
@@ -456,7 +466,20 @@ class VehicleController extends Controller
 
         unset($validated['assigned_driver_id'], $validated['capabilities']);
 
+        $odometerUnknown = (bool) ($validated['odometer_unknown'] ?? false);
+        unset($validated['odometer_unknown']);
+
+        if ($odometerUnknown) {
+            $validated['current_odometer'] = 0;
+        }
+
         $vehicle = Vehicle::create($validated);
+
+        if ($odometerUnknown) {
+            app(VehicleOdometerService::class)->markUnknown($vehicle);
+        } else {
+            app(VehicleOdometerService::class)->record($vehicle, $vehicle->current_odometer, now(), 'vehicle_record', 'current_odometer');
+        }
 
         $registrationService->audit(
             $vehicle,
@@ -814,6 +837,8 @@ class VehicleController extends Controller
                         'sometimes',
                         'numeric',
                         'min:0',
+                        'max:'.VehicleOdometerService::MAX_READING_KM,
+                        'decimal:0,2',
                     ],
                     'status' => [
                         Rule::prohibitedIf($hasWorkflowStatus),
@@ -1053,6 +1078,8 @@ class VehicleController extends Controller
                         'sometimes',
                         'numeric',
                         'min:0',
+                        'max:'.VehicleOdometerService::MAX_READING_KM,
+                        'decimal:0,2',
                     ],
                     'notes' => [
                         'sometimes',
@@ -1133,6 +1160,8 @@ class VehicleController extends Controller
                         'sometimes',
                         'numeric',
                         'min:0',
+                        'max:'.VehicleOdometerService::MAX_READING_KM,
+                        'decimal:0,2',
                     ],
                     'battery_health_percent' => [
                         'sometimes',
@@ -1584,6 +1613,31 @@ class VehicleController extends Controller
 
         if (in_array($vehicle->readiness_status, Vehicle::WORKFLOW_READINESS_STATUSES, true)) {
             unset($validated['readiness_status']);
+        }
+
+        /*
+         * The current odometer is never mass-assigned: an authorized edit may record a newer
+         * reading, but it cannot silently lower the authoritative value.
+         */
+        if (array_key_exists('current_odometer', $validated)) {
+            $reading = $validated['current_odometer'];
+            unset($validated['current_odometer']);
+
+            if ($reading !== null) {
+                $previous = (float) $vehicle->current_odometer;
+                $outcome = app(VehicleOdometerService::class)->record($vehicle, $reading, now(), 'vehicle_update', 'current_odometer');
+
+                if ($outcome === 'advanced') {
+                    AuditLogService::log(
+                        module: 'Vehicle Management',
+                        action: 'Odometer Updated',
+                        description: "Recorded a newer odometer reading for vehicle #{$vehicle->id}.",
+                        record: $vehicle,
+                        oldValues: ['current_odometer' => $previous],
+                        newValues: ['current_odometer' => (float) $vehicle->current_odometer, 'odometer_source' => 'vehicle_update'],
+                    );
+                }
+            }
         }
 
         return $vehicle;

@@ -252,6 +252,7 @@
         <div class="view-vehicle-detail-item">
           <label>Mileage</label>
           <p id="viewMileage"></p>
+          <small id="viewMileageStatus"></small>
         </div>
 
         <div class="view-vehicle-detail-item" data-view-energy-field="fuel">

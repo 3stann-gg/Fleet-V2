@@ -12,6 +12,7 @@ use App\Services\MaintenanceClassificationService;
 use App\Services\MySqlDeadlockRetryService;
 use App\Services\PreventiveMaintenanceRecurrenceCalculator;
 use App\Services\VehicleMaintenancePlanningService;
+use App\Services\VehicleOdometerService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -1788,6 +1789,22 @@ class MaintenanceController extends Controller
                                 (string) $validated['completion_date'],
                                 $validated['odometer'] ?? $maintenance->odometer,
                             );
+
+                            /*
+                            | A completed service reading feeds the vehicle odometer through the shared
+                            | forward-only rule, so plan anchors never sit above the current reading.
+                            */
+                            $serviceOdometer = $validated['odometer'] ?? $maintenance->odometer;
+
+                            if ($serviceOdometer !== null && $serviceOdometer !== '') {
+                                app(VehicleOdometerService::class)->record(
+                                    $completionVehicle,
+                                    $serviceOdometer,
+                                    CarbonImmutable::parse((string) $validated['completion_date'], (string) config('app.timezone')),
+                                    'maintenance_completion',
+                                    dateOnly: true,
+                                );
+                            }
 
                             $this->releaseVehicleFromMaintenance($completionVehicle);
                         }

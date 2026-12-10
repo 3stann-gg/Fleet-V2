@@ -257,6 +257,10 @@
                     <div class="cost-chart-body"><div class="cost-bars"></div></div>
                   </div>
                 </div>
+                <p class="cost-availability-note">
+                  Electric efficiency is estimated only for battery-electric vehicles, from Trip Log distance and kWh bought at the charger (not measured battery use). Plug-in hybrid trip distance mixes fuel and electric driving, so no km/kWh is derived for it; litres and kWh are never added together.
+                </p>
+                @include('cost-analysis.partials.fuel-price-projection')
               </div>
 
               <!-- Overview charts -->
@@ -713,6 +717,7 @@
     <script src="{{ asset('assets/js/cost-analysis/cost-data.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-pipeline.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/energy-analytics.js') }}"></script>
+    <script src="{{ asset('assets/js/cost-analysis/fuel-projection.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-charts.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-table.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-budget.js') }}"></script>

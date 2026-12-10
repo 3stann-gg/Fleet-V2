@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\DriverLicenseCompatibilityService;
+use App\Services\VehicleOdometerService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -207,6 +208,9 @@ class Vehicle extends Model
         'tank_capacity',
         'current_fuel',
         'current_odometer',
+        'odometer_status',
+        'odometer_source',
+        'odometer_recorded_at',
         'battery_capacity_kwh',
         'battery_level_percent',
         'estimated_range_km',
@@ -261,12 +265,23 @@ class Vehicle extends Model
         'registration_date' => 'date:Y-m-d',
         'registration_reviewed_at' => 'datetime',
         'ownership_transfer_completed_at' => 'date:Y-m-d',
+        'odometer_recorded_at' => 'datetime',
         'archived_at' => 'datetime',
     ];
 
     public function isMotorcycle(): bool
     {
         return $this->vehicle_type === 'Motorcycle';
+    }
+
+    /**
+     * The current odometer only when it is a usable reading. A vehicle marked unknown, or a
+     * legacy zero stored before odometer provenance existed, has no reliable reading: zero km
+     * must never be assumed for mileage-based calculations.
+     */
+    public function reliableOdometer(): ?float
+    {
+        return app(VehicleOdometerService::class)->reliableReading($this);
     }
 
     public function getVehicleConditionLabelAttribute(): string

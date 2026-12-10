@@ -10,12 +10,14 @@ use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
 use App\Services\FuelEfficiencyService;
 use App\Services\FuelPeriodComparisonService;
+use App\Services\VehicleOdometerService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class FuelLogController extends Controller
 {
@@ -224,27 +226,30 @@ class FuelLogController extends Controller
                     'required',
                     'numeric',
                     'min:0.01',
+                    'max:9999.99',
+                    'decimal:0,2',
+                ],
+                'fill_type' => [
+                    'nullable',
+                    Rule::in(array_keys(FuelLog::FILL_TYPES)),
                 ],
                 'cost_per_liter' => [
                     'required',
                     'numeric',
                     'min:0.01',
+                    'max:99999.99',
+                    'decimal:0,2',
                 ],
                 /*'cost' => [
                     'nullable',
                     'numeric',
                     'min:0',
                 ],*/
-                'odometer' => [
-                    $requireOdometer
-                        ? 'required'
-                        : 'nullable',
-                    'numeric',
-                    'min:0',
-                ],
+                'odometer' => VehicleOdometerService::rules($requireOdometer),
                 'date' => [
                     'required',
-                    'date',
+                    'date_format:Y-m-d',
+                    'before_or_equal:'.CarbonImmutable::now((string) config('app.timezone'))->toDateString(),
                 ],
                 'refuel_time' => [
                     'required',
@@ -436,6 +441,20 @@ class FuelLogController extends Controller
                         'Invalid fuel type.'
                     );
                 }
+
+                $vehicleFuelFamily = FuelLog::fuelFamilyForVehicle($vehicle);
+
+                if ($vehicleFuelFamily === null) {
+                    throw new \Exception(
+                        'The vehicle\'s fuel type is not recorded. Record it in Vehicle Management before adding fuel transactions.'
+                    );
+                }
+
+                if (FuelLog::FUEL_FAMILIES[$validated['fuel_type']] !== $vehicleFuelFamily) {
+                    throw new \Exception(
+                        "{$validated['fuel_type']} cannot be recorded for a vehicle that uses {$vehicle->fuel_type}."
+                    );
+                }
                 /*
                 |--------------------------------------------------------------------------
                 | Validate Fuel Capacity
@@ -468,30 +487,19 @@ class FuelLogController extends Controller
                 | Validate Odometer
                 |--------------------------------------------------------------------------
                 */
-                if (
-                    isset($validated['odometer']) &&
-                    $validated['odometer'] !== null
-                ) {
-                    if (
-                        (float) $validated['odometer'] <
-                        (float) $vehicle->current_odometer
-                    ) {
-                        throw new \Exception(
-                            'Odometer reading cannot be lower than the vehicle\'s current mileage.'
-                        );
-                    }
-                }
+                /*
+                | Checked by VehicleOdometerService after the record is created, inside this
+                | transaction, so a rejected reading leaves no partial changes.
+                */
                 /*
                 |--------------------------------------------------------------------------
                 | Calculate Total Cost
                 |--------------------------------------------------------------------------
                 */
-                $calculatedCost =
-                    round(
-                        $fuelAmount *
-                        (float) $validated['cost_per_liter'],
-                        2
-                    );
+                $calculatedCost = FuelLog::calculateCost(
+                    $validated['fuel_amount'],
+                    $validated['cost_per_liter'],
+                );
                 /*
                 |--------------------------------------------------------------------------
                 | Use server-calculated total cost
@@ -512,21 +520,21 @@ class FuelLogController extends Controller
                 | Update Vehicle Current Fuel + Mileage
                 |--------------------------------------------------------------------------
                 */
-                $vehicleUpdate = [
-                    'current_fuel' => $newFuelLevel,
-                ];
-
                 if (
                     isset($validated['odometer']) &&
                     $validated['odometer'] !== null
                 ) {
-                    $vehicleUpdate['current_odometer'] =
-                        $validated['odometer'];
+                    app(VehicleOdometerService::class)->record(
+                        $vehicle,
+                        $validated['odometer'],
+                        CarbonImmutable::parse($validated['date'].' '.$validated['refuel_time'], (string) config('app.timezone')),
+                        'fuel_log',
+                    );
                 }
 
-                $vehicle->update(
-                    $vehicleUpdate
-                );
+                $vehicle->update([
+                    'current_fuel' => $newFuelLevel,
+                ]);
                 /*
                 |--------------------------------------------------------------------------
                 | Load Relationships
@@ -550,7 +558,7 @@ class FuelLogController extends Controller
                 $fuelLog->setAttribute(
                     'high_cost_alert',
                     $fuelSettings['highCostAlert'] > 0 &&
-                    $calculatedCost >= $fuelSettings['highCostAlert']
+                    (float) $calculatedCost >= $fuelSettings['highCostAlert']
                 );
 
                 $fuelLog->setAttribute(
@@ -658,6 +666,8 @@ class FuelLogController extends Controller
                     'required',
                     'numeric',
                     'min:0.01',
+                    'max:99999.99',
+                    'decimal:0,2',
                 ],
                 'fuel_station' => [
                     $requireStation
@@ -787,10 +797,9 @@ class FuelLogController extends Controller
                 | Only Cost/L can be edited.
                 |
                 */
-                $calculatedCost = round(
-                    (float) $fuelLog->fuel_amount *
-                    (float) $validated['cost_per_liter'],
-                    2
+                $calculatedCost = FuelLog::calculateCost(
+                    $fuelLog->fuel_amount,
+                    $validated['cost_per_liter'],
                 );
 
                 $validated['cost'] =
@@ -1060,6 +1069,8 @@ class FuelLogController extends Controller
             'driver_id' => $fuelLog->driver_id,
 
             'fuel_amount' => $fuelLog->fuel_amount,
+
+            'fill_type' => $fuelLog->fill_type,
 
             'cost_per_liter' => $fuelLog->cost_per_liter,
 

@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Dispatch;
 use App\Models\Reservation;
 use App\Models\TripLog;
+use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\PrivateTripProofStorage;
+use App\Services\VehicleOdometerService;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -219,22 +221,16 @@ class TripLogController extends Controller
         |--------------------------------------------------------------------------
         */
         $validated = $request->validate([
-            'start_odometer' => [
-                'required',
-                'numeric',
-                'min:0',
-            ],
+            'start_odometer' => VehicleOdometerService::rules(true),
 
-            'end_odometer' => [
-                'required',
-                'numeric',
-                'min:0',
-            ],
+            'end_odometer' => VehicleOdometerService::rules(true),
 
             'distance' => [
                 'required',
                 'numeric',
                 'min:0',
+                'max:'.VehicleOdometerService::MAX_READING_KM,
+                'decimal:0,2',
             ],
 
             'fuel_used' => [
@@ -295,6 +291,18 @@ class TripLogController extends Controller
         ) {
             throw ValidationException::withMessages([
                 'end_odometer' => 'End odometer cannot be lower than start odometer.',
+            ]);
+        }
+
+        /*
+        | Distance travelled is ending odometer minus starting odometer. A submitted distance
+        | that disagrees by more than 0.1 km is rejected rather than silently trusted.
+        */
+        $odometerDistance = round((float) $validated['end_odometer'] - (float) $validated['start_odometer'], 2);
+
+        if (abs($odometerDistance - (float) $validated['distance']) > 0.1) {
+            throw ValidationException::withMessages([
+                'distance' => 'Distance must equal the end odometer minus the start odometer ('.number_format($odometerDistance, 2).' km).',
             ]);
         }
 
@@ -361,6 +369,22 @@ class TripLogController extends Controller
                         'submitted_at' => now(),
                         'submitted_by' => $user->id,
                     ]);
+                    /*
+                    | The completed trip's end odometer feeds the vehicle's current reading through the
+                    | shared forward-only rule; an earlier, lower reading stays a historical record.
+                    */
+                    $tripVehicle = Vehicle::query()->lockForUpdate()->find($currentReservation->vehicle_id);
+
+                    if ($tripVehicle) {
+                        app(VehicleOdometerService::class)->record(
+                            $tripVehicle,
+                            $validated['end_odometer'],
+                            $lockedDispatch->completed_at ?? now(),
+                            'trip_log',
+                            'end_odometer',
+                        );
+                    }
+
                     if ($privateProof) {
                         AuditLogService::log('Dispatch Management', 'Submitted Trip Log',
                             "Submitted trip log and transport proof for dispatch {$lockedDispatch->dispatch_number}.", $tripLog);

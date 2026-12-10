@@ -57,6 +57,13 @@ class EnergyAnalyticsService
             $supportsFuel = $vehicle->supportsLiquidFuel();
             $supportsCharging = $vehicle->supportsExternalCharging();
             $operatingCost = ($supportsFuel ? $fuelCost : 0) + ($supportsCharging ? $chargingCost : 0);
+            /*
+             * Trip distance can be attributed to electricity only for battery-electric vehicles. A
+             * plug-in hybrid's trip distance mixes fuel and electric driving, so no per-kWh distance
+             * is derived (litres and kWh are never combined). Charging kWh is energy bought at the
+             * charger, not measured battery consumption, so BEV figures are estimates.
+             */
+            $electricDistanceAttributable = $vehicle->powertrain_type === 'electric';
 
             return [
                 'vehicle_id' => $vehicle->id,
@@ -77,8 +84,25 @@ class EnergyAnalyticsService
                 'fuel_efficiency_km_per_liter' => $supportsFuel
                     ? $estimatedFuelEfficiency
                     : null,
-                'electric_efficiency_km_per_kwh' => $supportsCharging && $electricityUsed > 0
+                'electric_efficiency_km_per_kwh' => $electricDistanceAttributable && $electricityUsed > 0 && $distance > 0
                     ? round($distance / $electricityUsed, 2)
+                    : null,
+                'estimated_kwh_per_100km' => $electricDistanceAttributable && $electricityUsed > 0 && $distance > 0
+                    ? round($electricityUsed / $distance * 100, 2)
+                    : null,
+                'charging_cost_per_kwh' => $supportsCharging && $electricityUsed > 0
+                    ? round($chargingCost / $electricityUsed, 2)
+                    : null,
+                'electric_efficiency_basis' => match (true) {
+                    ! $supportsCharging => 'Not applicable: this vehicle does not charge externally.',
+                    ! $electricDistanceAttributable => 'Not calculated: plug-in hybrid trip distance mixes fuel and electric driving.',
+                    default => 'Estimated from Trip Log distance and kWh bought at the charger, not measured battery consumption.',
+                },
+                'measured_fuel_efficiency_km_per_liter' => $supportsFuel
+                    ? $vehicleFuelSummary['aggregate_measured_km_per_liter']
+                    : null,
+                'measured_fuel_consumption_l_per_100km' => $supportsFuel
+                    ? $vehicleFuelSummary['aggregate_measured_l_per_100km']
                     : null,
                 'cost_per_km' => $distance > 0 && $operatingCost > 0
                     ? round($operatingCost / $distance, 2)
@@ -86,7 +110,7 @@ class EnergyAnalyticsService
                 'valid_fuel_efficiency_interval_count' => $supportsFuel
                     ? $vehicleFuelSummary['valid_efficiency_interval_count']
                     : 0,
-                'data_status' => $estimatedFuelEfficiency !== null || ($distance > 0 && $electricityUsed > 0)
+                'data_status' => $estimatedFuelEfficiency !== null || ($electricDistanceAttributable && $distance > 0 && $electricityUsed > 0)
                     ? 'Available'
                     : 'Insufficient Data',
             ];

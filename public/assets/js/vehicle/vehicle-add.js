@@ -341,8 +341,13 @@ async function initVehicleAdd() {
                 null,
             capacity: document.getElementById("vehicleCapacity")?.value || "",
             powertrain_type: powertrainType,
-            current_odometer:
-                document.getElementById("vehicleMileage")?.value || "",
+            odometer_unknown: Boolean(
+                document.getElementById("vehicleOdometerUnknown")?.checked,
+            ),
+            current_odometer: document.getElementById("vehicleOdometerUnknown")
+                ?.checked
+                ? null
+                : document.getElementById("vehicleMileage")?.value || "",
             status: document.getElementById("vehicleStatus")?.value || "",
             readiness_status:
                 document.getElementById("vehicleReadiness")?.value || "ready",

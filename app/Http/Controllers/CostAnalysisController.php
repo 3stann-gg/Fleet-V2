@@ -8,6 +8,10 @@ use App\Models\Maintenance;
 use App\Models\Vehicle;
 use App\Services\EnergyAnalyticsService;
 use App\Services\FinanceBudgetService;
+use App\Services\FuelBudgetImpactService;
+use App\Services\FuelCostProjectionService;
+use App\Services\FuelPriceAnalyticsService;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -195,5 +199,60 @@ class CostAnalysisController extends Controller
         ]);
 
         return response()->json($analytics->analyze($validated));
+    }
+
+    /**
+     * Recorded fuel price history by fuel type. Read-only and restricted to Cost Analysis viewers.
+     */
+    public function fuelPrices(Request $request, FuelPriceAnalyticsService $prices): JsonResponse
+    {
+        abort_unless($request->user()?->hasPermission('cost_analysis.view'), 403);
+
+        $validated = $request->validate([
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            ...$this->fuelFilterRules(),
+            'fuel_type' => ['nullable', Rule::in(array_keys(FuelLog::FUEL_FAMILIES))],
+        ]);
+
+        return response()->json($prices->analyze($validated));
+    }
+
+    /**
+     * Scenario fuel cost projection with an optional read-only Finance budget comparison. Nothing
+     * is stored and no Finance expense, commitment or budget change is created.
+     */
+    public function fuelProjection(Request $request, FuelCostProjectionService $projection, FuelBudgetImpactService $budgetImpact): JsonResponse
+    {
+        abort_unless($request->user()?->hasPermission('cost_analysis.view'), 403);
+
+        $validated = $request->validate([
+            'fuel_type' => ['required', Rule::in(array_keys(FuelLog::FUEL_FAMILIES))],
+            'baseline_source' => ['required', Rule::in(['latest_recorded', 'volume_weighted', 'manual'])],
+            'baseline_price' => ['nullable', 'required_if:baseline_source,manual', 'prohibited_unless:baseline_source,manual', 'numeric', 'min:0.01', 'max:99999.99', 'decimal:0,2'],
+            'consumption_source' => ['required', Rule::in(['historical', 'manual'])],
+            'monthly_liters' => ['nullable', 'required_if:consumption_source,manual', 'prohibited_unless:consumption_source,manual', 'numeric', 'min:0.01', 'max:9999999.99', 'decimal:0,2'],
+            'lookback_months' => ['nullable', 'integer', Rule::in(config('fleet_fuel_analytics.history_lookback_months'))],
+            'increase_type' => ['required', Rule::in(['per_liter', 'percent'])],
+            'increase_value' => ['required', 'numeric', 'decimal:0,2', $request->input('increase_type') === 'percent' ? 'between:-99.99,1000' : 'between:-9999.99,9999.99'],
+            'months' => ['required', 'integer', Rule::in(config('fleet_fuel_analytics.projection_periods_months'))],
+            'include_budget' => ['nullable', 'boolean'],
+            ...$this->fuelFilterRules(),
+        ]);
+
+        $result = $projection->project($validated, CarbonImmutable::now((string) config('app.timezone'))->startOfDay());
+        $result['budget_impact'] = $budgetImpact->compare($request->user(), $result['selected'], $request->boolean('include_budget'));
+
+        return response()->json($result);
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    private function fuelFilterRules(): array
+    {
+        return [
+            'vehicle_id' => ['nullable', 'integer', Rule::exists((new Vehicle)->getTable(), 'id')],
+            'vehicle_type' => ['nullable', Rule::in(Vehicle::TYPE_OPTIONS)],
+            'powertrain_type' => ['nullable', Rule::in(array_keys(Vehicle::POWERTRAIN_LABELS))],
+        ];
     }
 }

@@ -71,7 +71,7 @@ class VehicleMaintenancePlanningService
                 'date' => $vehicle->acquisition_date?->toDateString(),
                 'odometer' => $vehicle->acquisition_odometer === null ? null : (float) $vehicle->acquisition_odometer,
             ],
-            'current_odometer' => $vehicle->current_odometer === null ? null : (float) $vehicle->current_odometer,
+            'current_odometer' => $vehicle->reliableOdometer(),
             'intake' => [
                 'history_status' => $vehicle->maintenance_history_status,
                 'history_status_label' => Vehicle::MAINTENANCE_HISTORY_STATUSES[$vehicle->maintenance_history_status] ?? 'Not recorded',
@@ -233,7 +233,7 @@ class VehicleMaintenancePlanningService
             }
 
             $isSecondHand = $vehicle->vehicle_condition === 'second_hand';
-            $currentOdometer = $vehicle->current_odometer === null ? null : (float) $vehicle->current_odometer;
+            $currentOdometer = $vehicle->reliableOdometer();
             $today = CarbonImmutable::now((string) config('app.timezone'))->toDateString();
             $odometerRules = ['nullable', 'numeric', 'min:0', 'max:9999999'];
 
@@ -438,8 +438,8 @@ class VehicleMaintenancePlanningService
         $today = CarbonImmutable::now((string) config('app.timezone'))->toDateString();
         $odometerRules = ['nullable', 'numeric', 'min:0', 'max:9999999'];
 
-        if ($vehicle->current_odometer !== null) {
-            $odometerRules[] = 'lte:'.(float) $vehicle->current_odometer;
+        if ($vehicle->reliableOdometer() !== null) {
+            $odometerRules[] = 'lte:'.$vehicle->reliableOdometer();
         }
 
         $validated = Validator::make($input, [

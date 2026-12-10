@@ -236,11 +236,22 @@ function populateViewVehicleModal(modal, vehicle) {
         formatVehicleFuelLevel(currentFuel, tankCapacity),
         "Not available",
     );
+    const odometerState = vehicle.odometer_state || null;
     setViewVehicleText(
         modal,
         "viewMileage",
-        formatVehicleMileage(currentMileage),
+        odometerState && odometerState.reading_km == null
+            ? odometerState.label
+            : formatVehicleMileage(currentMileage),
         "Not available",
+    );
+    setViewVehicleText(
+        modal,
+        "viewMileageStatus",
+        odometerState
+            ? [odometerState.label, odometerState.source_label, odometerState.gap].filter(Boolean).join(" · ")
+            : "",
+        "",
     );
     setViewVehicleText(
         modal,

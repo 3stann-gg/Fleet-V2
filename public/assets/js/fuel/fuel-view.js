@@ -139,6 +139,11 @@ async function openViewFuelModal(row) {
         setText("viewFuelDriver", driverText);
         setText("viewFuelQuantity", formatFuelQuantity(fuel.fuel_amount));
         setText(
+            "viewFuelFillType",
+            { full: "Full tank", partial: "Partial fill" }[fuel.fill_type] ||
+                "Not recorded",
+        );
+        setText(
             "viewFuelCostPerLiter",
             formatFuelCurrency(fuel.cost_per_liter),
         );

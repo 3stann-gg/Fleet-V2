@@ -156,7 +156,7 @@ class MaintenancePlanDueCalculator
         }
 
         $interval = (int) $plan->mileage_interval_km;
-        $current = $vehicle->current_odometer === null ? null : (float) $vehicle->current_odometer;
+        $current = $vehicle->reliableOdometer();
 
         if ($plan->anchor_odometer === null) {
             return $this->mileageResult(true, 'unconfirmed', $interval, null, $current, null, 'The service anchor odometer is not recorded, so the mileage threshold cannot be calculated.');

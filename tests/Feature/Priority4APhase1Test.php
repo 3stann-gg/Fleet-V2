@@ -188,7 +188,9 @@ it('keeps PHEV liters and kWh separate while combining only monetary cost', func
     expect($row['fuel_liters'])->toBe(10.0)
         ->and($row['electricity_kwh'])->toBe(20.0)
         ->and($row['fuel_efficiency_km_per_liter'])->toBe(10.0)
-        ->and($row['electric_efficiency_km_per_kwh'])->toBe(5.0)
+        ->and($row['electric_efficiency_km_per_kwh'])->toBeNull()
+        ->and($row['electric_efficiency_basis'])->toContain('plug-in hybrid trip distance mixes fuel and electric driving')
+        ->and($row['charging_cost_per_kwh'])->toBe(10.0)
         ->and($row['total_energy_cost'])->toBe(300.0)
         ->and($row['cost_per_km'])->toBe(3.0);
 });
