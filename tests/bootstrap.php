@@ -12,3 +12,4 @@ require_once dirname(__DIR__).'/vendor/autoload.php';
 // PHPUnit has already applied phpunit.xml at this point. Stop the ordinary suite
 // before Laravel boots or any database is opened if the environment is unsafe.
 TestEnvironmentGuard::assertProcessEnvironment($_SERVER);
+TestEnvironmentGuard::recordRunStart();

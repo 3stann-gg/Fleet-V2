@@ -128,6 +128,65 @@ it('blocks the application SQLite database file', function () {
         ->toThrow(RuntimeException::class, 'Blocked test database connection [safety_probe]');
 });
 
+it('blocks temporary SQLite files that were not created empty during this test run', function (string $case) {
+    $database = tempnam(sys_get_temp_dir(), 'fleet-safety-');
+    $extra = null;
+
+    if ($case === 'pre-existing file') {
+        touch($database, time() - 86400);
+    } elseif ($case === 'file with existing data') {
+        file_put_contents($database, str_repeat('x', 4096));
+    } elseif ($case === 'hard-linked file') {
+        $extra = $database.'-link';
+        expect(link($database, $extra))->toBeTrue();
+    }
+
+    try {
+        config(['database.connections.safety_probe' => ['driver' => 'sqlite', 'database' => $database, 'prefix' => '']]);
+
+        expect(TestEnvironmentGuard::isDisposableSqliteDatabase($database))->toBeFalse()
+            ->and(fn () => DB::connection('safety_probe'))
+            ->toThrow(RuntimeException::class, 'Blocked test database connection [safety_probe]');
+    } finally {
+        DB::purge('safety_probe');
+        if ($extra !== null) {
+            unlink($extra);
+        }
+        unlink($database);
+    }
+})->with(['pre-existing file', 'file with existing data', 'hard-linked file']);
+
+it('blocks a symbolic link in the temporary directory that points outside it', function () {
+    $link = sys_get_temp_dir().DIRECTORY_SEPARATOR.'fleet-safety-link-'.bin2hex(random_bytes(6)).'.sqlite';
+
+    if (! @symlink(base_path('composer.json'), $link)) {
+        $this->markTestSkipped('This operating system account cannot create symbolic links.');
+    }
+
+    try {
+        expect(TestEnvironmentGuard::isDisposableSqliteDatabase($link))->toBeFalse();
+    } finally {
+        unlink($link);
+    }
+});
+
+it('keeps allowing an approved temporary SQLite file after it receives data', function () {
+    $database = tempnam(sys_get_temp_dir(), 'fleet-safety-');
+
+    try {
+        config(['database.connections.safety_probe' => ['driver' => 'sqlite', 'database' => $database, 'prefix' => '']]);
+        DB::connection('safety_probe')->statement('create table probe (id integer primary key)');
+        DB::purge('safety_probe');
+
+        clearstatcache(true, $database);
+        expect(filesize($database))->toBeGreaterThan(0)
+            ->and(DB::connection('safety_probe')->select('select count(*) as total from probe')[0]->total)->toBe(0);
+    } finally {
+        DB::purge('safety_probe');
+        unlink($database);
+    }
+});
+
 it('allows a disposable SQLite file in the system temporary directory', function () {
     $database = tempnam(sys_get_temp_dir(), 'fleet-safety-');
 

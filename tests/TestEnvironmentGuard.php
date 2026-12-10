@@ -44,6 +44,18 @@ final class TestEnvironmentGuard
     public const LOCAL_DISKS = ['local', 'public', 'finance_receipts'];
 
     /**
+     * Unix time at which tests/bootstrap.php started this test run. Null means no run was recorded.
+     */
+    private static ?int $runStartedAt = null;
+
+    /**
+     * Normalized real paths of temporary SQLite files already approved in this run.
+     *
+     * @var array<string, true>
+     */
+    private static array $approvedSqliteFiles = [];
+
+    /**
      * Reject an unsafe process environment before any application or database bootstrapping.
      *
      * Error messages name the variable but never echo its value, which may be a credential.
@@ -148,20 +160,37 @@ final class TestEnvironmentGuard
         }
 
         $database->extend('sqlite', static function (array $config, string $name) use ($app) {
-            if (filled($config['url'] ?? null) || ! self::isDisposableSqliteDatabase($config['database'] ?? null)) {
+            $path = $config['database'] ?? null;
+
+            if (filled($config['url'] ?? null) || ! self::isDisposableSqliteDatabase($path)) {
                 throw new RuntimeException(
-                    "Blocked test database connection [{$name}]: only in-memory SQLite or a disposable SQLite file in the system temporary directory is allowed in the ordinary test suite."
+                    "Blocked test database connection [{$name}]: only in-memory SQLite or an empty SQLite file created in the system temporary directory during this test run is allowed in the ordinary test suite."
                 );
             }
+
+            self::rememberDisposableSqliteDatabase($path);
 
             return $app['db.factory']->make($config, $name);
         });
     }
 
     /**
-     * Allow in-memory SQLite, or a SQLite file a test created in the system temporary
-     * directory (used by multi-process concurrency tests). Project and application
-     * database files, such as database/database.sqlite, are never allowed.
+     * Record when this test run started. Temporary SQLite files must be newer than this.
+     */
+    public static function recordRunStart(): void
+    {
+        self::$runStartedAt ??= time();
+    }
+
+    /**
+     * Allow in-memory SQLite, or a temporary SQLite file created by a test during this run
+     * (used by multi-process concurrency tests).
+     *
+     * A file is accepted on its first connection only if it is a regular file that is not a
+     * symbolic or hard link, its own resolved path is inside the system temporary directory,
+     * it was modified after the run started, and it is still empty. Once accepted, the same
+     * file may be reconnected for the rest of the run. Pre-existing files, copied databases
+     * and project files such as database/database.sqlite are never allowed.
      */
     public static function isDisposableSqliteDatabase(mixed $database): bool
     {
@@ -169,20 +198,62 @@ final class TestEnvironmentGuard
             return true;
         }
 
-        if (! is_string($database) || $database === '' || ! is_file($database)) {
+        $file = self::resolveTemporaryFile($database);
+
+        if ($file === null) {
             return false;
         }
 
-        $directory = realpath(dirname($database));
+        if (isset(self::$approvedSqliteFiles[$file])) {
+            return true;
+        }
+
+        if (self::$runStartedAt === null) {
+            return false;
+        }
+
+        clearstatcache(true, $database);
+        $status = @stat($database);
+
+        return $status !== false
+            && $status['size'] === 0
+            && $status['mtime'] >= self::$runStartedAt
+            && $status['nlink'] <= 1;
+    }
+
+    /**
+     * Allow later reconnections to a temporary SQLite file that passed the first-connection checks.
+     */
+    private static function rememberDisposableSqliteDatabase(mixed $database): void
+    {
+        $file = $database === ':memory:' ? null : self::resolveTemporaryFile($database);
+
+        if ($file !== null) {
+            self::$approvedSqliteFiles[$file] = true;
+        }
+    }
+
+    /**
+     * Return the normalized real path of a regular, non-link file inside the system temporary
+     * directory, or null for anything else.
+     */
+    private static function resolveTemporaryFile(mixed $database): ?string
+    {
+        if (! is_string($database) || $database === '' || is_link($database) || ! is_file($database)) {
+            return null;
+        }
+
+        $file = realpath($database);
         $temporary = realpath(sys_get_temp_dir());
 
-        if ($directory === false || $temporary === false) {
-            return false;
+        if ($file === false || $temporary === false) {
+            return null;
         }
 
-        $normalize = static fn (string $path): string => rtrim(strtolower(str_replace('\\', '/', $path)), '/').'/';
+        $normalize = static fn (string $path): string => rtrim(strtolower(str_replace('\\', '/', $path)), '/');
+        $file = $normalize($file);
 
-        return str_starts_with($normalize($directory), $normalize($temporary));
+        return str_starts_with($file, $normalize($temporary).'/') ? $file : null;
     }
 
     /**
