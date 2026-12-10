@@ -651,12 +651,25 @@ class FuelLogController extends Controller
         $fuelStations =
             $fuelSettings['fuelStations'] ?? [];
 
+        /*
+        | Transaction dates use the same Manila-time rule as new records: no future date. A legacy
+        | record whose stored date is already in the future may keep that date unchanged (it is
+        | never silently rewritten), but it cannot be moved to another future date.
+        */
+        $storedDate = $fuelLog->date?->format('Y-m-d');
+        $manilaToday = CarbonImmutable::now((string) config('app.timezone'))->toDateString();
+
         $validator = Validator::make(
             $request->all(),
             [
                 'date' => [
                     'required',
-                    'date',
+                    'date_format:Y-m-d',
+                    function (string $attribute, mixed $value, \Closure $fail) use ($storedDate, $manilaToday): void {
+                        if (is_string($value) && $value > $manilaToday && $value !== $storedDate) {
+                            $fail('The transaction date cannot be in the future.');
+                        }
+                    },
                 ],
                 'refuel_time' => [
                     'required',
