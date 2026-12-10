@@ -306,3 +306,25 @@ test("manual selection button points the dispatcher to the candidate comparison"
     assert.equal(page.elements.dispatchCandidateComparison.scrolled, true);
     assert.match(page.elements.dispatchRecommendationMessage.textContent, /Select Pair/);
 });
+
+test("manual and recommended selection of a same-vehicle pair fill identical form values", async () => {
+    const pairs = () => [
+        { vehicle_id: 3, driver_id: 4, vehicle_label: "Vehicle 3", driver_name: "Driver 4", pair_selectable: true, label: "Suitable", status: "suitable" },
+        { vehicle_id: 3, driver_id: 9, vehicle_label: "Vehicle 3", driver_name: "Driver 9", pair_selectable: true, label: "Suitable", status: "suitable" },
+    ];
+    const manual = createPage({ withPanel: false, fetch: async () => jsonResponse(500, {}) });
+    loadComparison(manual, pairs());
+    manual.run("selectDispatchCandidatePair('dispatch', 3, 9)");
+
+    const recommended = createPage({ fetch: async () => jsonResponse(200, recommendation(7, [candidate(1, 3, 9, 40)])) });
+    await recommended.run("generateDispatchRecommendation()");
+    loadComparison(recommended, pairs());
+    assert.equal(recommended.run("selectRecommendedDispatchCandidate()"), true);
+
+    for (const page of [manual, recommended]) {
+        assert.equal(page.elements.dispatchSelectedVehicleId.value, "3");
+        assert.equal(page.elements.dispatchSelectedDriverId.value, "9");
+        assert.equal(page.elements.dispatchDriver.value, "Driver 9");
+        assert.equal(page.requests.some((request) => request.method !== "GET"), false);
+    }
+});
