@@ -354,10 +354,7 @@
             <input type="number" id="vehicleCargoCapacity" min="0" step="0.01" />
           </div>
 
-          <div class="form-group" data-motorcycle-field>
-            <label for="vehicleRegistrationExpiry">Registration Expiry</label>
-            <input type="date" id="vehicleRegistrationExpiry" />
-          </div>
+          <x-vehicle.registration-fields prefix="vehicle" />
 
           <div class="vehicle-form-section-title full-width">
             <span>Capabilities</span>

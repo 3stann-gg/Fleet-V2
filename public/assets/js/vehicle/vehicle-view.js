@@ -499,6 +499,7 @@ function initViewVehicleModal() {
             modal.currentRow = row || null;
 
             populateViewVehicleModal(modal, data.vehicle);
+            window.VehicleRegistrationFields?.renderView(modal, data.registration);
 
             openVehicleDetailsModal(modal);
         } catch (error) {

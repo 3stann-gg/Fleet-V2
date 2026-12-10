@@ -14,6 +14,7 @@ class FleetNotificationCheckService
     public function __construct(
         private MaintenanceScheduleResolver $maintenanceScheduleResolver,
         private MaintenancePlanNotificationService $maintenancePlanNotifications,
+        private VehicleComplianceNotificationService $vehicleComplianceNotifications,
     ) {}
 
     /*
@@ -102,6 +103,17 @@ class FleetNotificationCheckService
         ) {
             $this->checkMaintenance($user);
         }
+
+        $this->checkVehicleCompliance($user);
+    }
+
+    /**
+     * Registration and insurance renewal reminders for one explicit recipient. Shared by the
+     * page check and the scheduled reminder command; only vehicle record maintainers receive them.
+     */
+    public function checkVehicleCompliance(User $user): void
+    {
+        $this->vehicleComplianceNotifications->notify($user);
     }
 
     /**

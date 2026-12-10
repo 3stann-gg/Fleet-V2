@@ -376,9 +376,14 @@ class DispatchSuitabilityService
     /** @param array<string, mixed> $advisory */
     private function registrationCheck(Vehicle $vehicle, array $advisory): array
     {
+        /*
+         * A non-motorcycle without a recorded expiry stays dispatchable as before (no new
+         * restriction), but it is reported honestly as an unconfirmed information gap instead
+         * of "not applicable". A recorded expiry is assessed the same way for every vehicle type.
+         */
         if (! $vehicle->isMotorcycle() && $vehicle->registration_expiry === null) {
-            return $this->check('neutral', 'Not Applicable', 'Registration expiry is not structurally required for this legacy non-motorcycle vehicle.')
-                + ['state' => 'not_applicable', 'days_remaining' => null, 'date' => null];
+            return $this->check('gap', 'Not Recorded', 'Registration expiry is not recorded; registration validity is unconfirmed.')
+                + ['state' => 'not_recorded', 'days_remaining' => null, 'date' => null];
         }
 
         return $this->complianceCheck('Registration', $advisory);

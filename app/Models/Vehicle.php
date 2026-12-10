@@ -45,6 +45,48 @@ class Vehicle extends Model
         'second_hand' => 'Second-hand',
     ];
 
+    /**
+     * Internal state of the registration record entered by Fleet staff. None of these states
+     * means the record was verified with the LTO.
+     */
+    public const REGISTRATION_RECORD_STATUSES = [
+        'pending' => 'Pending documentation',
+        'recorded' => 'Recorded from documents',
+        'reviewed' => 'Internally reviewed',
+    ];
+
+    /** Internal tracking of a second-hand vehicle's ownership transfer to the hospital. */
+    public const OWNERSHIP_TRANSFER_STATUSES = [
+        'pending' => 'Transfer pending',
+        'in_progress' => 'Transfer in progress',
+        'completed' => 'Transfer completed',
+    ];
+
+    /**
+     * Registration identifiers are hidden from default serialization so they never leak
+     * through dispatch, reservation, report or integration payloads. VehicleRegistrationService
+     * presents them explicitly, masked for users without vehicle update permission.
+     */
+    public const REGISTRATION_IDENTIFIER_FIELDS = [
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'insurance_policy_number',
+    ];
+
+    protected $hidden = [
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'insurance_policy_number',
+    ];
+
     /** Availability of a second-hand vehicle's previous maintenance history, as recorded at intake. */
     public const MAINTENANCE_HISTORY_STATUSES = [
         'verified' => 'Verified service records',
@@ -141,6 +183,10 @@ class Vehicle extends Model
 
     protected $fillable = [
         'plate_number',
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
         'vehicle_type',
         'vehicle_condition',
         'lto_vehicle_category',
@@ -174,6 +220,15 @@ class Vehicle extends Model
         'cargo_box_available',
         'cargo_capacity_kg',
         'registration_expiry',
+        'registration_record_status',
+        'registration_date',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'registration_reviewed_at',
+        'registration_reviewed_by',
+        'insurance_policy_number',
+        'ownership_transfer_status',
+        'ownership_transfer_completed_at',
         'status',
         'readiness_status',
         'notes',
@@ -203,6 +258,9 @@ class Vehicle extends Model
         'cargo_box_available' => 'boolean',
         'cargo_capacity_kg' => 'decimal:2',
         'registration_expiry' => 'date:Y-m-d',
+        'registration_date' => 'date:Y-m-d',
+        'registration_reviewed_at' => 'datetime',
+        'ownership_transfer_completed_at' => 'date:Y-m-d',
         'archived_at' => 'datetime',
     ];
 

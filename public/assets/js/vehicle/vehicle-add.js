@@ -365,9 +365,12 @@ async function initVehicleAdd() {
                 document.getElementById("vehicleCargoBoxAvailable")?.value || null;
             formData.cargo_capacity_kg =
                 document.getElementById("vehicleCargoCapacity")?.value || null;
-            formData.registration_expiry =
-                document.getElementById("vehicleRegistrationExpiry")?.value || null;
         }
+
+        Object.assign(
+            formData,
+            window.VehicleRegistrationFields?.collect("vehicle") || {},
+        );
 
         if (window.VehicleEnergyFields?.supportsFuel(powertrainType)) {
             formData.fuel_type =
@@ -438,6 +441,7 @@ async function initVehicleAdd() {
             );
 
             applyVehicleAddSettings(vehicleSettings);
+            window.VehicleRegistrationFields?.apply("vehicle");
 
             if (typeof resetVehicleImagePreview === "function") {
                 resetVehicleImagePreview();

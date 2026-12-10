@@ -131,6 +131,86 @@
         </div>
 
         <div class="vehicle-detail-section-title full-width">
+          <span>Registration Records</span>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Registration Status</label>
+          <p id="viewRegistrationStatus"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Registration Record</label>
+          <p id="viewRegistrationRecord"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Registration Date</label>
+          <p id="viewRegistrationDate"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Registration Expiry</label>
+          <p id="viewRegistrationExpiry"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Identification</label>
+          <p id="viewVehicleIdentification"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Conduction Sticker / Temporary ID</label>
+          <p id="viewConductionSticker"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>MV File Number</label>
+          <p id="viewMvFileNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>CR No.</label>
+          <p id="viewCrNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>OR No.</label>
+          <p id="viewOrNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Engine Number</label>
+          <p id="viewEngineNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Chassis / VIN</label>
+          <p id="viewChassisNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Insurance Status</label>
+          <p id="viewInsuranceStatus"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Insurance Policy No.</label>
+          <p id="viewInsurancePolicyNumber"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item">
+          <label>Ownership Transfer</label>
+          <p id="viewOwnershipTransfer"></p>
+        </div>
+
+        <div class="view-vehicle-detail-item full-width">
+          <label>Registration Information Gaps</label>
+          <p id="viewRegistrationGaps"></p>
+          <small class="form-hint" id="viewRegistrationBasis"></small>
+        </div>
+
+        <div class="vehicle-detail-section-title full-width">
           <span>Compliance &amp; Service</span>
         </div>
 
@@ -248,10 +328,6 @@
           <p id="viewCargoCapacity"></p>
         </div>
 
-        <div class="view-vehicle-detail-item" data-view-motorcycle-field>
-          <label>Registration Expiry</label>
-          <p id="viewRegistrationExpiry"></p>
-        </div>
 
         <div class="vehicle-detail-section-title full-width">
           <span>Operational Health</span>

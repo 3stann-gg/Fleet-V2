@@ -8,8 +8,10 @@ use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
 use App\Services\VehicleOperationalHealthService;
+use App\Services\VehicleRegistrationService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -268,6 +270,12 @@ class VehicleController extends Controller
             ]);
         }
 
+        $registrationService = app(VehicleRegistrationService::class);
+        $request->merge(Arr::only(
+            $registrationService->normalize($request->all()),
+            Vehicle::REGISTRATION_IDENTIFIER_FIELDS,
+        ));
+
         $validator = Validator::make(
             $request->all(),
             [
@@ -402,11 +410,6 @@ class VehicleController extends Controller
                     'numeric',
                     'min:0',
                 ],
-                'registration_expiry' => [
-                    Rule::prohibitedIf(! $isMotorcycle),
-                    'nullable',
-                    'date',
-                ],
                 'status' => [
                     'required',
                     Rule::in(Vehicle::MANUAL_STATUSES),
@@ -426,6 +429,9 @@ class VehicleController extends Controller
             ]
         );
 
+        $validator->addRules($registrationService->rules($request->all(), null, $powertrainType, false));
+        $validator->setCustomMessages($registrationService->messages());
+
         if ($validator->fails()) {
             return response()->json([
                 'success' => false,
@@ -435,6 +441,9 @@ class VehicleController extends Controller
         }
 
         $validated = $validator->validated();
+        $registrationReason = $validated['registration_change_reason'] ?? null;
+        unset($validated['registration_change_reason']);
+        $validated = $registrationService->applyReview([], $validated, $request->user());
 
         if (array_key_exists('battery_health_percent', $validated)) {
             $validated['battery_health_updated_at'] = $validated['battery_health_percent'] === null
@@ -448,6 +457,14 @@ class VehicleController extends Controller
         unset($validated['assigned_driver_id'], $validated['capabilities']);
 
         $vehicle = Vehicle::create($validated);
+
+        $registrationService->audit(
+            $vehicle,
+            [],
+            $registrationService->snapshot($vehicle->refresh()),
+            $registrationReason,
+            created: true,
+        );
 
         $vehicle->capabilities()->sync($capabilityIds);
 
@@ -551,6 +568,8 @@ class VehicleController extends Controller
             'drivers' => $availableDrivers,
 
             'operational_health' => $healthService->summarize($vehicle),
+
+            'registration' => app(VehicleRegistrationService::class)->present($vehicle, $user),
         ]);
     }
 
@@ -614,6 +633,11 @@ class VehicleController extends Controller
                 'electric' => ['Electric'],
                 default => ['Diesel', 'Gasoline', 'Premium Gasoline'],
             };
+            $registrationService = app(VehicleRegistrationService::class);
+            $request->merge(Arr::only(
+                $registrationService->normalize($request->all()),
+                Vehicle::REGISTRATION_IDENTIFIER_FIELDS,
+            ));
 
             $validator = Validator::make(
                 $request->all(),
@@ -773,11 +797,6 @@ class VehicleController extends Controller
                         'numeric',
                         'min:0',
                     ],
-                    'registration_expiry' => [
-                        Rule::prohibitedIf(! $isMotorcycle),
-                        'nullable',
-                        'date',
-                    ],
                     /*
                     |--------------------------------------------------------------------------
                     | Fuel + Odometer
@@ -822,6 +841,9 @@ class VehicleController extends Controller
                     ],
                 ]
             );
+
+            $validator->addRules($registrationService->rules($request->all(), $vehicle, $powertrainType, true));
+            $validator->setCustomMessages($registrationService->messages());
 
             $submittedFields = $request->all();
             $conditionSubmitted = array_key_exists('vehicle_condition', $submittedFields);
@@ -893,7 +915,6 @@ class VehicleController extends Controller
                     'helmet_available' => null,
                     'cargo_box_available' => null,
                     'cargo_capacity_kg' => null,
-                    'registration_expiry' => null,
                 ]);
             } elseif ($powertrainType === 'electric') {
                 $validated['engine_displacement_cc'] = null;
@@ -935,18 +956,30 @@ class VehicleController extends Controller
                 $validated['capabilities']
             );
 
+            $registrationReason = $validated['registration_change_reason'] ?? null;
+            unset($validated['registration_change_reason']);
+
             $result = DB::transaction(function () use (
                 $vehicle,
                 $validated,
                 $capabilityIds,
                 $driverFieldProvided,
                 $driverId,
+                $registrationService,
+                $registrationReason,
+                $user,
             ): array {
                 $vehicle = $this->lockVehicleForGenericUpdate(
                     $vehicle,
                     $validated
                 );
                 $oldAuditValues = $this->getVehicleAuditValues($vehicle);
+                $registrationBefore = $registrationService->snapshot($vehicle);
+                $registrationService->assertChangesAllowed(
+                    $registrationBefore,
+                    [...$validated, 'registration_change_reason' => $registrationReason],
+                );
+                $validated = $registrationService->applyReview($registrationBefore, $validated, $user);
 
                 if (
                     isset($validated['tank_capacity']) &&
@@ -959,6 +992,13 @@ class VehicleController extends Controller
                 }
 
                 $vehicle->update($validated);
+
+                $registrationService->audit(
+                    $vehicle,
+                    $registrationBefore,
+                    $registrationService->snapshot($vehicle),
+                    $registrationReason,
+                );
 
                 if ($capabilityIds !== null) {
                     $vehicle->capabilities()->sync($capabilityIds);
