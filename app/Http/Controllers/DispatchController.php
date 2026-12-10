@@ -973,8 +973,9 @@ class DispatchController extends Controller
                     );
                 }
 
-                if ($reservation->clinical1Receipt() !== null && ! isset($pair)) {
-                    $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
+                // An unchanged pair is revalidated from current records too; approval-time checks may be stale.
+                if (! isset($pair)) {
+                    $assignmentService->validateManualPair($reservation, (int) $reservation->vehicle_id, (int) $reservation->driver_id);
                 }
 
                 $dispatchNumber = $validated['dispatch_number']
@@ -1192,6 +1193,8 @@ class DispatchController extends Controller
                     }
                     app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                     app(DispatchAssignmentService::class)->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
+                } else {
+                    app(DispatchAssignmentService::class)->revalidateAssignedPair($reservation);
                 }
 
                 $oldAuditValues =
@@ -1766,6 +1769,10 @@ class DispatchController extends Controller
                     $this->validateTripResourcesAvailable(
                         $reservation
                     );
+
+                    if ($startingTrip && $clinic1Receipt === null) {
+                        $assignmentService->revalidateAssignedPair($reservation);
+                    }
                 }
 
                 /*

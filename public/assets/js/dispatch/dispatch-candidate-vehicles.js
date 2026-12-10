@@ -23,8 +23,15 @@ function appendDispatchCandidateText(parent, tagName, text, className = "") {
     return element;
 }
 
+function dispatchCandidateEligibilityMessages(candidate) {
+    return (candidate.eligibility?.failures || [])
+        .map((failure) => failure?.message)
+        .filter(Boolean);
+}
+
 function dispatchCandidateDetailMessages(candidate) {
     return [
+        ...dispatchCandidateEligibilityMessages(candidate),
         ...(candidate.blocking_concerns || []),
         ...(candidate.warnings || []),
         ...(candidate.information_gaps || []),
@@ -154,7 +161,9 @@ function createDispatchCandidateRow(prefix, candidate, allowSelection) {
         button.textContent = candidate.selected ? "Selected" : "Select Pair";
         button.disabled = candidate.selected || !candidate.pair_selectable;
         if (!candidate.pair_selectable && !candidate.selected) {
-            button.title = "This vehicle and driver pair is not currently eligible for dispatch.";
+            button.title =
+                dispatchCandidateEligibilityMessages(candidate)[0] ||
+                "This vehicle and driver pair is not currently eligible for dispatch.";
         }
         button.addEventListener("click", () => {
             const state = dispatchCandidateState.get(prefix);
@@ -198,10 +207,53 @@ function renderDispatchCandidateComparison(prefix, data) {
         body.appendChild(createDispatchCandidateRow(prefix, candidate, allowSelection));
     });
 
+    const noEligible = document.getElementById(`${prefix}CandidateNoEligible`);
+    if (noEligible) {
+        noEligible.textContent = data.no_eligible_pair_message || "";
+        noEligible.hidden = candidates.length === 0 || !data.no_eligible_pair_message;
+    }
+
     renderDispatchSelectedCandidate(
         prefix,
         candidates.find((candidate) => candidate.selected) || null,
     );
+}
+
+async function refreshDispatchCandidateVehicles(prefix) {
+    const reservationId = dispatchCandidateState.get(prefix)?.reservation_id;
+    if (!reservationId) {
+        return null;
+    }
+
+    return loadDispatchCandidateVehicles(prefix, reservationId);
+}
+
+function bindDispatchCandidateRefresh() {
+    document.querySelectorAll("[data-candidate-refresh]").forEach((button) => {
+        if (button.dataset.bound === "true") {
+            return;
+        }
+        button.dataset.bound = "true";
+        button.addEventListener("click", () => {
+            const prefix = button.dataset.candidateRefresh;
+            button.disabled = true;
+            refreshDispatchCandidateVehicles(prefix)
+                .catch((error) => {
+                    if (typeof showToast === "function") {
+                        showToast(error.message || "Unable to refresh candidate vehicles.", "error");
+                    }
+                })
+                .finally(() => {
+                    button.disabled = false;
+                });
+        });
+    });
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindDispatchCandidateRefresh);
+} else {
+    bindDispatchCandidateRefresh();
 }
 
 async function loadDispatchCandidateVehicles(prefix, reservationId) {

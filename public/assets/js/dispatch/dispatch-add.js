@@ -1528,6 +1528,10 @@ function initDispatchAdd() {
                     "error",
                 );
             }
+            // Records may have changed since the list loaded; show current eligibility without choosing a pair.
+            if (typeof refreshDispatchCandidateVehicles === "function") {
+                void refreshDispatchCandidateVehicles("dispatch").catch(() => {});
+            }
         } finally {
             if (submitButton) {
                 submitButton.disabled = false;

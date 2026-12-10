@@ -20,6 +20,7 @@ class DispatchSuitabilityService
     public function __construct(
         private VehicleOperationalHealthService $operationalHealth,
         private DriverLicenseCompatibilityService $driverLicenseCompatibility,
+        private ReservationAssignmentEligibilityService $eligibility,
     ) {}
 
     /** @return array<string, mixed> */
@@ -77,6 +78,9 @@ class DispatchSuitabilityService
             ->with(['qualifications', 'licenseCodes'])
             ->orderBy('id')
             ->get();
+        $requireAssignedPair = $reservation->clinical1Receipt() !== null;
+        $defaultDurationHours = $this->eligibility->defaultDurationHours();
+        $conflictCandidates = $this->eligibility->conflictCandidatesForReservation($reservation, $defaultDurationHours);
 
         $candidates = Vehicle::query()
             ->whereNull('archived_at')
@@ -89,17 +93,27 @@ class DispatchSuitabilityService
             ])
             ->orderBy('id')
             ->get()
-            ->flatMap(function (Vehicle $vehicle) use ($drivers, $reservation): Collection {
-                return $drivers->map(function (Driver $driver) use ($reservation, $vehicle): array {
+            ->flatMap(function (Vehicle $vehicle) use ($drivers, $reservation, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): Collection {
+                return $drivers->map(function (Driver $driver) use ($reservation, $vehicle, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): array {
                     $candidate = $this->evaluate($reservation, $vehicle, $driver);
+                    $eligibility = $this->eligibility->assessForDispatch(
+                        $reservation,
+                        $vehicle,
+                        $driver,
+                        $requireAssignedPair,
+                        conflictCandidates: $conflictCandidates,
+                        defaultDurationHours: $defaultDurationHours,
+                    );
 
                     return [
                         ...$candidate,
                         'driver_id' => $driver->id,
                         'driver_name' => trim("{$driver->first_name} {$driver->last_name}"),
                         'driver_status' => $driver->status,
+                        'eligibility' => $eligibility->toArray(),
                         'pair_selectable' => $driver->status === 'Available'
-                            && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true),
+                            && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true)
+                            && $eligibility->isEligible(),
                         'selected' => (int) $reservation->vehicle_id === (int) $vehicle->id
                             && (int) $reservation->driver_id === (int) $driver->id,
                     ];
@@ -119,6 +133,9 @@ class DispatchSuitabilityService
             'priority' => $reservation->priority_label,
             'planned_distance_km' => $this->plannedDistance($reservation),
             'candidates' => $candidates->all(),
+            'no_eligible_pair_message' => $candidates->contains(fn (array $candidate): bool => $candidate['pair_selectable'])
+                ? null
+                : 'No vehicle and driver pair currently meets the mandatory dispatch requirements. Review the reasons listed for each pair, update the driver, vehicle or conflicting reservation records, then refresh this list.',
             'ordering' => [
                 'Suitable',
                 'Suitable with Advisory',

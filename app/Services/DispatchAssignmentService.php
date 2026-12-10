@@ -76,6 +76,44 @@ class DispatchAssignmentService
             );
         }
 
+        // Mandatory reservation-time rules (license through the trip, qualification, schedule conflicts)
+        // also hold for dispatch decisions. Dispatch keeps its existing freedom to pair any eligible driver.
+        $this->eligibility->validateForDispatch($reservation, $vehicle, $driver, requireAssignedPair: false);
+
         return compact('vehicle', 'driver');
+    }
+
+    /**
+     * Revalidate the reservation's current pair from fresh, locked records before a
+     * dispatch lifecycle step (driver acceptance or trip start). Call after locking the reservation.
+     */
+    public function revalidateAssignedPair(Reservation $reservation): void
+    {
+        ReservationMapping::assertOperationsEnabled($reservation);
+
+        if (! $reservation->vehicle_id || ! $reservation->driver_id) {
+            throw new RuntimeException('A vehicle and driver must both be assigned before dispatch.');
+        }
+
+        $vehicle = Vehicle::query()->lockForUpdate()->find($reservation->vehicle_id);
+        $driver = Driver::query()
+            ->with(['qualifications', 'licenseCodes'])
+            ->lockForUpdate()
+            ->find($reservation->driver_id);
+
+        if (! $vehicle) {
+            throw new RuntimeException('The assigned vehicle was not found.');
+        }
+
+        if (! $driver) {
+            throw new RuntimeException('The assigned driver was not found.');
+        }
+
+        $this->eligibility->validateForDispatch(
+            $reservation,
+            $vehicle,
+            $driver,
+            requireAssignedPair: $reservation->clinical1Receipt() !== null,
+        );
     }
 }
