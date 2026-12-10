@@ -254,10 +254,9 @@
                       <h3>Fleet Activity</h3>
                       <p class="card-subtitle">Trip volume for the current week</p>
                     </div>
-                    <button type="button" class="btn-filter">
-                      This Week
-                      <i class="ph ph-caret-down" aria-hidden="true"></i>
-                    </button>
+                    <span class="dashboard-chart-period" title="Monday to Sunday of the current week. Use Fleet analytics below for other periods.">
+                      This week
+                    </span>
                   </div>
                   @php
                       $hasWeeklyActivity = $weeklyActivity->contains(fn ($activity) => $activity['total'] > 0);
@@ -405,6 +404,64 @@
                 </div>
                 @endif
               </div>
+            </section>
+
+            <!-- Fleet analytics (Phase 6): role-scoped, period-filtered, loaded from dashboard.analytics -->
+            <section
+                class="dashboard-section dash-an"
+                id="dashboardAnalytics"
+                data-endpoint="{{ route('dashboard.analytics') }}"
+                data-state="idle"
+                aria-busy="false"
+                aria-labelledby="dashboardAnalyticsTitle"
+            >
+              <div class="dashboard-section-header dash-an-header">
+                <div>
+                  <h2 id="dashboardAnalyticsTitle" class="dashboard-section-title">
+                    Fleet analytics
+                  </h2>
+                  <p class="dashboard-section-desc">
+                    Current status and recorded activity for the records you are allowed to see.
+                    Period figures use Asia/Manila calendar dates, start and end dates included.
+                  </p>
+                </div>
+                <form class="dash-an-controls" id="dashboardAnalyticsForm" onsubmit="return false;">
+                  <label class="dash-an-control">
+                    <span>Period</span>
+                    <select id="dashboardAnalyticsPeriod" name="preset" class="form-select form-select-sm">
+                      <option value="7d">Last 7 days</option>
+                      <option value="30d" selected>Last 30 days</option>
+                      <option value="90d">Last 90 days</option>
+                      <option value="month">Current month</option>
+                      <option value="custom">Custom range</option>
+                    </select>
+                  </label>
+                  <div class="dash-an-custom" id="dashboardAnalyticsCustom" hidden>
+                    <label class="dash-an-control">
+                      <span>Start date</span>
+                      <input type="date" id="dashboardAnalyticsStart" name="start_date" class="form-control form-control-sm" max="{{ now()->toDateString() }}">
+                    </label>
+                    <label class="dash-an-control">
+                      <span>End date</span>
+                      <input type="date" id="dashboardAnalyticsEnd" name="end_date" class="form-control form-control-sm" max="{{ now()->toDateString() }}">
+                    </label>
+                    <button type="button" class="btn btn-sm btn-primary" id="dashboardAnalyticsApply">Apply</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="dash-an-meta">
+                <span id="dashboardAnalyticsPeriodLabel"></span>
+                <span id="dashboardAnalyticsUpdated"></span>
+                <span id="dashboardAnalyticsStatus" class="dash-an-status" role="status" aria-live="polite"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="dashboardAnalyticsRetry" hidden>Retry</button>
+              </div>
+              <noscript><p class="dash-an-empty">Fleet analytics need JavaScript to load.</p></noscript>
+
+              <div class="card dash-an-section" id="dashboardAnalyticsCurrent" data-section="A" hidden></div>
+              <div class="card dash-an-section" id="dashboardAnalyticsTrends" data-section="B" hidden></div>
+              <div class="card dash-an-section" id="dashboardAnalyticsMaintenance" data-section="C" hidden></div>
+              <div class="card dash-an-section" id="dashboardAnalyticsFuel" data-section="D" hidden></div>
             </section>
 
             <!-- Safety and compliance overview -->
@@ -816,6 +873,7 @@
     <script src="{{ asset('assets/js/core/pending-action.js') }}"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="{{ asset('assets/js/dashboard/dashboard.js') }}"></script>
+    <script src="{{ asset('assets/js/dashboard/dashboard-analytics.js') }}"></script>
 
     @endpush
     

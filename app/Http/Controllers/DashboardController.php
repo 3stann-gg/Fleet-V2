@@ -10,10 +10,15 @@ use App\Models\Maintenance;
 use App\Models\Reservation;
 use App\Models\SanitationLog;
 use App\Models\Vehicle;
+use App\Services\DashboardAnalyticsService;
 use App\Services\VehicleOperationalHealthService;
 use App\Support\Log1ReservationIdentity;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class DashboardController extends Controller
 {
@@ -97,7 +102,7 @@ class DashboardController extends Controller
             $user,
             $department
         ) {
-            $query = Vehicle::query();
+            $query = Vehicle::query()->whereNull('archived_at');
 
             /*
             |--------------------------------------------------------------------------
@@ -415,6 +420,7 @@ class DashboardController extends Controller
         ) {
             $driversOnDuty =
                 Driver::query()
+                    ->whereNull('archived_at')
                     ->where(
                         'status',
                         'On Duty'
@@ -453,6 +459,7 @@ class DashboardController extends Controller
             if ($department) {
                 $driversOnDuty =
                     Driver::query()
+                        ->whereNull('archived_at')
                         ->where(
                             'status',
                             'On Duty'
@@ -523,7 +530,7 @@ class DashboardController extends Controller
                         }
                     )
                 )
-                : 0;
+                : null;
 
         /*
         |--------------------------------------------------------------------------
@@ -1045,7 +1052,7 @@ class DashboardController extends Controller
 
             'drivers_on_duty' => $data['driversOnDuty'] ?? 0,
 
-            'average_fuel_level' => $data['averageFuelLevel'] ?? 0,
+            'average_fuel_level' => $data['averageFuelLevel'] ?? null,
 
             'dispatch_queue' => $dispatchQueue,
 
@@ -1073,5 +1080,59 @@ class DashboardController extends Controller
         }
 
         return response()->json($responseData);
+    }
+
+    /**
+     * Role-scoped dashboard analytics for one period.
+     *
+     * The period is a preset (last 7, 30 or 90 days, or the current month) or a custom inclusive
+     * range of Manila calendar dates, ending no later than today and spanning at most
+     * DashboardAnalyticsService::MAX_RANGE_DAYS days. Sections the user may not see are omitted,
+     * never zero-filled.
+     */
+    public function analytics(Request $request, DashboardAnalyticsService $analytics): JsonResponse
+    {
+        $user = $request->user();
+
+        abort_unless($user?->canViewModule('dashboard'), 403);
+
+        $timezone = (string) config('app.timezone');
+        $today = CarbonImmutable::now($timezone)->toDateString();
+        $validator = Validator::make($request->query(), [
+            'preset' => ['nullable', 'string', Rule::in(DashboardAnalyticsService::PRESETS)],
+            'start_date' => ['exclude_unless:preset,custom', 'required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:'.$today],
+            'end_date' => ['exclude_unless:preset,custom', 'required', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before_or_equal:'.$today],
+        ], [
+            'end_date.after_or_equal' => 'The end date must be on or after the start date.',
+            'start_date.before_or_equal' => 'The start date cannot be in the future.',
+            'end_date.before_or_equal' => 'The end date cannot be in the future.',
+        ]);
+        $validator->after(function ($validator) use ($timezone): void {
+            $data = $validator->getData();
+
+            if (($data['preset'] ?? null) !== 'custom' || $validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $start = CarbonImmutable::createFromFormat('!Y-m-d', (string) $data['start_date'], $timezone);
+            $end = CarbonImmutable::createFromFormat('!Y-m-d', (string) $data['end_date'], $timezone);
+
+            if ((int) round($start->diffInDays($end)) + 1 > DashboardAnalyticsService::MAX_RANGE_DAYS) {
+                $validator->errors()->add('end_date', 'The date range cannot exceed '.DashboardAnalyticsService::MAX_RANGE_DAYS.' days.');
+            }
+        });
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $period = $analytics->period($validator->validated());
+
+        return response()
+            ->json($analytics->build($user, $period))
+            ->header('Cache-Control', 'no-store, private');
     }
 }

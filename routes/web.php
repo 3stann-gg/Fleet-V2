@@ -147,6 +147,11 @@ Route::middleware([
             [DashboardController::class, 'data']
         )->name('dashboard.data');
 
+        Route::get(
+            '/dashboard/analytics',
+            [DashboardController::class, 'analytics']
+        )->middleware('throttle:60,1')->name('dashboard.analytics');
+
     });
 
     /*
