@@ -55,6 +55,25 @@
   let pendingExport = null;
   let confirmedUntil = 0;
   let pendingPdfPassword = null;
+  let requestInFlight = false;
+
+  function hasActiveConfirmation() {
+    return Date.now() < confirmedUntil;
+  }
+
+  function exportErrorMessage(error) {
+    if (error.status === 403) {
+      return "You are not authorized to export this report.";
+    }
+    if (error.status === 429) {
+      return "Too many failed password attempts. Please wait before trying again.";
+    }
+    if (!error.status) {
+      return "Unable to reach the server. Check your connection and try again.";
+    }
+
+    return error.message || "Unable to authorize this export.";
+  }
 
   window.consumeSecurePdfEncryption = function () {
     const password = pendingPdfPassword;
@@ -96,7 +115,7 @@
     pendingExport = null;
   }
 
-  function openModal(button, exportDefinition) {
+  function openModal(button, exportDefinition, notice = "") {
     pendingButton = button;
     pendingExport = exportDefinition;
     clearPasswords();
@@ -104,6 +123,16 @@
     protectedInput.checked = false;
     passwordFields.hidden = true;
     formatInput.value = exportDefinition.format.toUpperCase();
+    if (currentPasswordInput) {
+      const recentlyConfirmed = hasActiveConfirmation();
+      currentPasswordInput.required = !recentlyConfirmed;
+      currentPasswordInput.placeholder = recentlyConfirmed
+        ? "Confirmed recently. Leave blank to continue."
+        : "";
+    }
+    if (notice && formError) {
+      formError.textContent = notice;
+    }
     if (protectionHint) {
       protectionHint.textContent =
         exportDefinition.format === "pdf"
@@ -279,11 +308,15 @@
       event.preventDefault();
       event.stopImmediatePropagation();
 
-      if (Date.now() >= confirmedUntil) {
+      if (requestInFlight) return;
+
+      // PDF always shows the dialog so the optional file password is offered every time.
+      if (!hasActiveConfirmation() || exportDefinition.format === "pdf") {
         openModal(button, exportDefinition);
         return;
       }
 
+      requestInFlight = true;
       try {
         if (exportDefinition.context === "reports" && exportDefinition.format === "csv") {
           await requestCsvDownload(exportDefinition);
@@ -295,17 +328,18 @@
       } catch (error) {
         confirmedUntil = 0;
 
-        if (error.status === 422) {
-          openModal(button, exportDefinition);
+        if (error.status === 422 && error.validationErrors?.current_password) {
+          openModal(
+            button,
+            exportDefinition,
+            "Your export confirmation expired. Confirm your password again.",
+          );
           return;
         }
 
-        showMessage(
-          error.status === 403
-            ? "You are not authorized to export this report."
-            : "Unable to authorize this export.",
-          "error",
-        );
+        showMessage(exportErrorMessage(error), "error");
+      } finally {
+        requestInFlight = false;
       }
     },
     true,
@@ -321,10 +355,11 @@
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
 
-    if (!pendingButton || !pendingExport || submitButton.disabled) return;
+    if (!pendingButton || !pendingExport || submitButton.disabled || requestInFlight) return;
 
     clearErrors();
     submitButton.disabled = true;
+    requestInFlight = true;
 
     try {
       const passwordData = {
@@ -361,7 +396,7 @@
       const otherMessage =
         error.validationErrors?.export_password?.[0] ||
         error.validationErrors?.protected_file?.[0] ||
-        error.message;
+        exportErrorMessage(error);
 
       if (currentPasswordError) {
         currentPasswordError.textContent = passwordMessage || "";
@@ -373,6 +408,7 @@
       currentPasswordInput?.focus();
     } finally {
       submitButton.disabled = false;
+      requestInFlight = false;
     }
   });
 

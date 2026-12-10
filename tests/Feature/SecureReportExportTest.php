@@ -223,7 +223,10 @@ it('logs successful authorization without account or export passwords', function
     $audit = AuditLog::query()->latest('id')->firstOrFail();
     $encoded = json_encode($audit->toArray());
 
-    expect($audit->action)->toBe('Exported')
+    // Authorization is recorded as such: the PDF is built in the browser, so the server cannot claim it was exported.
+    expect($audit->action)->toBe('Export Authorized')
+        ->and($audit->new_values['stage'])->toBe('authorized')
+        ->and($audit->new_values['generated_by'])->toBe('browser')
         ->and($audit->new_values['format'])->toBe('pdf')
         ->and($audit->new_values['report_type'])->toBe('overview')
         ->and($audit->new_values['filters']['department'])->toBe('Emergency')
