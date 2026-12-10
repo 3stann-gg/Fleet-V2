@@ -5,13 +5,15 @@ namespace App\Services;
 use App\Models\Driver;
 use App\Models\FleetSetting;
 use App\Models\Maintenance;
+use App\Models\User;
 use App\Models\Vehicle;
 use Carbon\Carbon;
 
 class FleetNotificationCheckService
 {
     public function __construct(
-        private MaintenanceScheduleResolver $maintenanceScheduleResolver
+        private MaintenanceScheduleResolver $maintenanceScheduleResolver,
+        private MaintenancePlanNotificationService $maintenancePlanNotifications,
     ) {}
 
     /*
@@ -59,9 +61,9 @@ class FleetNotificationCheckService
     | Run Notification Checks
     |--------------------------------------------------------------------------
     */
-    public function check(): void
+    public function check(?User $recipient = null): void
     {
-        $user = auth()->user();
+        $user = $recipient ?? auth()->user();
 
         if (! $user) {
             return;
@@ -83,7 +85,8 @@ class FleetNotificationCheckService
             $this->checkDriverLicenses(
                 $settings[
                     'licenseWarnDays'
-                ]
+                ],
+                $user
             );
         }
 
@@ -97,12 +100,25 @@ class FleetNotificationCheckService
                 'maintenance'
             )
         ) {
-            $this->checkMaintenanceSchedules(
-                $settings[
-                    'maintenanceWarnDays'
-                ]
-            );
+            $this->checkMaintenance($user);
         }
+    }
+
+    /**
+     * Maintenance reminders for one explicit recipient. Used by the page check and by the
+     * scheduled fleet:maintenance-reminders command, so both share the same event keys and
+     * deduplication. Returns without creating anything for users without maintenance access.
+     */
+    public function checkMaintenance(User $user): void
+    {
+        if (! $user->canViewModule('maintenance')) {
+            return;
+        }
+
+        $warningDays = $this->settings()['maintenanceWarnDays'];
+
+        $this->checkMaintenanceSchedules($warningDays, $user);
+        $this->maintenancePlanNotifications->notify($user, $warningDays);
     }
 
     /*
@@ -111,10 +127,9 @@ class FleetNotificationCheckService
     |--------------------------------------------------------------------------
     */
     private function checkDriverLicenses(
-        int $warningDays
+        int $warningDays,
+        ?User $user
     ): void {
-        $user =
-            auth()->user();
 
         if (! $user) {
             return;
@@ -263,7 +278,8 @@ class FleetNotificationCheckService
                 $message,
                 $eventKey,
                 true,
-                route('driver')
+                route('driver'),
+                $user
             );
         }
     }
@@ -274,10 +290,9 @@ class FleetNotificationCheckService
     |--------------------------------------------------------------------------
     */
     private function checkMaintenanceSchedules(
-        int $warningDays
+        int $warningDays,
+        ?User $user
     ): void {
-        $user =
-            auth()->user();
 
         if (! $user) {
             return;
@@ -322,7 +337,8 @@ class FleetNotificationCheckService
             $this->createMaintenanceScheduleNotification(
                 $maintenance,
                 $maintenance->vehicle,
-                $warningDays
+                $warningDays,
+                $user
             );
         }
 
@@ -352,6 +368,7 @@ class FleetNotificationCheckService
                 $maintenance,
                 $vehicle,
                 $warningDays,
+                $user,
                 true
             );
         }
@@ -361,6 +378,7 @@ class FleetNotificationCheckService
         Maintenance $maintenance,
         ?Vehicle $vehicle,
         int $warningDays,
+        User $user,
         bool $isFutureService = false
     ): void {
         if (! $maintenance->next_schedule) {
@@ -431,7 +449,8 @@ class FleetNotificationCheckService
             $message,
             $eventKey,
             true,
-            route('maintenance')
+            route('maintenance'),
+            $user
         );
     }
 }

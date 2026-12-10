@@ -17,6 +17,15 @@
                 </p>
               </div>
 
+              <button
+                  type="button"
+                  id="maintenancePlanningBtn"
+                  class="btn-outline"
+              >
+                  <i class="ph ph-calendar-check" aria-hidden="true"></i>
+                  Maintenance Planning
+              </button>
+
               @if($maintenancePermissions['canCreate'] ?? false)
                   <button
                       type="button"
@@ -353,6 +362,8 @@
 
     @include('components.maintenance.view-maintenance-modal')
 
+    @include('components.maintenance.maintenance-planning-modal')
+
     @if($maintenancePermissions['canUpdate'] ?? false)
         @include('components.maintenance.edit-maintenance-modal')
     @endif
@@ -398,6 +409,7 @@
     <script src="{{ asset('assets/js/maintenance/maintenance-bulk.js') }}"></script>
     <script src="{{ asset('assets/js/maintenance/maintenance-export.js') }}"></script>
     <script src="{{ asset('assets/js/maintenance/maintenance-print.js') }}"></script>
+    <script src="{{ asset('assets/js/maintenance/maintenance-planning.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
 
     @endpush

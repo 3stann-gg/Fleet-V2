@@ -874,6 +874,8 @@ async function saveMaintenance(form) {
     const selectedProvider = technicianSelect?.selectedOptions?.[0];
     const values = {
         vehicle_id: document.getElementById("maintenanceVehicle")?.value || "",
+        vehicle_maintenance_plan_id:
+            document.getElementById("maintenancePlanLink")?.value || null,
         request_type:
             document.getElementById("maintenanceRequestType")?.value ||
             "Normal",

@@ -64,6 +64,17 @@
             </select>
           </div>
 
+          <!-- Maintenance Plan Link -->
+          <div class="form-group">
+            <label for="maintenancePlanLink">
+              Maintenance Plan
+            </label>
+
+            <select id="maintenancePlanLink">
+              <option value="">Not linked to a plan</option>
+            </select>
+          </div>
+
           <!-- Request Type -->
           <div class="form-group">
             <label for="maintenanceRequestType">

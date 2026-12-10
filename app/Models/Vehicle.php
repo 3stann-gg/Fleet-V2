@@ -45,6 +45,13 @@ class Vehicle extends Model
         'second_hand' => 'Second-hand',
     ];
 
+    /** Availability of a second-hand vehicle's previous maintenance history, as recorded at intake. */
+    public const MAINTENANCE_HISTORY_STATUSES = [
+        'verified' => 'Verified service records',
+        'partial' => 'Partial or unverified records',
+        'unavailable' => 'No previous history available',
+    ];
+
     public const MOTORCYCLE_POWERTRAIN_TYPES = [
         'gasoline',
         'electric',
@@ -142,6 +149,11 @@ class Vehicle extends Model
         'model',
         'purchase_date',
         'acquisition_date',
+        'acquisition_odometer',
+        'maintenance_history_status',
+        'last_verified_service_date',
+        'last_verified_service_odometer',
+        'known_maintenance_issues',
         'insurance_expiry',
         'capacity',
         'fuel_type',
@@ -173,6 +185,9 @@ class Vehicle extends Model
     protected $casts = [
         'purchase_date' => 'date',
         'acquisition_date' => 'date:Y-m-d',
+        'acquisition_odometer' => 'decimal:2',
+        'last_verified_service_date' => 'date:Y-m-d',
+        'last_verified_service_odometer' => 'decimal:2',
         'insurance_expiry' => 'date',
         'tank_capacity' => 'decimal:2',
         'current_fuel' => 'decimal:2',
@@ -519,6 +534,18 @@ class Vehicle extends Model
             ['plug_in_hybrid', 'electric'],
             true
         );
+    }
+
+    public function maintenancePlans(): HasMany
+    {
+        return $this->hasMany(VehicleMaintenancePlan::class);
+    }
+
+    public function activeMaintenancePlans(): HasMany
+    {
+        return $this->hasMany(VehicleMaintenancePlan::class)
+            ->where('status', VehicleMaintenancePlan::STATUS_ACTIVE)
+            ->orderBy('id');
     }
 
     public function lastCompletedMaintenance(): HasOne

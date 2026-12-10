@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
+use App\Models\VehicleMaintenancePlan;
 use App\Services\Clinical1\VehicleRequirements;
 use Illuminate\Support\Collection;
 
@@ -21,6 +22,7 @@ class DispatchSuitabilityService
         private VehicleOperationalHealthService $operationalHealth,
         private DriverLicenseCompatibilityService $driverLicenseCompatibility,
         private ReservationAssignmentEligibilityService $eligibility,
+        private MaintenancePlanDueCalculator $maintenancePlanDueCalculator,
     ) {}
 
     /** @return array<string, mixed> */
@@ -205,8 +207,9 @@ class DispatchSuitabilityService
         $maintenance = $this->maintenanceCheck($operationalHealth['maintenance']);
         $battery = $this->batteryCheck($operationalHealth['battery_health']);
         $checklists = $this->checklistAndSanitationCheck($vehicle);
+        $maintenancePlan = $this->maintenancePlanCheck($vehicle);
 
-        foreach ([$registration, $insurance, $maintenance, $battery, $checklists] as $check) {
+        foreach ([$registration, $insurance, $maintenance, $maintenancePlan, $battery, $checklists] as $check) {
             $this->collectCheck($check, $reasons, $warnings, $blockingConcerns, $informationGaps);
         }
 
@@ -246,6 +249,7 @@ class DispatchSuitabilityService
             'registration' => $registration,
             'insurance' => $insurance,
             'maintenance' => $maintenance,
+            'maintenance_plan' => $maintenancePlan,
             'battery_health' => $battery,
             'checklists_and_sanitation' => $checklists,
             'operational_health' => $operationalHealth,
@@ -404,6 +408,40 @@ class DispatchSuitabilityService
         };
 
         return $check + $advisory;
+    }
+
+    /**
+     * Configured preventive plans (calendar and mileage) are advisory only: an upcoming, due or
+     * overdue plan threshold is a warning and never blocks dispatch on its own. The existing
+     * date-based maintenanceCheck() policy is unchanged. Vehicles without a plan are neutral.
+     *
+     * @return array<string, mixed>
+     */
+    private function maintenancePlanCheck(Vehicle $vehicle): array
+    {
+        $evaluations = VehicleMaintenancePlan::query()
+            ->where('vehicle_id', $vehicle->getKey())
+            ->where('status', VehicleMaintenancePlan::STATUS_ACTIVE)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (VehicleMaintenancePlan $plan): array => $this->maintenancePlanDueCalculator->evaluate($plan, $vehicle))
+            ->values()
+            ->all();
+
+        if ($evaluations === []) {
+            return $this->check('neutral', 'Not Configured', 'No preventive maintenance plan is configured.') + ['state' => 'not_configured', 'plans' => []];
+        }
+
+        $state = $this->maintenancePlanDueCalculator->combinedState(array_map(fn (array $evaluation): array => ['state' => $evaluation['state']], $evaluations));
+        $label = MaintenancePlanDueCalculator::STATE_LABELS[$state];
+
+        $check = match ($state) {
+            'overdue', 'due', 'upcoming' => $this->check('warning', $label, "Preventive maintenance plan is {$label} (advisory; dispatch is not blocked by plan thresholds)."),
+            'unconfirmed' => $this->check('gap', $label, 'Preventive maintenance plan status is unconfirmed because odometer or service anchor information is missing.'),
+            default => $this->check('suitable', $label, 'Preventive maintenance plan is not yet due.'),
+        };
+
+        return $check + ['state' => $state, 'plans' => $evaluations];
     }
 
     /** @param array<string, mixed> $advisory */

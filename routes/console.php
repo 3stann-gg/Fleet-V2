@@ -14,3 +14,9 @@ Schedule::command('log2:supplier-pickups:poll')
     ->timezone('UTC')
     ->when(SupplierPickupPoller::due(...))
     ->onOneServer();
+
+Schedule::command('fleet:maintenance-reminders')
+    ->dailyAt((string) config('fleet_health.maintenance.reminder_time', '06:00'))
+    ->timezone((string) config('app.timezone'))
+    ->withoutOverlapping()
+    ->onOneServer();

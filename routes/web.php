@@ -32,6 +32,7 @@ use App\Http\Controllers\TripLogController;
 use App\Http\Controllers\UserAccountController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleMaintenancePlanController;
 use App\Http\Controllers\VehicleTrackingController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -646,6 +647,13 @@ Route::middleware([
             '/maintenance',
             [MaintenanceController::class, 'index']
         )->name('maintenance');
+
+        Route::get('/maintenance/planning/vehicles', [VehicleMaintenancePlanController::class, 'index'])->name('maintenance.planning.index');
+        Route::get('/maintenance/planning/vehicles/{vehicle}', [VehicleMaintenancePlanController::class, 'show'])->name('maintenance.planning.show');
+        Route::post('/maintenance/planning/vehicles/{vehicle}/plans', [VehicleMaintenancePlanController::class, 'store'])->name('maintenance.planning.store');
+        Route::put('/maintenance/planning/vehicles/{vehicle}/intake', [VehicleMaintenancePlanController::class, 'intake'])->name('maintenance.planning.intake');
+        Route::put('/maintenance/planning/plans/{plan}', [VehicleMaintenancePlanController::class, 'update'])->name('maintenance.planning.update');
+        Route::post('/maintenance/planning/plans/{plan}/retire', [VehicleMaintenancePlanController::class, 'retire'])->name('maintenance.planning.retire');
 
         Route::get(
             '/maintenance/available-vehicles',
