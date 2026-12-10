@@ -57,7 +57,7 @@ class DispatchRecommendationService
         'vehicle_type' => [
             'label' => 'Vehicle type for request',
             'max_points' => 5,
-            'source' => 'Request type matched against the vehicle type.',
+            'source' => 'Recorded vehicle type against the request category. Emergency and patient requests: Ambulance 5, other types 3 (emergency 2). Requests that carry no patient, including medical supply delivery: Ambulance 3, other types 5. Required capabilities are enforced separately before scoring.',
         ],
         'maintenance' => [
             'label' => 'Maintenance outlook',
@@ -487,33 +487,79 @@ class DispatchRecommendationService
     }
 
     /**
+     * Soft vehicle-class preference worth 5 points. It never replaces the mandatory gate:
+     * required capabilities, license class and readiness are enforced by DispatchSuitabilityService
+     * before a pair is scored, so every candidate reaching this method is already capable.
+     *
+     * Request categories come from the Reservation model's own helpers:
+     * - emergency: Reservation::isEmergencyRequestType()
+     * - patient: derived capability "patient_transport", or a request type that requires a patient
+     *   name and is not a laboratory specimen request
+     * - non-patient: everything else, including medical supply delivery, supplier pickup,
+     *   laboratory specimens, equipment, staff and administrative trips
+     *
+     * Vehicle classes are Vehicle::TYPE_OPTIONS. Ambulance is the patient-care class: it is the
+     * only type that requires a professional license (DriverLicenseCompatibilityService).
+     *
+     * | Category    | Ambulance | Other recorded type | Unrecorded type |
+     * |-------------|-----------|---------------------|-----------------|
+     * | emergency   | 5         | 2                   | unavailable (0) |
+     * | patient     | 5         | 3                   | unavailable (0) |
+     * | non-patient | 3         | 5                   | unavailable (0) |
+     *
+     * The non-patient row keeps ambulances available for patient and emergency requests. It does
+     * not rank Service Vehicle, SUV or Motorcycle against each other, because the repository holds
+     * no rule that prefers one of them for a request type.
+     *
      * @param  array<string, mixed>  $candidate
      * @return array{status: string, points: int, detail: string}
      */
     private function vehicleTypeFactor(Reservation $reservation, array $candidate): array
     {
-        $requestType = strtolower(trim((string) $reservation->request_type));
-        $vehicleType = strtolower(trim((string) $candidate['vehicle_type']));
-        $matches = fn (array $types): bool => collect($types)->contains(fn (string $type): bool => str_contains($vehicleType, $type));
+        $vehicleType = collect(Vehicle::TYPE_OPTIONS)
+            ->first(fn (string $type): bool => strcasecmp($type, trim((string) $candidate['vehicle_type'])) === 0);
 
-        // Supply requests are checked before patient requests so "medical supply" is treated as supply.
-        [$points, $detail] = match (true) {
-            str_contains($requestType, 'emergency') => $matches(['ambulance'])
+        if ($vehicleType === null) {
+            return $this->unavailable('Vehicle type is not one of the recorded fleet vehicle types.');
+        }
+
+        $isAmbulance = $vehicleType === 'Ambulance';
+
+        [$points, $detail] = match ($this->transportCategory($reservation)) {
+            'emergency' => $isAmbulance
                 ? [5, 'Ambulance suits an emergency request.']
-                : [2, 'Not an ambulance for an emergency request.'],
-            str_contains($requestType, 'supply') => $matches(['van', 'truck', 'delivery'])
-                ? [5, 'Vehicle type suits supply transport.']
-                : [3, 'Vehicle type can be considered for supply transport.'],
-            str_contains($requestType, 'patient') || str_contains($requestType, 'medical') || str_contains($requestType, 'laboratory') => $matches(['ambulance', 'patient', 'van'])
-                ? [5, 'Vehicle type suits patient-related transport.']
-                : [3, 'Vehicle type can be considered for this transport type.'],
-            str_contains($requestType, 'staff') => $matches(['van', 'suv', 'car'])
-                ? [5, 'Vehicle type suits staff transport.']
-                : [3, 'Vehicle type can be considered for staff transport.'],
-            default => [3, 'General request type; no specific vehicle-type preference.'],
+                : [2, "{$vehicleType} is eligible but is not an ambulance for an emergency request."],
+            'patient' => $isAmbulance
+                ? [5, 'Ambulance suits patient transport.']
+                : [3, "{$vehicleType} is eligible for patient transport; an ambulance is the preferred class."],
+            default => $isAmbulance
+                ? [3, 'Ambulance is eligible, but this request does not carry a patient; other classes keep ambulances available.']
+                : [5, "{$vehicleType} suits a request that does not carry a patient."],
         };
 
         return ['status' => 'scored', 'points' => $points, 'detail' => $detail];
+    }
+
+    /** @return 'emergency'|'patient'|'non_patient' */
+    private function transportCategory(Reservation $reservation): string
+    {
+        $requestType = $reservation->request_type;
+
+        if (Reservation::isEmergencyRequestType($requestType)) {
+            return 'emergency';
+        }
+
+        $derivedCapabilities = $reservation->derivedCapabilities();
+
+        if (in_array('patient_transport', $derivedCapabilities, true)) {
+            return 'patient';
+        }
+
+        if (Reservation::requiresPatientName($requestType) && ! in_array('laboratory_specimen_transport', $derivedCapabilities, true)) {
+            return 'patient';
+        }
+
+        return 'non_patient';
     }
 
     /**

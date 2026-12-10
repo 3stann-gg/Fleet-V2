@@ -186,6 +186,30 @@ it('hides the recommendation panel and script while disabled', function () {
         ->assertDontSee('id="dispatchAiGemini"', false);
 });
 
+it('renders manual reassignment review without recommendation or Gemini markup', function (bool $enabled) {
+    if ($enabled) {
+        p2aEnable();
+    }
+
+    $this->actingAs(p2aUser())->get(route('dispatch'))
+        ->assertOk()
+        ->assertSee('id="reassignmentReviewModal"', false)
+        ->assertSee('id="reviewNewDriver"', false)
+        ->assertSee('id="reviewReason"', false)
+        ->assertSee('id="btnApproveReassignment"', false)
+        ->assertSee('id="btnRejectReassignment"', false)
+        ->assertSee('id="reviewPairsLoading"', false)
+        ->assertSee('dispatch-reassignment-review.js')
+        ->assertDontSee('Gemini')
+        ->assertDontSee('id="reviewAiRecommendation"', false)
+        ->assertDontSee('applyReviewAiRecommendation')
+        ->assertDontSee('AI Vehicle &amp; Driver Recommendation', false);
+
+    expect(Route::has('dispatch.reassignments.recommendation'))->toBeFalse()
+        ->and(Route::has('dispatch.reassignments.approve'))->toBeTrue()
+        ->and(Route::has('dispatch.reassignments.available-pairs'))->toBeTrue();
+})->with(['disabled' => false, 'enabled' => true]);
+
 it('shows the rule-based panel to a dispatcher when enabled', function () {
     p2aEnable();
 
@@ -628,6 +652,82 @@ it('returns at most ten ranked candidates', function () {
         ->and($data['candidates'])->toHaveCount(10)
         ->and(collect($data['candidates'])->pluck('rank')->all())->toBe(range(1, 10));
 });
+
+/** @return array{status: string, points: int, detail: string} */
+function p2aVehicleTypeFactor(?string $requestType, ?string $vehicleType): array
+{
+    $method = new ReflectionMethod(DispatchRecommendationService::class, 'vehicleTypeFactor');
+
+    return $method->invoke(
+        app(DispatchRecommendationService::class),
+        new Reservation(['request_type' => $requestType]),
+        ['vehicle_type' => $vehicleType],
+    );
+}
+
+it('scores vehicle type against the recorded request category', function (?string $requestType, string $vehicleType, int $points) {
+    $factor = p2aVehicleTypeFactor($requestType, $vehicleType);
+
+    expect($factor['status'])->toBe('scored')
+        ->and($factor['points'])->toBe($points)
+        ->and($factor['points'])->toBeLessThanOrEqual(5);
+})->with([
+    'emergency response, ambulance' => ['emergency_response', 'Ambulance', 5],
+    'emergency response, SUV' => ['emergency_response', 'SUV', 2],
+    'legacy emergency transfer, ambulance' => ['Emergency Transfer', 'Ambulance', 5],
+    'emergency, lower-case ambulance' => ['emergency_response', 'ambulance', 5],
+    'patient transfer, ambulance' => ['patient_transfer', 'Ambulance', 5],
+    'patient transfer, service vehicle' => ['patient_transfer', 'Service Vehicle', 3],
+    'legacy patient transport, SUV' => ['Patient Transport', 'SUV', 3],
+    'legacy medical appointment, ambulance' => ['Medical Appointment', 'Ambulance', 5],
+    'medical supply delivery, ambulance' => ['medical_supply_delivery', 'Ambulance', 3],
+    'medical supply delivery, service vehicle' => ['medical_supply_delivery', 'Service Vehicle', 5],
+    'legacy supply delivery, motorcycle' => ['Supply Delivery', 'Motorcycle', 5],
+    'supplier pickup, service vehicle' => [Reservation::SUPPLIER_PICKUP, 'Service Vehicle', 5],
+    'laboratory specimen, ambulance' => ['laboratory_specimen_transport', 'Ambulance', 3],
+    'laboratory specimen, motorcycle' => ['laboratory_specimen_transport', 'Motorcycle', 5],
+    'legacy laboratory transport, service vehicle' => ['Laboratory Transport', 'Service Vehicle', 5],
+    'equipment transfer, SUV' => ['equipment_transfer', 'SUV', 5],
+    'staff transport, SUV' => ['staff_transport', 'SUV', 5],
+    'administrative trip, ambulance' => ['administrative_trip', 'Ambulance', 3],
+    'legacy administrative trip, service vehicle' => ['Administrative Trip', 'Service Vehicle', 5],
+    'no request type, service vehicle' => [null, 'Service Vehicle', 5],
+]);
+
+it('never classifies medical supply delivery as patient transport', function (string $requestType) {
+    foreach (Vehicle::TYPE_OPTIONS as $vehicleType) {
+        $factor = p2aVehicleTypeFactor($requestType, $vehicleType);
+
+        expect($factor['detail'])->not->toContain('patient transport')
+            ->and($factor['detail'])->not->toContain('emergency')
+            ->and($factor['points'])->toBe($vehicleType === 'Ambulance' ? 3 : 5);
+    }
+})->with(['medical_supply_delivery', 'Supply Delivery']);
+
+it('reports an unrecorded vehicle type as unavailable instead of guessing', function (?string $vehicleType) {
+    $factor = p2aVehicleTypeFactor('patient_transfer', $vehicleType);
+
+    expect($factor)->toBe([
+        'status' => 'unavailable',
+        'points' => 0,
+        'detail' => 'Vehicle type is not one of the recorded fleet vehicle types.',
+    ]);
+})->with(['Van', 'Truck', '', null]);
+
+it('applies the vehicle type mapping through the recommendation endpoint', function (string $requestType, int $points) {
+    p2aEnable();
+    $vehicle = p2aVehicle();
+    $driver = p2aDriver($vehicle);
+    $reservation = p2aReservation($vehicle, $driver, ['request_type' => $requestType]);
+
+    $factor = p2aFactor(p2aPair(p2aRecommend($reservation)['candidates'], $vehicle, $driver), 'vehicle_type');
+
+    expect($factor['status'])->toBe('scored')
+        ->and($factor['points'])->toBe($points);
+})->with([
+    'medical supply delivery' => ['medical_supply_delivery', 5],
+    'patient transfer' => ['patient_transfer', 3],
+]);
 
 it('does not reject or penalize drivers without recorded history', function () {
     p2aEnable();

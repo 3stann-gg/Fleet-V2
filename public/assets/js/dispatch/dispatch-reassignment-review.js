@@ -62,81 +62,10 @@
 
     /*
     |--------------------------------------------------------------------------
-    | AI Recommendation Elements
+    | Available Pairs Loading
     |--------------------------------------------------------------------------
     */
-    const reviewAiPanel = document.getElementById("reviewAiRecommendation");
-    const reviewAiLoading = document.getElementById("reviewAiLoading");
-    const reviewAiScoreBadge = document.getElementById("reviewAiScoreBadge");
-    const reviewAiVehicle = document.getElementById("reviewAiVehicle");
-    const reviewAiDriver = document.getElementById("reviewAiDriver");
-    const reviewAiDistance = document.getElementById("reviewAiDistance");
-    const reviewAiEta = document.getElementById("reviewAiEta");
-    const reviewAiTrafficDelay = document.getElementById(
-        "reviewAiTrafficDelay",
-    );
-
-    const reviewAiTraffic = document.getElementById("reviewAiTraffic");
-    const reviewAiGps = document.getElementById("reviewAiGps");
-    const reviewAiReasons = document.getElementById("reviewAiReasons");
-    const reviewAiMessage = document.getElementById("reviewAiMessage");
-
-    /*
-    |--------------------------------------------------------------------------
-    | AI Score Breakdown
-    |--------------------------------------------------------------------------
-    */
-    const toggleReviewAiScoreBreakdown = document.getElementById(
-        "toggleReviewAiScoreBreakdown",
-    );
-
-    const reviewAiScoreBreakdown = document.getElementById(
-        "reviewAiScoreBreakdown",
-    );
-
-    const reviewAiScoreBreakdownList = document.getElementById(
-        "reviewAiScoreBreakdownList",
-    );
-
-    const reviewAiBreakdownTotal = document.getElementById(
-        "reviewAiBreakdownTotal",
-    );
-
-    /*
-    |--------------------------------------------------------------------------
-    | Gemini AI
-    |--------------------------------------------------------------------------
-    */
-    const reviewAiGemini = document.getElementById("reviewAiGemini");
-
-    const reviewAiGeminiSummary = document.getElementById(
-        "reviewAiGeminiSummary",
-    );
-
-    const reviewAiGeminiFactorsSection = document.getElementById(
-        "reviewAiGeminiFactorsSection",
-    );
-
-    const reviewAiGeminiFactors = document.getElementById(
-        "reviewAiGeminiFactors",
-    );
-
-    const reviewAiGeminiLimitationsSection = document.getElementById(
-        "reviewAiGeminiLimitationsSection",
-    );
-
-    const reviewAiGeminiLimitations = document.getElementById(
-        "reviewAiGeminiLimitations",
-    );
-
-    /*
-    |--------------------------------------------------------------------------
-    | AI Action
-    |--------------------------------------------------------------------------
-    */
-    const applyReviewAiRecommendation = document.getElementById(
-        "applyReviewAiRecommendation",
-    );
+    const reviewPairsLoading = document.getElementById("reviewPairsLoading");
 
     /*
     |--------------------------------------------------------------------------
@@ -145,7 +74,6 @@
     */
     let currentReassignment = null;
     let currentDispatch = null;
-    let currentRecommendation = null;
 
     /*
     |--------------------------------------------------------------------------
@@ -348,7 +276,6 @@
     function resetModal() {
         currentReassignment = null;
         currentDispatch = null;
-        currentRecommendation = null;
 
         if (reassignmentIdInput) {
             reassignmentIdInput.value = "";
@@ -380,126 +307,6 @@
                     Loading available vehicle and driver combinations...
                 </option>
             `;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | AI Panel
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiPanel) {
-            reviewAiPanel.hidden = true;
-        }
-
-        if (reviewAiLoading) {
-            reviewAiLoading.hidden = true;
-        }
-
-        if (reviewAiScoreBadge) {
-            reviewAiScoreBadge.textContent = "—";
-        }
-
-        if (reviewAiVehicle) {
-            reviewAiVehicle.textContent = "—";
-        }
-
-        if (reviewAiDriver) {
-            reviewAiDriver.textContent = "—";
-        }
-
-        if (reviewAiDistance) {
-            reviewAiDistance.textContent = "—";
-        }
-
-        if (reviewAiEta) {
-            reviewAiEta.textContent = "—";
-        }
-
-        if (reviewAiTrafficDelay) {
-            reviewAiTrafficDelay.textContent = "—";
-        }
-
-        if (reviewAiTraffic) {
-            reviewAiTraffic.textContent = "Unavailable";
-        }
-
-        if (reviewAiGps) {
-            reviewAiGps.textContent = "Unavailable";
-        }
-
-        if (reviewAiReasons) {
-            reviewAiReasons.replaceChildren();
-        }
-
-        if (reviewAiMessage) {
-            reviewAiMessage.textContent = "";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Score Breakdown
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiScoreBreakdown) {
-            reviewAiScoreBreakdown.hidden = true;
-        }
-
-        if (reviewAiScoreBreakdownList) {
-            reviewAiScoreBreakdownList.replaceChildren();
-        }
-
-        if (reviewAiBreakdownTotal) {
-            reviewAiBreakdownTotal.textContent = "0/100";
-        }
-
-        if (toggleReviewAiScoreBreakdown) {
-            toggleReviewAiScoreBreakdown.setAttribute("aria-expanded", "false");
-
-            toggleReviewAiScoreBreakdown.innerHTML =
-                '<i class="ph ph-chart-bar"></i> View Score Breakdown';
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Gemini
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiGemini) {
-            reviewAiGemini.hidden = true;
-        }
-
-        if (reviewAiGeminiSummary) {
-            reviewAiGeminiSummary.textContent = "";
-        }
-
-        if (reviewAiGeminiFactors) {
-            reviewAiGeminiFactors.replaceChildren();
-        }
-
-        if (reviewAiGeminiFactorsSection) {
-            reviewAiGeminiFactorsSection.hidden = true;
-        }
-
-        if (reviewAiGeminiLimitations) {
-            reviewAiGeminiLimitations.replaceChildren();
-        }
-
-        if (reviewAiGeminiLimitationsSection) {
-            reviewAiGeminiLimitationsSection.hidden = true;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Use Recommendation
-        |--------------------------------------------------------------------------
-        */
-        if (applyReviewAiRecommendation) {
-            applyReviewAiRecommendation.hidden = true;
-
-            applyReviewAiRecommendation.disabled = false;
-
-            applyReviewAiRecommendation.innerHTML =
-                '<i class="ph ph-magic-wand"></i> Use Recommendation';
         }
 
         if (approveButton) {
@@ -555,75 +362,6 @@
         }
 
         return dispatch;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | GET Replacement Driver Recommendation
-    |--------------------------------------------------------------------------
-    */
-    async function fetchReplacementDriverRecommendation(reassignmentId) {
-        const response = await fetch(
-            `/dispatch/reassignments/${encodeURIComponent(
-                reassignmentId,
-            )}/recommendation`,
-            {
-                method: "GET",
-
-                headers: {
-                    Accept: "application/json",
-
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-
-                credentials: "same-origin",
-
-                cache: "no-store",
-            },
-        );
-
-        let payload = {};
-
-        try {
-            payload = await response.json();
-        } catch (error) {
-            payload = {};
-        }
-
-        if (!response.ok) {
-            throw new Error(
-                payload?.message ||
-                    "Unable to generate replacement-driver recommendation.",
-            );
-        }
-
-        return {
-            recommended: payload?.recommended || null,
-
-            candidates: Array.isArray(payload?.candidates)
-                ? payload.candidates
-                : [],
-
-            message:
-                payload?.message ||
-                "Replacement-driver recommendation generated.",
-
-            gemini_available: payload?.gemini_available === true,
-
-            gemini_explanation: payload?.gemini_explanation || null,
-
-            gemini_summary: payload?.gemini_summary || null,
-
-            gemini_factors: Array.isArray(payload?.gemini_factors)
-                ? payload.gemini_factors
-                : [],
-
-            gemini_limitations: Array.isArray(payload?.gemini_limitations)
-                ? payload.gemini_limitations
-                : [],
-
-            gemini_error: payload?.gemini_error || null,
-        };
     }
 
     /*
@@ -737,158 +475,43 @@
     | Render Vehicle + Driver Options
     |--------------------------------------------------------------------------
     |
-    | AI candidates and manually available vehicle + driver
-    | combinations are displayed in the same dropdown.
+    | Only server-provided available pairs are listed. The dispatcher chooses
+    | one, and the approval endpoint revalidates it before saving.
     |
     */
-    function renderDriverOptions(
-        candidates,
-        availablePairs,
-        currentDriverId,
-        currentVehicleId,
-        recommendedVehicleId,
-        recommendedDriverId,
-    ) {
+    function renderDriverOptions(availablePairs, currentDriverId) {
         if (!newDriverSelect) {
             return;
         }
 
-        const aiCandidates =
-            Array.isArray(candidates)
-                ? candidates
-                : [];
-
-        const manualPairs =
-            Array.isArray(availablePairs)
-                ? availablePairs
-                : [];
-
-        /*
-        |--------------------------------------------------------------------------
-        | Merge Pairs
-        |--------------------------------------------------------------------------
-        */
         const pairMap = new Map();
 
-        /*
-        |--------------------------------------------------------------------------
-        | Add AI Candidates
-        |--------------------------------------------------------------------------
-        */
-        aiCandidates.forEach((candidate) => {
-            const vehicleId =
-                candidate?.vehicle_id ?? null;
-
-            const driverId =
-                candidate?.driver_id ?? null;
+        (Array.isArray(availablePairs) ? availablePairs : []).forEach((pair) => {
+            const vehicleId = pair?.vehicle_id ?? null;
+            const driverId = pair?.driver_id ?? null;
 
             if (!vehicleId || !driverId) {
                 return;
             }
 
-            /*
-            | Exclude current driver
-            */
-            if (
-                currentDriverId &&
-                Number(driverId) ===
-                    Number(currentDriverId)
-            ) {
+            if (currentDriverId && Number(driverId) === Number(currentDriverId)) {
                 return;
             }
 
-            const key =
-                `${vehicleId}:${driverId}`;
+            const key = `${vehicleId}:${driverId}`;
 
-            pairMap.set(key, {
-                ...candidate,
-
-                vehicle_id:
-                    vehicleId,
-
-                driver_id:
-                    driverId,
-
-                vehicle_label:
-                    candidate?.vehicle_label ||
-                    "Unknown Vehicle",
-
-                driver_name:
-                    candidate?.driver_name ||
-                    "Unknown Driver",
-            });
+            if (!pairMap.has(key)) {
+                pairMap.set(key, {
+                    vehicle_id: vehicleId,
+                    vehicle_label: pair?.vehicle_label || "Unknown Vehicle",
+                    driver_id: driverId,
+                    driver_name: pair?.driver_name || "Unknown Driver",
+                });
+            }
         });
 
-        /*
-        |--------------------------------------------------------------------------
-        | Add Manual Available Pairs
-        |--------------------------------------------------------------------------
-        */
-        manualPairs.forEach((pair) => {
-            const vehicleId =
-                pair?.vehicle_id ?? null;
+        const pairs = Array.from(pairMap.values());
 
-            const driverId =
-                pair?.driver_id ?? null;
-
-            if (!vehicleId || !driverId) {
-                return;
-            }
-
-            /*
-            | Exclude current driver
-            */
-            if (
-                currentDriverId &&
-                Number(driverId) ===
-                    Number(currentDriverId)
-            ) {
-                return;
-            }
-
-            const key =
-                `${vehicleId}:${driverId}`;
-
-            /*
-            | Keep AI version when the same
-            | vehicle + driver pair already exists.
-            */
-            if (pairMap.has(key)) {
-                return;
-            }
-
-            pairMap.set(key, {
-                vehicle_id:
-                    vehicleId,
-
-                vehicle_label:
-                    pair?.vehicle_label ||
-                    "Unknown Vehicle",
-
-                driver_id:
-                    driverId,
-
-                driver_name:
-                    pair?.driver_name ||
-                    "Unknown Driver",
-
-                license_number:
-                    pair?.license_number ||
-                    null,
-
-                score:
-                    null,
-            });
-        });
-
-        const pairs =
-            Array.from(pairMap.values());
-
-        /*
-        |--------------------------------------------------------------------------
-        | Reset Dropdown
-        |--------------------------------------------------------------------------
-        */
         newDriverSelect.innerHTML = `
             <option value="">
                 Select vehicle and driver
@@ -909,824 +532,24 @@
             return;
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Render Options
-        |--------------------------------------------------------------------------
-        */
         pairs.forEach((pair) => {
-            const option =
-                document.createElement("option");
+            const option = document.createElement("option");
 
-            const vehicleId =
-                pair.vehicle_id;
+            option.value = String(pair.driver_id);
+            option.dataset.vehicleId = String(pair.vehicle_id);
+            option.dataset.driverId = String(pair.driver_id);
+            option.textContent = `${pair.vehicle_label} - ${pair.driver_name}`;
 
-            const driverId =
-                pair.driver_id;
-
-            const vehicleLabel =
-                pair.vehicle_label ||
-                "Unknown Vehicle";
-
-            const driverName =
-                pair.driver_name ||
-                "Unknown Driver";
-
-            const score =
-                Number(pair.score);
-
-            const hasScore =
-                Number.isFinite(score);
-
-            const isRecommended =
-                recommendedVehicleId &&
-                recommendedDriverId &&
-                Number(vehicleId) ===
-                    Number(recommendedVehicleId) &&
-                Number(driverId) ===
-                    Number(recommendedDriverId);
-
-            /*
-            |--------------------------------------------------------------------------
-            | Store IDs
-            |--------------------------------------------------------------------------
-            */
-            option.value =
-                String(driverId);
-
-            option.dataset.vehicleId =
-                String(vehicleId);
-
-            option.dataset.driverId =
-                String(driverId);
-
-            /*
-            |--------------------------------------------------------------------------
-            | Display Label
-            |--------------------------------------------------------------------------
-            */
-            if (
-                isRecommended &&
-                hasScore
-            ) {
-                option.textContent =
-                    `${vehicleLabel} - ${driverName} — AI Recommended (${score}/100)`;
-            } else {
-                option.textContent =
-                    `${vehicleLabel} - ${driverName}`;
-            }
-
-            if (isRecommended) {
-                option.dataset.recommended =
-                    "true";
-            }
-
-            newDriverSelect.appendChild(
-                option
-            );
+            newDriverSelect.appendChild(option);
         });
 
-        /*
-        |--------------------------------------------------------------------------
-        | Auto-select AI Recommendation
-        |--------------------------------------------------------------------------
-        */
-        const recommendedOption =
-            Array.from(
-                newDriverSelect.options
-            ).find(
-                (option) =>
-                    Number(
-                        option.dataset.vehicleId
-                    ) ===
-                        Number(
-                            recommendedVehicleId
-                        ) &&
-                    Number(
-                        option.dataset.driverId
-                    ) ===
-                        Number(
-                            recommendedDriverId
-                        )
-            );
-
-        if (recommendedOption) {
-            newDriverSelect.value =
-                recommendedOption.value;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Enable Approve
-        |--------------------------------------------------------------------------
-        */
-        const selectedOption =
-            newDriverSelect.selectedOptions?.[0];
+        const selectedOption = newDriverSelect.selectedOptions?.[0];
 
         if (approveButton) {
             approveButton.disabled =
                 !selectedOption?.dataset?.vehicleId ||
                 !selectedOption?.dataset?.driverId;
         }
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Format Distance
-    |--------------------------------------------------------------------------
-    */
-    function formatReviewAiDistance(distanceKm) {
-        const value = Number(distanceKm);
-
-        if (!Number.isFinite(value)) {
-            return "Unavailable";
-        }
-
-        return `${value.toFixed(1)} km`;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | GPS Status
-    |--------------------------------------------------------------------------
-    */
-    function getReviewAiGpsLabel(candidate) {
-        if (!candidate?.has_live_location) {
-            return "No live GPS";
-        }
-
-        const age = Number(candidate.location_age_seconds);
-
-        if (Number.isFinite(age) && age <= 120) {
-            return `Live GPS · ${Math.floor(age)}s old`;
-        }
-
-        return "GPS data is stale";
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Traffic Label
-    |--------------------------------------------------------------------------
-    */
-    function getReviewAiTrafficLabel(candidate) {
-        const provider = String(candidate?.traffic_provider || "").trim();
-
-        const delay = Number(candidate?.traffic_delay_minutes);
-
-        if (provider === "TomTom") {
-            if (Number.isFinite(delay) && delay > 0) {
-                return `TomTom · ${delay.toFixed(1)} min delay`;
-            }
-
-            return "TomTom · Low traffic delay";
-        }
-
-        return "Unavailable";
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Render AI Recommendation
-    |--------------------------------------------------------------------------
-    */
-    function renderReviewAiRecommendation(data) {
-        if (!reviewAiPanel) {
-            return;
-        }
-
-        reviewAiPanel.hidden = false;
-
-        const recommended = data?.recommended || null;
-
-        /*
-        |--------------------------------------------------------------------------
-        | No Recommendation
-        |--------------------------------------------------------------------------
-        */
-        if (!recommended) {
-            currentRecommendation = null;
-
-            if (reviewAiScoreBadge) {
-                reviewAiScoreBadge.textContent = "No Match";
-            }
-
-            if (reviewAiVehicle) {
-                reviewAiVehicle.textContent = "—";
-            }
-
-            if (reviewAiDriver) {
-                reviewAiDriver.textContent = "—";
-            }
-
-            if (reviewAiDistance) {
-                reviewAiDistance.textContent = "—";
-            }
-
-            if (reviewAiEta) {
-                reviewAiEta.textContent = "—";
-            }
-
-            if (reviewAiTrafficDelay) {
-                reviewAiTrafficDelay.textContent = "—";
-            }
-
-            if (reviewAiTraffic) {
-                reviewAiTraffic.textContent = "Unavailable";
-            }
-
-            if (reviewAiGps) {
-                reviewAiGps.textContent = "Unavailable";
-            }
-
-            if (reviewAiReasons) {
-                reviewAiReasons.replaceChildren();
-            }
-
-            if (reviewAiMessage) {
-                reviewAiMessage.textContent =
-                    data?.message ||
-                    "No suitable replacement vehicle and driver combination is currently available.";
-            }
-
-            if (applyReviewAiRecommendation) {
-                applyReviewAiRecommendation.hidden = true;
-            }
-
-            renderReviewAiScoreBreakdown(data);
-
-            renderReviewAiGeminiExplanation(data);
-
-            return;
-        }
-
-        currentRecommendation = recommended;
-
-        const score = Number(recommended.score ?? 0);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Score
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiScoreBadge) {
-            reviewAiScoreBadge.textContent = `${score}/100`;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Vehicle
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiVehicle) {
-            reviewAiVehicle.textContent = recommended.vehicle_label || "—";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Driver
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiDriver) {
-            reviewAiDriver.textContent = recommended.driver_name || "—";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Distance
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiDistance) {
-            reviewAiDistance.textContent = formatReviewAiDistance(
-                recommended.distance_to_pickup_km,
-            );
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Traffic ETA
-        |--------------------------------------------------------------------------
-        */
-        const etaMinutes = Number(recommended.traffic_eta_minutes);
-
-        if (reviewAiEta) {
-            reviewAiEta.textContent = Number.isFinite(etaMinutes)
-                ? `${etaMinutes.toFixed(1)} min`
-                : "Unavailable";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Traffic Delay
-        |--------------------------------------------------------------------------
-        */
-        const delayMinutes = Number(recommended.traffic_delay_minutes);
-
-        if (reviewAiTrafficDelay) {
-            reviewAiTrafficDelay.textContent = Number.isFinite(delayMinutes)
-                ? `${delayMinutes.toFixed(1)} min`
-                : "Unavailable";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Traffic
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiTraffic) {
-            reviewAiTraffic.textContent = getReviewAiTrafficLabel(recommended);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | GPS
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiGps) {
-            reviewAiGps.textContent = getReviewAiGpsLabel(recommended);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Reasons
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiReasons) {
-            reviewAiReasons.replaceChildren();
-
-            const reasons = Array.isArray(recommended.reasons)
-                ? recommended.reasons
-                : [];
-
-            reasons.forEach((reason) => {
-                const li = document.createElement("li");
-
-                li.textContent = String(reason);
-
-                reviewAiReasons.appendChild(li);
-            });
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Message
-        |--------------------------------------------------------------------------
-        */
-        if (reviewAiMessage) {
-            reviewAiMessage.textContent =
-                "AI generated a replacement vehicle and driver recommendation from currently available fleet data.";
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Use Recommendation
-        |--------------------------------------------------------------------------
-        */
-        if (applyReviewAiRecommendation) {
-            const recommendedVehicleId = recommended.vehicle_id;
-            const recommendedDriverId = recommended.driver_id;
-            const optionExists =
-                newDriverSelect &&
-                Array.from(newDriverSelect.options).some(
-                    (option) =>
-                        String(option.dataset.vehicleId) ===
-                            String(recommendedVehicleId) &&
-                        String(option.dataset.driverId) ===
-                            String(recommendedDriverId),
-                );
-            applyReviewAiRecommendation.hidden = !optionExists;
-            applyReviewAiRecommendation.disabled = !optionExists;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Score Breakdown
-        |--------------------------------------------------------------------------
-        */
-        renderReviewAiScoreBreakdown(data);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Gemini
-        |--------------------------------------------------------------------------
-        */
-        renderReviewAiGeminiExplanation(data);
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Score Breakdown
-    |--------------------------------------------------------------------------
-    */
-    function renderReviewAiScoreBreakdown(data) {
-        if (
-            !reviewAiScoreBreakdown ||
-            !reviewAiScoreBreakdownList ||
-            !reviewAiBreakdownTotal
-        ) {
-            return;
-        }
-
-        const recommendation = data?.recommended || null;
-
-        if (!recommendation) {
-            reviewAiScoreBreakdown.hidden = true;
-
-            reviewAiScoreBreakdownList.replaceChildren();
-
-            reviewAiBreakdownTotal.textContent = "0/100";
-
-            return;
-        }
-
-        const scores = [
-            {
-                label: "Availability",
-
-                score: Number(recommendation.availability_score ?? 0),
-
-                max: 25,
-
-                description: "Current vehicle and driver availability",
-            },
-
-            {
-                label: "GPS Proximity",
-
-                score: Number(recommendation.proximity_score ?? 0),
-
-                max: 15,
-
-                description: "Distance from vehicle to pickup",
-            },
-
-            {
-                label: "Assigned Fit",
-
-                score: Number(recommendation.assigned_fit_score ?? 0),
-
-                max: 10,
-
-                description: "Match with the reservation assignment",
-            },
-
-            {
-                label: "Priority Suitability",
-
-                score: Number(recommendation.priority_score ?? 0),
-
-                max: 10,
-
-                description: "Suitability for reservation priority",
-            },
-
-            {
-                label: "GPS Freshness",
-
-                score: Number(recommendation.gps_freshness_score ?? 0),
-
-                max: 5,
-
-                description: "Recency of vehicle GPS position",
-            },
-
-            {
-                label: "Traffic ETA",
-
-                score: Number(recommendation.traffic_score ?? 0),
-
-                max: 15,
-
-                description: "Traffic-aware ETA and delay",
-            },
-
-            {
-                label: "Fuel Level",
-
-                score: Number(recommendation.fuel_score ?? 0),
-
-                max: 10,
-
-                description: Number.isFinite(
-                    Number(recommendation.fuel_percentage),
-                )
-                    ? `Current fuel: ${Number(
-                          recommendation.fuel_percentage,
-                      ).toFixed(0)}%`
-                    : "Fuel level availability",
-            },
-
-            {
-                label: "Vehicle Suitability",
-
-                score: Number(recommendation.vehicle_suitability_score ?? 0),
-
-                max: 5,
-
-                description: "Vehicle type suitability",
-            },
-
-            {
-                label: "Maintenance Status",
-
-                score: Number(recommendation.maintenance_score ?? 0),
-
-                max: 5,
-
-                description:
-                    recommendation.maintenance_status ||
-                    "Maintenance condition",
-            },
-        ];
-
-        reviewAiScoreBreakdownList.replaceChildren();
-
-        scores.forEach((item) => {
-            const safeScore = Math.max(0, Math.min(item.score, item.max));
-
-            /*
-                |--------------------------------------------------------------------------
-                | Row
-                |--------------------------------------------------------------------------
-                */
-            const row = document.createElement("div");
-
-            row.className = "dispatch-ai-score-row";
-
-            /*
-                |--------------------------------------------------------------------------
-                | Label
-                |--------------------------------------------------------------------------
-                */
-            const label = document.createElement("div");
-
-            label.className = "dispatch-ai-score-row-label";
-
-            const strong = document.createElement("strong");
-
-            strong.textContent = item.label;
-
-            const small = document.createElement("small");
-
-            small.textContent = item.description;
-
-            label.appendChild(strong);
-
-            label.appendChild(small);
-
-            /*
-                |--------------------------------------------------------------------------
-                | Value
-                |--------------------------------------------------------------------------
-                */
-            const value = document.createElement("div");
-
-            value.className = "dispatch-ai-score-row-value";
-
-            value.textContent = `${safeScore}/${item.max}`;
-
-            /*
-                |--------------------------------------------------------------------------
-                | Progress Track
-                |--------------------------------------------------------------------------
-                */
-            const track = document.createElement("div");
-
-            track.className = "dispatch-ai-score-track";
-
-            const fill = document.createElement("div");
-
-            fill.className = "dispatch-ai-score-fill";
-
-            fill.style.width = `${(safeScore / item.max) * 100}%`;
-
-            track.appendChild(fill);
-
-            /*
-                |--------------------------------------------------------------------------
-                | Append Row
-                |--------------------------------------------------------------------------
-                */
-            row.appendChild(label);
-
-            row.appendChild(value);
-
-            row.appendChild(track);
-
-            reviewAiScoreBreakdownList.appendChild(row);
-        });
-
-        /*
-        |--------------------------------------------------------------------------
-        | Total
-        |--------------------------------------------------------------------------
-        */
-        const total = Number(recommendation.score || 0);
-
-        reviewAiBreakdownTotal.textContent = `${total}/100`;
-
-        const totalRow = document.createElement("div");
-
-        totalRow.className = "dispatch-ai-score-total";
-
-        const totalLabel = document.createElement("span");
-
-        totalLabel.textContent = "Overall Recommendation Score";
-
-        const totalValue = document.createElement("span");
-
-        totalValue.textContent = `${total}/100`;
-
-        totalRow.appendChild(totalLabel);
-
-        totalRow.appendChild(totalValue);
-
-        reviewAiScoreBreakdownList.appendChild(totalRow);
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Gemini Explanation
-    |--------------------------------------------------------------------------
-    */
-    function renderReviewAiGeminiExplanation(data) {
-        if (
-            !reviewAiGemini ||
-            !reviewAiGeminiSummary ||
-            !reviewAiGeminiFactorsSection ||
-            !reviewAiGeminiFactors ||
-            !reviewAiGeminiLimitationsSection ||
-            !reviewAiGeminiLimitations
-        ) {
-            return;
-        }
-
-        const explanation = data?.gemini_explanation || null;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Gemini Not Available
-        |--------------------------------------------------------------------------
-        */
-        if (
-            data?.gemini_available !== true ||
-            !explanation ||
-            typeof explanation !== "object"
-        ) {
-            reviewAiGemini.hidden = true;
-
-            reviewAiGeminiSummary.textContent = "";
-
-            reviewAiGeminiFactors.replaceChildren();
-
-            reviewAiGeminiLimitations.replaceChildren();
-
-            reviewAiGeminiFactorsSection.hidden = true;
-
-            reviewAiGeminiLimitationsSection.hidden = true;
-
-            return;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Summary
-        |--------------------------------------------------------------------------
-        */
-        const summary = String(explanation.summary || "").trim();
-
-        reviewAiGeminiSummary.textContent =
-            summary || "No Gemini summary was returned.";
-
-        /*
-        |--------------------------------------------------------------------------
-        | Key Factors
-        |--------------------------------------------------------------------------
-        */
-        reviewAiGeminiFactors.replaceChildren();
-
-        const factors = Array.isArray(explanation.key_factors)
-            ? explanation.key_factors
-            : [];
-
-        factors.forEach((factor) => {
-            const li = document.createElement("li");
-
-            const icon = document.createElement("i");
-
-            icon.className = "ph-fill ph-check-circle";
-
-            const text = document.createElement("span");
-
-            text.textContent = String(factor);
-
-            li.appendChild(icon);
-
-            li.appendChild(text);
-
-            reviewAiGeminiFactors.appendChild(li);
-        });
-
-        reviewAiGeminiFactorsSection.hidden = factors.length === 0;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Limitations
-        |--------------------------------------------------------------------------
-        */
-        reviewAiGeminiLimitations.replaceChildren();
-
-        const limitations = Array.isArray(explanation.limitations)
-            ? explanation.limitations
-            : [];
-
-        limitations.forEach((limitation) => {
-            const li = document.createElement("li");
-
-            const icon = document.createElement("i");
-
-            icon.className = "ph-fill ph-warning";
-
-            const text = document.createElement("span");
-
-            text.textContent = String(limitation);
-
-            li.appendChild(icon);
-
-            li.appendChild(text);
-
-            reviewAiGeminiLimitations.appendChild(li);
-        });
-
-        reviewAiGeminiLimitationsSection.hidden = limitations.length === 0;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Show Panel
-        |--------------------------------------------------------------------------
-        */
-        reviewAiGemini.hidden = false;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Use AI Recommendation
-    |--------------------------------------------------------------------------
-    |
-    | This ONLY selects the recommended driver.
-    | It does NOT approve the reassignment.
-    |
-    */
-    function useReviewAiRecommendation() {
-        if (
-            !currentRecommendation ||
-            !currentRecommendation.vehicle_id ||
-            !currentRecommendation.driver_id
-        ) {
-            showMessage(
-                "No valid AI vehicle and driver recommendation is available.",
-                "error",
-            );
-
-            return;
-        }
-
-        if (!newDriverSelect) {
-            return;
-        }
-        const recommendedVehicleId = String(currentRecommendation.vehicle_id);
-        const recommendedDriverId = String(currentRecommendation.driver_id);
-        const option = Array.from(newDriverSelect.options).find(
-            (item) =>
-                String(item.dataset.vehicleId) === recommendedVehicleId &&
-                String(item.dataset.driverId) === recommendedDriverId,
-        );
-
-        if (!option) {
-            showMessage(
-                "The recommended vehicle and driver combination is no longer available.",
-                "error",
-            );
-
-            return;
-        }
-
-        newDriverSelect.value = option.value;
-
-        newDriverSelect.dispatchEvent(
-            new Event("change", {
-                bubbles: true,
-            }),
-        );
-
-        if (approveButton) {
-            approveButton.disabled = false;
-        }
-
-        showMessage(
-            "AI recommended vehicle and driver selected. Review the request before approving.",
-            "success",
-        );
     }
 
     /*
@@ -1739,8 +562,8 @@
 
         modal.show();
 
-        if (reviewAiLoading) {
-            reviewAiLoading.hidden = false;
+        if (reviewPairsLoading) {
+            reviewPairsLoading.hidden = false;
         }
 
         try {
@@ -1822,23 +645,14 @@
                 dispatch?.reservation?.driver?.id ||
                 null;
 
-            const currentVehicleId =
-                dispatch?.reservation?.vehicle_id ||
-                dispatch?.reservation?.vehicle?.id ||
-                null;
-
             /*
             |--------------------------------------------------------------------------
             | Render Driver Dropdown
             |--------------------------------------------------------------------------
             */
             renderDriverOptions(
-                [],
                 availablePairsResponse?.pairs || [],
                 currentDriverId,
-                currentVehicleId,
-                null,
-                null,
             );
         } catch (error) {
             console.error("Reassignment review load error:", error);
@@ -1850,8 +664,8 @@
 
             modal.hide();
         } finally {
-            if (reviewAiLoading) {
-                reviewAiLoading.hidden = true;
+            if (reviewPairsLoading) {
+                reviewPairsLoading.hidden = true;
             }
         }
     }
@@ -2193,35 +1007,6 @@
     */
     if (rejectButton) {
         rejectButton.addEventListener("click", rejectReassignment);
-    }
-    /*
-    |--------------------------------------------------------------------------
-    | Use Recommendation
-    |--------------------------------------------------------------------------
-    */
-    if (applyReviewAiRecommendation) {
-        applyReviewAiRecommendation.addEventListener(
-            "click",
-            useReviewAiRecommendation,
-        );
-    }
-    /*
-    |--------------------------------------------------------------------------
-    | Score Breakdown Toggle
-    |--------------------------------------------------------------------------
-    */
-    if (toggleReviewAiScoreBreakdown && reviewAiScoreBreakdown) {
-        toggleReviewAiScoreBreakdown.addEventListener("click", function () {
-            const isHidden = reviewAiScoreBreakdown.hidden;
-            reviewAiScoreBreakdown.hidden = !isHidden;
-            toggleReviewAiScoreBreakdown.setAttribute(
-                "aria-expanded",
-                String(isHidden),
-            );
-            toggleReviewAiScoreBreakdown.innerHTML = isHidden
-                ? '<i class="ph ph-chart-bar"></i> Hide Score Breakdown'
-                : '<i class="ph ph-chart-bar"></i> View Score Breakdown';
-        });
     }
     /*
     |--------------------------------------------------------------------------
