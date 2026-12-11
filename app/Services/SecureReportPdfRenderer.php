@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ProtectedPdfUnavailableException;
 use App\Models\User;
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -69,7 +70,11 @@ class SecureReportPdfRenderer
     {
         $fontDirectory = base_path('vendor/dompdf/dompdf/lib/fonts');
         $scratch = (string) config('secure_exports.protected_pdf.work_path');
-        File::ensureDirectoryExists($scratch, 0700);
+
+        // Concurrent first exports may both try to create the folder; only its absence afterwards is a failure.
+        if (! File::isDirectory($scratch) && ! File::makeDirectory($scratch, 0700, true, true) && ! File::isDirectory($scratch)) {
+            throw new ProtectedPdfUnavailableException('render_work_directory');
+        }
 
         return new Options([
             'isRemoteEnabled' => false,

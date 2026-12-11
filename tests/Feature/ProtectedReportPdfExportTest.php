@@ -4,6 +4,7 @@ use App\Exceptions\ProtectedPdfUnavailableException;
 use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\SecureReportPdfRenderer;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -121,6 +122,40 @@ it('returns a verified AES-256 PDF without placing the password on the qpdf comm
         ->and($audit->new_values['record_count'])->toBe(1)
         ->and(json_encode($audit->getAttributes()))->not->toContain(PRP_FILE_PASSWORD)
         ->and(json_encode(session()->all()))->not->toContain(PRP_FILE_PASSWORD)
+        ->and(prpWorkPathIsEmpty())->toBeTrue();
+});
+
+it('still exports when a concurrent request creates the work folder first', function () {
+    prpVehicle('SAFE-505');
+    prpFakeQpdf('%PDF-2.0 synthetic-encrypted-bytes');
+    File::makeDirectory($this->workPath, 0700, true);
+
+    // The folder exists, but this request checked just before a concurrent request created it.
+    $pretendMissing = true;
+    $racedCreations = 0;
+    $realFilesystem = new Filesystem;
+    File::partialMock()
+        ->shouldReceive('isDirectory')
+        ->andReturnUsing(function (string $path) use (&$pretendMissing, $realFilesystem): bool {
+            return ($pretendMissing && $path === $this->workPath) ? false : $realFilesystem->isDirectory($path);
+        })
+        ->shouldReceive('makeDirectory')
+        ->andReturnUsing(function (string $path, ...$options) use (&$pretendMissing, &$racedCreations, $realFilesystem): bool {
+            if ($pretendMissing && $path === $this->workPath) {
+                $pretendMissing = false;
+                $racedCreations++;
+            }
+
+            return $realFilesystem->makeDirectory($path, ...$options);
+        });
+
+    $response = prpClient($this)->actingAs($this->dispatcher)
+        ->post(route('reports.export.protected-pdf'), prpPayload());
+
+    $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+    expect($racedCreations)->toBe(1)
+        ->and($response->getContent())->toBe('%PDF-2.0 synthetic-encrypted-bytes')
         ->and(prpWorkPathIsEmpty())->toBeTrue();
 });
 

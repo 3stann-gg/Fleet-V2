@@ -123,11 +123,17 @@ class ProtectedPdfEncryptionService
     {
         $base = (string) config('secure_exports.protected_pdf.work_path');
 
+        $directory = $base.DIRECTORY_SEPARATOR.Str::random(32);
+
         try {
-            File::ensureDirectoryExists($base, 0700);
-            $directory = $base.DIRECTORY_SEPARATOR.Str::random(32);
-            File::makeDirectory($directory, 0700);
+            // Concurrent requests may create the shared base folder at the same moment.
+            $created = (File::isDirectory($base) || File::makeDirectory($base, 0700, true, true) || File::isDirectory($base))
+                && File::makeDirectory($directory, 0700);
         } catch (Throwable) {
+            $created = false;
+        }
+
+        if (! $created) {
             $this->fail('work_directory');
         }
 
