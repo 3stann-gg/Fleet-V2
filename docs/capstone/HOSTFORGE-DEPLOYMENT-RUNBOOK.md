@@ -8,7 +8,7 @@
 
 | Fact | Evidence | Label |
 |---|---|---|
-| The image is built from the tracked `Dockerfile` (`php:8.3-apache`, Composer without dev dependencies, `npm ci && npm run build`) | `Dockerfile` | [RV] |
+| The image is built from the tracked `Dockerfile` (`php:8.3-apache-trixie` with `qpdf` for protected PDFs, Composer without dev dependencies, `npm ci && npm run build`) | `Dockerfile` | [RV] |
 | The container starts supervisord with Apache, `schedule:work` and ClamAV | `docker/supervisord.conf` | [RV] |
 | **The entrypoint does not run migrations.** Migrations are a separate, deliberate step. | `docker/fleet-entrypoint.sh` | [RV] |
 | **No deployment workflow exists in the repository.** `.github/workflows/ci.yml` only runs tests on pull requests to `main`. | `.github/workflows` | [RV] |
@@ -36,7 +36,9 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 
    **Keep existing production values unchanged.**
 10. **Optional new setting:** `FLEET_MAINTENANCE_REMINDER_TIME`. It defaults to `06:00` (Asia/Manila) when unset.
-11. **Announce a maintenance window.** The `ALTER TABLE vehicles` statements may lock the table briefly on MySQL/MariaDB.
+11. **LOG1 trigger prerequisite.** The LOG1 identity migration creates two `BEFORE` triggers. If the production server has binary logging on, creating them needs `SUPER` or `log_bin_trust_function_creators`. The database administrator chooses the method before the release. Do not grant `SUPER` or change the global variable without DBA approval (see R-32).
+12. **Protected PDF prerequisite.** Password-protected report PDFs need the `qpdf` binary (installed by the Dockerfile). Without it they fail closed: users get "could not be created" and no file. Optional settings: `FLEET_QPDF_BINARY` (default `qpdf`) and `FLEET_SECURE_PDF_WORK_PATH` (default `storage/framework/secure-pdf`, must be writable by the web user). Composer now installs `dompdf/dompdf`.
+13. **Announce a maintenance window.** The `ALTER TABLE vehicles` statements may lock the table briefly on MySQL/MariaDB.
 
 ## Stage 2: Deployment (manual, owner-executed)
 
@@ -65,11 +67,13 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 2. Run the read-only checks in [PRODUCTION-VERIFICATION-CHECKLIST.md](PRODUCTION-VERIFICATION-CHECKLIST.md): release, migration status, scheduler listing, flags.
 3. Smoke-test with an authorized account: login, dashboard and analytics period switch, vehicle list, a maintenance plan view, fuel page, reports page. Do not create real operational records for testing unless the owner approves.
 4. Confirm `fleet:maintenance-reminders` appears in `schedule:list` with its next run at 06:00 Asia/Manila. After the next scheduled run, check that in-app notifications appeared for the authorized roles. Do not trigger the command by hand in production unless approved.
-5. Watch the application logs for errors during the first hours.
-6. Confirm the integrations are unchanged: LOG1/LOG2 status endpoints, Clinical 1 flags and Finance flags are exactly as before.
+5. Confirm `qpdf --version` inside the running container. If an authorized user exports a protected PDF, confirm it asks for the password when opened. A "Protected PDF encryption failed" log entry means qpdf is missing or failing.
+6. Watch the application logs for errors during the first hours.
+7. Confirm the integrations are unchanged: LOG1/LOG2 status endpoints, Clinical 1 flags and Finance flags are exactly as before.
 
 ## Rollback
 
 1. Redeploy the **recorded previous image digest** with its configuration.
 2. **Do not run `migrate:rollback`** in production. The five migrations are additive and nullable, so code that does not know them should ignore the new columns and table. **Confirm this for the actual previous release** before relying on it, because production may run an older revision than `ad3f634` [PP]. Rolling back would delete registration, intake, plan and odometer-provenance data that staff have entered.
-3. If data corruption occurred, follow the restore runbook in [DATABASE-SECURITY-AND-BACKUP.md](DATABASE-SECURITY-AND-BACKUP.md#part-c-restore-and-disaster-recovery-runbook). Never restore over production without verifying first.
+3. **Odometer provenance after rollback.** A release from before Phase 5 updates `current_odometer` without its provenance columns. Before re-deploying this release, review vehicles whose odometer changed during the rollback window (see R-33).
+4. If data corruption occurred, follow the restore runbook in [DATABASE-SECURITY-AND-BACKUP.md](DATABASE-SECURITY-AND-BACKUP.md#part-c-restore-and-disaster-recovery-runbook). Never restore over production without verifying first.
