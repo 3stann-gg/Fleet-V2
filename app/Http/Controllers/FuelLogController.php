@@ -12,6 +12,7 @@ use App\Services\FleetNotificationService;
 use App\Services\FuelEfficiencyService;
 use App\Services\FuelPeriodComparisonService;
 use App\Services\VehicleOdometerService;
+use App\Support\ClientSafeError;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -610,10 +611,12 @@ class FuelLogController extends Controller
             ], 201);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -946,10 +949,12 @@ class FuelLogController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 

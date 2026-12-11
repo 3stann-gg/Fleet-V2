@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\RouteEstimateProvenance;
 use App\Models\RoutePlan;
 use App\Services\RouteEstimateProvenanceReadinessService;
+use App\Support\ClientSafeError;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -87,6 +88,12 @@ final class RouteProvenanceConcurrencyWorker
             && count($bindings) === 1 && (string) $bindings[0] === (string) $routeId;
     }
 
+    public static function isMaskedServerError(mixed $message): bool
+    {
+        return is_string($message)
+            && preg_match('/\A'.preg_quote(ClientSafeError::GENERIC_MESSAGE, '/').' Reference: [A-Z0-9]{12}\.\z/', $message) === 1;
+    }
+
     /** SQL failures cannot be mistaken for ordinary stale-revision responses. */
     public static function classify(int $status, array $data, array $sqlFailures, bool $auditFailure): string
     {
@@ -101,7 +108,8 @@ final class RouteProvenanceConcurrencyWorker
         if ($status === 409 && ($data['code'] ?? null) === 'ROUTE_ESTIMATE_REVISION_STALE') {
             return 'revision_conflict';
         }
-        if ($status === 422 && $auditFailure && ($data['message'] ?? null) === self::AUDIT_FAILURE) {
+        // The injected failure is unexpected to the application, so the client sees only the masked message.
+        if ($status === 500 && $auditFailure && self::isMaskedServerError($data['message'] ?? null)) {
             return 'audit_rolled_back';
         }
 
@@ -217,7 +225,7 @@ final class RouteProvenanceConcurrencyWorker
                 'Route changes could not be saved.' => 'persistence_error',
                 'Please check the route information.' => 'validation_error',
                 self::AUDIT_FAILURE => 'synthetic_audit_failure',
-                default => 'unrecognized',
+                default => self::isMaskedServerError($data['message'] ?? null) ? 'masked_server_error' : 'unrecognized',
             },
             'validation_fields' => $validationFields,
             'omitted_validation_fields' => $omitted,

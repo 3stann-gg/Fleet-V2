@@ -662,7 +662,7 @@ it('rolls back the replacement pair when dispatch creation fails inside the tran
         'reservation_id' => $reservation->id,
         'vehicle_id' => $replacementVehicle->id,
         'driver_id' => $replacementDriver->id,
-    ])->assertUnprocessable();
+    ])->assertServerError()->assertDontSee('Synthetic dispatch creation failure.');
 
     expect(Dispatch::query()->count())->toBe(0)
         ->and($reservation->fresh())

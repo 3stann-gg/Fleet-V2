@@ -6,6 +6,7 @@ use App\Models\Dispatch;
 use App\Models\SanitationLog;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Support\ClientSafeError;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -295,10 +296,12 @@ class SanitationLogController extends Controller
                 );
             });
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
 
         return response()->json([

@@ -13,6 +13,7 @@ use App\Services\MySqlDeadlockRetryService;
 use App\Services\PreventiveMaintenanceRecurrenceCalculator;
 use App\Services\VehicleMaintenancePlanningService;
 use App\Services\VehicleOdometerService;
+use App\Support\ClientSafeError;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -1275,10 +1276,12 @@ class MaintenanceController extends Controller
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1912,10 +1915,12 @@ class MaintenanceController extends Controller
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1995,10 +2000,12 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2063,10 +2070,12 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2206,11 +2215,13 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 500);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to archive maintenance records.',
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $error->message,
+            ], $error->status);
         }
     }
 

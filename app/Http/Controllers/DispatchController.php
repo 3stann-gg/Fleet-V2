@@ -20,6 +20,7 @@ use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
 use App\Services\InternalRouteEstimateAttestationService;
 use App\Services\SupplierPickupBooking;
+use App\Support\ClientSafeError;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -734,10 +735,12 @@ class DispatchController extends Controller
             ], 201);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -934,10 +937,12 @@ class DispatchController extends Controller
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1108,10 +1113,12 @@ class DispatchController extends Controller
                 'reassignment' => $reassignment,
             ], 201);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1668,10 +1675,12 @@ class DispatchController extends Controller
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1773,10 +1782,12 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1880,10 +1891,12 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2021,11 +2034,13 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 500);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to archive dispatches.',
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2272,7 +2287,8 @@ class DispatchController extends Controller
                     $newDriver->id,
                 );
             } catch (\RuntimeException $exception) {
-                abort(422, $exception->getMessage());
+                $error = ClientSafeError::from($exception, 422);
+                abort($error->status, $error->message);
             }
 
             /*

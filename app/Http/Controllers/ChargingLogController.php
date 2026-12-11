@@ -6,6 +6,7 @@ use App\Models\ChargingLog;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\VehicleOdometerService;
+use App\Support\ClientSafeError;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -161,10 +162,12 @@ class ChargingLogController extends Controller
                 'errors' => $exception->errors(),
             ], 422);
         } catch (RuntimeException $exception) {
+            $error = ClientSafeError::from($exception, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $exception->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         } catch (Throwable $exception) {
             report($exception);
 

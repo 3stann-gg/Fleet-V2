@@ -2,6 +2,7 @@
 
 namespace Tests\MySqlConcurrency\Support;
 
+use App\Support\ClientSafeError;
 use Closure;
 use RuntimeException;
 use Throwable;
@@ -108,8 +109,11 @@ final class RouteProvenanceRunCoordinator
             'persistence_error' => 'Route changes could not be saved.',
             'validation_error' => 'Please check the route information.',
             'synthetic_audit_failure' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE,
+            'masked_server_error' => ClientSafeError::GENERIC_MESSAGE.' Reference: XXXXXXXXXXXX.',
             default => '',
         };
+        // The worker already matched a masked response against its own injection flag before reporting it.
+        $auditFailureObserved = in_array($response['message_category'] ?? null, ['synthetic_audit_failure', 'masked_server_error'], true);
         $body = ['message' => $message, 'code' => $response['application_code'] ?? null];
         if ($diagnostic['http_status'] === 200) {
             $body += ['success' => true, 'routePlan' => []];
@@ -126,11 +130,11 @@ final class RouteProvenanceRunCoordinator
         }
         RouteProvenanceConcurrencyWorker::assertDeadlockRecoveries($recoveries);
         $outcome = $diagnostic['failure_conditions']['malformed_response'] ? 'unexpected_response'
-            : RouteProvenanceConcurrencyWorker::classify($diagnostic['http_status'], $body, $diagnostic['sql_failures'], $message === RouteProvenanceConcurrencyWorker::AUDIT_FAILURE);
+            : RouteProvenanceConcurrencyWorker::classify($diagnostic['http_status'], $body, $diagnostic['sql_failures'], $auditFailureObserved);
         try {
             $safe = RouteProvenanceConcurrencyWorker::assertResult($diagnostic['http_status'], $content,
                 ['participant' => $worker, 'barrier' => $context['barrier'], 'request' => ['expected_estimate_revision' => $context['expected_estimate_revision'] ?? null]],
-                $diagnostic['sql_failures'], $diagnostic['sql_exceptions'], $message === RouteProvenanceConcurrencyWorker::AUDIT_FAILURE,
+                $diagnostic['sql_failures'], $diagnostic['sql_exceptions'], $auditFailureObserved,
                 $diagnostic['route_lock_attempted'], $diagnostic['route_lock_acquired'], $diagnostic['laravel_transaction_level'], $diagnostic['pdo_in_transaction'], $recoveries)['diagnostic'];
         } catch (RuntimeException $exception) {
             $safe = json_decode(explode(' Diagnostics: ', $exception->getMessage(), 2)[1], true, 64, JSON_THROW_ON_ERROR);

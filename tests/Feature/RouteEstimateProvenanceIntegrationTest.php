@@ -491,7 +491,7 @@ it('rolls back planned route stops revision evidence and audit as one unit', fun
     $model = $failure === 'audit' ? AuditLog::class : RouteEstimateProvenance::class;
     $model::creating(fn () => throw new RuntimeException('Synthetic planned insertion failure'));
     try {
-        $this->postJson(route('route-planning.transition', $this->route), $payload)->assertStatus(422);
+        $this->postJson(route('route-planning.transition', $this->route), $payload)->assertServerError()->assertDontSee('Synthetic planned insertion failure');
     } finally {
         $model::flushEventListeners();
     }

@@ -17,6 +17,7 @@ use App\Services\ReservationAssignmentEligibilityService;
 use App\Services\ReservationCreationValidator;
 use App\Services\ReservationNumberAllocator;
 use App\Services\ReservationSettings;
+use App\Support\ClientSafeError;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -783,10 +784,12 @@ class ReservationController extends Controller
             ], 201);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1095,10 +1098,12 @@ class ReservationController extends Controller
                     'reservation' => $reservation,
                 ]);
             } catch (\Exception $e) {
+                $error = ClientSafeError::from($e, 422);
+
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage(),
-                ], 422);
+                    'message' => $error->message,
+                ], $error->status);
             }
         }
         /*
@@ -1292,10 +1297,12 @@ class ReservationController extends Controller
                     syncCapabilities: $request->has('required_capabilities'),
                 );
             } catch (\Exception $e) {
+                $error = ClientSafeError::from($e, 422);
+
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage(),
-                ], 422);
+                    'message' => $error->message,
+                ], $error->status);
             }
 
             $reservation = $result['reservation'];
@@ -1377,10 +1384,12 @@ class ReservationController extends Controller
                 true,
             );
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
 
         $reservation = $result['reservation'];
@@ -1439,10 +1448,12 @@ class ReservationController extends Controller
                 false,
             );
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
 
         $reservation = $result['reservation'];
@@ -2176,7 +2187,9 @@ class ReservationController extends Controller
 
             return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
         } catch (\RuntimeException $exception) {
-            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
+            $error = ClientSafeError::from($exception, 422);
+
+            return response()->json(['success' => false, 'message' => $error->message], $error->status);
         } catch (\Exception $exception) {
             return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
         }
