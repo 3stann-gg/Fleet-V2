@@ -71,5 +71,5 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 ## Rollback
 
 1. Redeploy the **recorded previous image digest** with its configuration.
-2. **Do not run `migrate:rollback`** in production. The five migrations are additive and nullable, so the previous code ignores the new columns and table. Rolling back would delete registration, intake, plan and odometer-provenance data that staff have entered.
+2. **Do not run `migrate:rollback`** in production. The five migrations are additive and nullable, so code that does not know them should ignore the new columns and table. **Confirm this for the actual previous release** before relying on it, because production may run an older revision than `ad3f634` [PP]. Rolling back would delete registration, intake, plan and odometer-provenance data that staff have entered.
 3. If data corruption occurred, follow the restore runbook in [DATABASE-SECURITY-AND-BACKUP.md](DATABASE-SECURITY-AND-BACKUP.md#part-c-restore-and-disaster-recovery-runbook). Never restore over production without verifying first.

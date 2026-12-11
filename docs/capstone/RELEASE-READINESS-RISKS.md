@@ -40,3 +40,49 @@
 | R-25 | **Fuel edits after a Finance expense is prepared or submitted** were not traced in Phase 7; `FuelLogController::update` has no Finance-state guard | Medium | No (Finance flags off) | Trace and test before enabling Finance expense write | Dev | Phase 8 |
 | R-26 | **`trustProxies(at: '*')`** trusts forwarded headers from any source, which is safe only if the platform proxy overwrites them | Low | No | Confirm the HostForge proxy behaviour; integration endpoints already use their own trusted proxy lists | Ops | Pre-release |
 | R-27 | **Interpolated column names in `DashboardAnalyticsService`**: safe today because the callers pass constants | Low | No | Keep this as a code-review rule; never pass request input | Dev | Ongoing |
+
+## Phase 8A reconciliation
+
+Phase 8A checked each risk against the code. The table below **supersedes** the "Blocking" and "Phase" columns above where they differ.
+
+**Classifications:**
+- **Remediated:** confirmed and fixed in Phase 8A.
+- **Release-blocking:** confirmed, and must be closed before release.
+- **Runtime:** requires runtime verification.
+- **Policy:** requires an owner or hospital policy decision.
+- **Optional:** an optional improvement.
+- **N/A:** not applicable, with evidence.
+
+| ID | Phase 8A classification | Evidence and note |
+|---|---|---|
+| R-01 | Runtime | No browser was run in Phase 8A. This is a Phase 8B item. |
+| R-02 | Runtime | jsPDF 2.5.1 from a CDN without SRI. Encryption is requested; the algorithm was not verified. Phase 8B inspects a synthetic PDF. |
+| R-03 | Runtime | The MySQL concurrency configurations exist but were not run (Phase 8B). |
+| R-04 | Runtime | Scheduler entries `withoutOverlapping()`/`onOneServer()` [RV]. The running process is unproven. |
+| R-05 | Runtime | The production engine is not recorded in the repository. |
+| R-06 | Runtime; release-blocking | No backup evidence exists. A disposable restore test is planned for Phase 8B. |
+| R-07 | Release-blocking | The branch is local and unpushed. No fetch was made in Phase 8A, by instruction. |
+| R-08 | Release-blocking (Clinical 2 releases only) | Clinical 2 is still uncommitted in the original workspace, and was not imported. |
+| R-09 | Policy | Legacy data-entry plan. |
+| R-10 | Policy | `requirePlateNumber` value. |
+| R-11 | Optional | Registration identifiers are normalized (trimmed, whitespace collapsed, upper-cased) and checked with `Rule::unique` against all vehicles, archived included. There is no DB index, so it is race-prone. `plate_number`, `license_number` and the generated numbers already have DB unique indexes; plate numbers are not case-normalized. Proposal only. |
+| R-12 | Policy | Finance category code. |
+| R-13 | Policy | The correction workflow needs an approved procedure. Phase 8A found no silent backward movement: every write path goes through `VehicleOdometerService::record`. |
+| R-14 | **Remediated** | Personal, contact, receipt and payment fields were serialized to every report role, including through nested relations. They are now removed (`Phase8ReportDataMinimizationTest`). PDF/print still use `reports.view` data by design. |
+| R-15 | Optional; runtime | The live candidate comparison (`GET /dispatch/candidate-vehicles/{reservation}`) is **not** flag-gated. It evaluates every vehicle×driver pair: in SQLite with synthetic data, 400 pairs gave 415 queries and a 2.4 MB response. The recommendation endpoint returns at most 10 pairs and makes at most 3 TomTom calls. Load-test on MySQL with a realistic fleet size. |
+| R-16 | Policy | The audit SQL was preserved, not executed. |
+| R-17 | Policy (messaging) | No trained model. The recommendation is described as rule-based. |
+| R-18 | Optional | `GeminiDispatchExplanationService` is not referenced by any route, controller or view. |
+| R-19 | Runtime | Same as R-01 and R-03. |
+| R-20 | Runtime | Confirm the production `DB_CONNECTION`. See the corrected database-file row in [DATABASE-ARCHITECTURE.md](DATABASE-ARCHITECTURE.md). |
+| R-21 | **Remediated** | The table is not an active dependency of any current flow. LOG1 deliveries use `log1_delivery_reservations`, and the UI shipment list is a stub. On a fresh schema the legacy path returned the raw SQL error (and an "Undefined array key" error with no shipment). It now returns a safe 422 message; the legacy path still works where a `shipments` table exists. No table was created. |
+| R-22 | Runtime; release-blocking | Upload persistence. |
+| R-23 | Optional | Database privileges or triggers. |
+| R-24 | Runtime | TLS and at-rest encryption. |
+| R-25 | **Remediated** | `FuelLogController::update` let unit price, cost, date, time, station, receipt, payment method and notes change after Finance received the expense, or while a write was in flight. Vehicle, driver, litres, odometer and fuel type were not editable; deletion was already impossible; retries never sent a different payload. Edits are now refused in those states (`Phase8FinanceSourceImmutabilityTest`, 11 states). |
+| R-26 | Runtime | HostForge proxy behaviour. |
+| R-27 | Optional | Code-review rule. |
+| R-28 | **Remediated (new)** | Driver acceptance and trip start for non-Clinical 1 dispatches did not re-check expired registration or insurance. Dispatch creation did. Now they do; an unrecorded expiry stays non-blocking (`Phase8DispatchDocumentRevalidationTest`). |
+| R-29 | Optional (new) | 24 controller `catch (\Exception $e)` blocks return `$e->getMessage()` to the browser, so an unexpected database error could reveal SQL text. Only the shipments case was fixed in Phase 8A. A general fix changes error handling widely and needs review. |
+| R-30 | Policy (new) | Whether `REJECTED`, `CANCELLED` or `REVERSED` Finance expenses release their fuel record for editing. Currently locked. |
+| R-31 | Optional (new) | CDN scripts (jsPDF, autotable, xlsx) have no SRI hash, and `xlsx` is loaded unpinned. Pinning and SRI would be a frontend change, with no new dependency. |

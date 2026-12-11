@@ -67,7 +67,7 @@ These are **different** protections, and they must not be confused.
 | **Application-level field encryption** | Finance receipts in database storage are encrypted with AES-256-GCM chunks and versioned keys (`FINANCE_EXPENSE_RECEIPT_KEYS`, kept separate from `APP_KEY`). Other columns, including vehicle registration identifiers, are stored in plain text and protected by access control and masking. | [RV] |
 | **Session encryption** | `SESSION_ENCRYPT` defaults to `false`. Session data is in the `sessions` table. | [RV] |
 | **Password hashing** | bcrypt (one-way). This is not encryption. | [RV] |
-| **PDF password protection** | Optional. Applied in the **browser** by jsPDF's built-in `encryption.userPassword` (`public/assets/js/core/secure-export.js`). This is PDF-standard password protection generated client-side; its cipher strength depends on jsPDF and was not independently verified. It is not server-side encryption, and it does not protect the data on the screen or the `/reports/data` response. Phase 1A kept these limitations. | [RV]; strength [PP] |
+| **PDF password protection** | Optional. Applied in the **browser** by jsPDF 2.5.1 (loaded from `cdn.jsdelivr.net`, version-pinned, **without a Subresource Integrity hash**) through `encryption.userPassword` (`public/assets/js/core/secure-export.js`). The password is held in page memory for at most 5 s and consumed by the next PDF only. Encryption is requested, but the algorithm and key length written into the file were **not verified** in Phase 8A: jsPDF's built-in handler is commonly documented as the legacy PDF Standard Security Handler (RC4, 40-bit), which is weak. Phase 8B must inspect the `/Encrypt` dictionary of a synthetic PDF. It is not server-side encryption, and it does not protect the data on the screen or the `/reports/data` response. | [RV]; algorithm and strength [PP] |
 | **CSV** | Never password-protected; streamed with `no-store` headers | [RV] |
 
 ### A5. Audit logging
@@ -78,10 +78,20 @@ These are **different** protections, and they must not be confused.
 - Audit logs are visible only to `fleet_manager` and `it_admin` (`audit_logs` module) [RV].
 - Audit rows are not cryptographically chained. A database administrator could change them [RV]. This limitation is listed in the risk register.
 
+### A5a. Report data minimization (Phase 8A)
+
+- `/reports/data` feeds the on-screen reports, browser PDF/print and the server CSV. It requires `reports.view`; exports additionally require `reports.export` and a password confirmation. The two permissions stay separate [RV] [TV].
+- `ReportController` removes fields no report uses from every serialized record and nested relation: driver licence number, contact number, email, address, emergency contact, notes, photo and linked user id; reservation contact number and notes; fuel receipt number, payment method and notes [RV] [TV] (`Phase8ReportDataMinimizationTest`).
+- Reports still contain operational identifiers the reports display: plate numbers, driver names, patient names on reservation reports (roles that may see reservations only), costs and odometer readings [RV].
+- Fleet Manager, IT Admin and Dispatcher see all departments; Maintenance sees vehicles, maintenance and fuel only. `department_head` has no `reports.view`, so the department-scoped branch is not reachable [RV].
+
 ### A6. Finance immutability
 
 - `finance_expense_evidence_versions`, `finance_expense_events` and `finance_expense_requests` extend `ImmutableFinanceExpenseRecord`. Its Eloquent `updating` and `deleting` hooks throw `LogicException('Finance expense history is append-only.')` [RV].
 - All Finance foreign keys are `restrict` [RV].
+- **Source fuel record (Phase 8A).** A fuel record that is the source of a Finance expense cannot be edited while a Finance write is `ready`, `dispatching` or `reconciliation_required`, or while Finance holds an accepted revision it has not `RETURNED` (`FinanceExpense::locksSourceFuelLog`, checked in `FuelLogController::update` under the fuel-record and expense row locks). Edits stay possible before the first submission, after Finance returns the expense, and after Finance definitively refused the first write; the `source_changed` eligibility check then requires a new evidence version [RV] [TV] (`Phase8FinanceSourceImmutabilityTest`). Fuel records cannot be deleted at all [RV] [TV].
+- A retry always sends the operation's frozen payload; if the source changed, the send is blocked instead of sending different data [RV].
+- Whether a `REJECTED`, `CANCELLED` or `REVERSED` expense should release its fuel record for editing is an **owner and Finance policy decision**; it is currently kept locked [PO].
 - **Limitation:** immutability is enforced in the application only. There are no database triggers, so raw SQL or a database administrator can still modify the rows [RV].
 
 ### A7. Integration authentication
@@ -139,6 +149,11 @@ Use `mysqldump` when the engine is MySQL. The engine is [PP]. Do not put `-p<pas
 **RPO** (Recovery Point Objective) is how much recent data the hospital can afford to lose. **RTO** (Recovery Time Objective) is how long Fleet may be unavailable. The owner must define both; they are **not** defined in the repository [PP].
 
 **Never restore over production blindly.** Restore into an isolated environment first, verify it, then decide.
+
+- **Prefer an application rollback.** Most failed releases are fixed by redeploying the previous compatible image, not by restoring data. Before relying on that, confirm the previous release works with the current schema [PP].
+- **A restore loses newer data.** Every transaction recorded after the backup point (reservations, dispatches, fuel, Finance states, integration receipts) is lost or must be re-entered and reconciled.
+- **Approval.** Any production restore needs incident-specific approval from the release owner. It is never a routine step [PO].
+- **Keep assets separate.** The database, uploaded files and keys are restored from their own backups and verified separately. Credentials are never written into tickets, logs or chat.
 
 1. **Declare the incident.** Record the time, the symptoms and the decision-maker. Stop changes: no deployments.
 2. **Assess.** Decide whether this is data corruption, accidental deletion, infrastructure loss or a security incident. For a security incident, preserve the evidence first.
