@@ -92,6 +92,7 @@ class DispatchSuitabilityService
                 'latestPreTripChecklist',
                 'latestPostTripChecklist',
                 'activeSanitationLog',
+                'activeMaintenancePlans',
             ])
             ->orderBy('id')
             ->get()
@@ -178,6 +179,7 @@ class DispatchSuitabilityService
             'latestPreTripChecklist',
             'latestPostTripChecklist',
             'activeSanitationLog',
+            'activeMaintenancePlans',
         ]);
         $driver?->loadMissing(['qualifications', 'licenseCodes']);
 
@@ -444,11 +446,7 @@ class DispatchSuitabilityService
      */
     private function maintenancePlanCheck(Vehicle $vehicle): array
     {
-        $evaluations = VehicleMaintenancePlan::query()
-            ->where('vehicle_id', $vehicle->getKey())
-            ->where('status', VehicleMaintenancePlan::STATUS_ACTIVE)
-            ->orderBy('id')
-            ->get()
+        $evaluations = $vehicle->activeMaintenancePlans
             ->map(fn (VehicleMaintenancePlan $plan): array => $this->maintenancePlanDueCalculator->evaluate($plan, $vehicle))
             ->values()
             ->all();
