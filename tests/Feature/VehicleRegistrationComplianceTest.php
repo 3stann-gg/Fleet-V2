@@ -485,6 +485,24 @@ it('requires a reason to correct recorded values but not to renew an expiry', fu
         ->and($logs->firstWhere('action', 'Registration Record Updated')->new_values['mv_file_number'])->toBe('••••2000');
 });
 
+it('round-trips the insurance expiry through the edit form without shifting the date', function () {
+    $manager = p4rManager();
+    $vehicle = p4rVehicle(['insurance_expiry' => '2027-05-31']);
+
+    $served = $this->actingAs($manager)
+        ->getJson(route('vehicles.show', $vehicle))
+        ->assertOk()
+        ->json('vehicle.insurance_expiry');
+
+    // The edit form keeps the first ten characters of the served value, as vehicle-registration.js does.
+    $this->actingAs($manager)
+        ->putJson(route('vehicles.update', $vehicle), p4rUpdate($vehicle->fresh(), ['insurance_expiry' => substr((string) $served, 0, 10)]))
+        ->assertOk();
+
+    expect($served)->toBe('2027-05-31')
+        ->and($vehicle->fresh()->insurance_expiry->toDateString())->toBe('2027-05-31');
+});
+
 it('rejects registration changes from roles without the full vehicle update path', function (string $role, int $status) {
     $vehicle = p4rVehicle(['mv_file_number' => 'MV-1000', 'registration_expiry' => '2027-01-01']);
     $user = User::factory()->create(['role' => $role]);

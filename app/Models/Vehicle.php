@@ -247,7 +247,7 @@ class Vehicle extends Model
         'acquisition_odometer' => 'decimal:2',
         'last_verified_service_date' => 'date:Y-m-d',
         'last_verified_service_odometer' => 'decimal:2',
-        'insurance_expiry' => 'date',
+        'insurance_expiry' => 'date:Y-m-d',
         'tank_capacity' => 'decimal:2',
         'current_fuel' => 'decimal:2',
         'current_odometer' => 'decimal:2',
