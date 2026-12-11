@@ -39,6 +39,8 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 11. **LOG1 trigger prerequisite.** The LOG1 identity migration creates two `BEFORE` triggers. If the production server has binary logging on, creating them needs `SUPER` or `log_bin_trust_function_creators`. The database administrator chooses the method before the release. Do not grant `SUPER` or change the global variable without DBA approval (see R-32).
 12. **Protected PDF prerequisite.** Password-protected report PDFs need the `qpdf` binary (installed by the Dockerfile). Without it they fail closed: users get "could not be created" and no file. Optional settings: `FLEET_QPDF_BINARY` (default `qpdf`) and `FLEET_SECURE_PDF_WORK_PATH` (default `storage/framework/secure-pdf`, must be writable by the web user). Composer now installs `dompdf/dompdf`.
 13. **Announce a maintenance window.** The `ALTER TABLE vehicles` statements may lock the table briefly on MySQL/MariaDB.
+14. **Dependency decision.** The approved lockfile has open Composer advisories (R-37). The owner decides on the proposed minimal upgrade set, which was tested only as a dry run, before the release. Do not run a blanket `composer update` or `npm audit fix --force`.
+15. **Local image verification is not production evidence.** Phase 8B.2 built the tracked Dockerfile and ran it offline on a local machine (R-36). Record the digest of the image that HostForge builds, not the local one.
 
 ## Stage 2: Deployment (manual, owner-executed)
 
@@ -52,7 +54,7 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
    ```
 
    All five pending entries must show as run. If the ledger disagrees with the schema, **stop** and review with the database administrator.
-3. Rebuild the framework caches for the new release:
+3. Rebuild the framework caches for the new release. Run them in **every container that serves traffic** (for example at container start), not only in a one-off release task: a cache written inside a separate task container never reaches the serving containers. The entrypoint does not build these caches (Phase 8B.2, R-44). Whether HostForge runs them is [PP].
 
    ```sh
    php artisan config:cache && php artisan route:cache && php artisan view:cache
@@ -68,7 +70,7 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 3. Smoke-test with an authorized account: login, dashboard and analytics period switch, vehicle list, a maintenance plan view, fuel page, reports page. Do not create real operational records for testing unless the owner approves.
 4. Confirm `fleet:maintenance-reminders` appears in `schedule:list` with its next run at 06:00 Asia/Manila. After the next scheduled run, check that in-app notifications appeared for the authorized roles. Do not trigger the command by hand in production unless approved.
 5. Confirm `qpdf --version` inside the running container. If an authorized user exports a protected PDF, confirm it asks for the password when opened. A "Protected PDF encryption failed" log entry means qpdf is missing or failing.
-6. Watch the application logs for errors during the first hours.
+6. Watch the application logs for errors during the first hours. A 500 response shows the user only an incident reference; search the log for that reference (`Unexpected request failure.`). The log never contains the exception message, SQL or bound values.
 7. Confirm the integrations are unchanged: LOG1/LOG2 status endpoints, Clinical 1 flags and Finance flags are exactly as before.
 
 ## Rollback

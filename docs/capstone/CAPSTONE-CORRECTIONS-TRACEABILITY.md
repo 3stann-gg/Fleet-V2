@@ -39,6 +39,11 @@ The correction topics come from the panel summary of corrections and the earlier
 | — | Client-safe server errors (Phase 8B.1) | Implemented and test-verified; browser-verified with `APP_DEBUG=false` | `b89ff8e` | `App\Support\ClientSafeError`, controller catch blocks | `ClientSafeErrorResponseTest` [TV] | Production log review | — |
 | — | Candidate comparison query count (Phase 8B.1) | Implemented and test-verified; measured on disposable MySQL | `7ae1407` | `DispatchSuitabilityService`, `DispatchController` | `ComparePairsQueryCountTest` [TV] | — | — |
 | — | MySQL race coverage (Phase 8B.1) | Test-verified on disposable MySQL | `4df9d1d` | `tests/MySqlConcurrency/Phase8BusinessConcurrencyTest.php` | business suite 17/17 | Production engine | — |
+| — | Docker image and container verification (Phase 8B.2) | Verified locally (R-36 closed for local verification); production pending | — | `Dockerfile`, `docker/*` | Real-qpdf acceptance in the image, 27/27 | HostForge build and deployed container | — |
+| — | Protected PDF work-folder race (Phase 8B.2) | Implemented and test-verified; container-verified (R-41) | Phase 8B.2 (uncommitted) | `SecureReportPdfRenderer`, `ProtectedPdfEncryptionService` | `ProtectedReportPdfExportTest` [TV] | — | — |
+| — | Insurance expiry round trip (Phase 8B.2) | Implemented and test-verified; browser-verified (R-40) | Phase 8B.2 (uncommitted) | `Vehicle` (`insurance_expiry` cast) | `VehicleRegistrationComplianceTest` [TV] | — | — |
+
+**Phase 8B.2 note.** Rows 2, 3, 9, 10, 11, 12 and 15 were browser-verified on the local container with synthetic data (see R-01). Their remaining verification is now staging and production only. Row 5 adds R-38: module-page PDFs are unprotected and some include confidential fields. Row 3 is unchanged: the recommendation is rule-based, and **trained ML remains not implemented**.
 
 ## Role naming map (row 1)
 
