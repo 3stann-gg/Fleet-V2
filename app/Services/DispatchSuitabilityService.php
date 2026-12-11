@@ -97,25 +97,8 @@ class DispatchSuitabilityService
             ->get()
             ->flatMap(function (Vehicle $vehicle) use ($drivers, $reservation, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): Collection {
                 return $drivers->map(function (Driver $driver) use ($reservation, $vehicle, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): array {
-                    $candidate = $this->evaluate($reservation, $vehicle, $driver);
-                    $eligibility = $this->eligibility->assessForDispatch(
-                        $reservation,
-                        $vehicle,
-                        $driver,
-                        $requireAssignedPair,
-                        conflictCandidates: $conflictCandidates,
-                        defaultDurationHours: $defaultDurationHours,
-                    );
-
                     return [
-                        ...$candidate,
-                        'driver_id' => $driver->id,
-                        'driver_name' => trim("{$driver->first_name} {$driver->last_name}"),
-                        'driver_status' => $driver->status,
-                        'eligibility' => $eligibility->toArray(),
-                        'pair_selectable' => $driver->status === 'Available'
-                            && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true)
-                            && $eligibility->isEligible(),
+                        ...$this->assessPair($reservation, $vehicle, $driver, $requireAssignedPair, $conflictCandidates, $defaultDurationHours),
                         'selected' => (int) $reservation->vehicle_id === (int) $vehicle->id
                             && (int) $reservation->driver_id === (int) $driver->id,
                     ];
@@ -145,6 +128,43 @@ class DispatchSuitabilityService
                 'Not Recommended',
             ],
             'decision_notice' => 'Advisory only. The authorized dispatcher retains final control.',
+        ];
+    }
+
+    /**
+     * The suitability and mandatory eligibility of one pair, as dispatch creation and
+     * reassignment approval apply them. A pair is selectable only when both pass.
+     *
+     * @param  Collection<int, Reservation>|null  $conflictCandidates  Preloaded when assessing many pairs.
+     * @return array<string, mixed>
+     */
+    public function assessPair(
+        Reservation $reservation,
+        Vehicle $vehicle,
+        Driver $driver,
+        bool $requireAssignedPair,
+        ?Collection $conflictCandidates = null,
+        ?int $defaultDurationHours = null,
+    ): array {
+        $candidate = $this->evaluate($reservation, $vehicle, $driver);
+        $eligibility = $this->eligibility->assessForDispatch(
+            $reservation,
+            $vehicle,
+            $driver,
+            $requireAssignedPair,
+            conflictCandidates: $conflictCandidates,
+            defaultDurationHours: $defaultDurationHours,
+        );
+
+        return [
+            ...$candidate,
+            'driver_id' => $driver->id,
+            'driver_name' => trim("{$driver->first_name} {$driver->last_name}"),
+            'driver_status' => $driver->status,
+            'eligibility' => $eligibility->toArray(),
+            'pair_selectable' => $driver->status === 'Available'
+                && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true)
+                && $eligibility->isEligible(),
         ];
     }
 

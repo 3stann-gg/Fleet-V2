@@ -506,6 +506,12 @@
                     vehicle_label: pair?.vehicle_label || "Unknown Vehicle",
                     driver_id: driverId,
                     driver_name: pair?.driver_name || "Unknown Driver",
+                    // Fail closed: only a pair the server marked selectable can be chosen.
+                    selectable: pair?.pair_selectable === true,
+                    reason:
+                        (Array.isArray(pair?.unavailable_reasons) &&
+                            pair.unavailable_reasons[0]) ||
+                        "Does not meet the dispatch requirements.",
                 });
             }
         });
@@ -532,13 +538,29 @@
             return;
         }
 
+        if (!pairs.some((pair) => pair.selectable)) {
+            newDriverSelect.innerHTML = `
+                <option value="">
+                    No eligible vehicle and driver combination
+                </option>
+            `;
+        }
+
         pairs.forEach((pair) => {
             const option = document.createElement("option");
 
             option.value = String(pair.driver_id);
-            option.dataset.vehicleId = String(pair.vehicle_id);
-            option.dataset.driverId = String(pair.driver_id);
             option.textContent = `${pair.vehicle_label} - ${pair.driver_name}`;
+
+            if (pair.selectable) {
+                option.dataset.vehicleId = String(pair.vehicle_id);
+                option.dataset.driverId = String(pair.driver_id);
+            } else {
+                option.value = "";
+                option.disabled = true;
+                option.dataset.ineligible = "true";
+                option.textContent += ` (Not eligible: ${pair.reason})`;
+            }
 
             newDriverSelect.appendChild(option);
         });

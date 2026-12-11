@@ -19,6 +19,7 @@ use App\Services\DispatchRecommendationService;
 use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
 use App\Services\InternalRouteEstimateAttestationService;
+use App\Services\ReservationAssignmentEligibilityService;
 use App\Services\SupplierPickupBooking;
 use App\Support\ClientSafeError;
 use App\Support\Log1ReservationIdentity;
@@ -2858,6 +2859,20 @@ class DispatchController extends Controller
             (int) $dispatch->reservation?->driver_id;
 
         /*
+        | Each pair is assessed with the same suitability and mandatory eligibility rules
+        | that reassignment approval applies, so an ineligible pair is never offered as
+        | selectable. Approval still revalidates the chosen pair before saving.
+        */
+        $reservation = $dispatch->reservation;
+        $suitability = app(DispatchSuitabilityService::class);
+        $eligibilityService = app(ReservationAssignmentEligibilityService::class);
+        $requireAssignedPair = $reservation?->clinical1Receipt() !== null;
+        $defaultDurationHours = $eligibilityService->defaultDurationHours();
+        $conflictCandidates = $reservation
+            ? $eligibilityService->conflictCandidatesForReservation($reservation, $defaultDurationHours)
+            : collect();
+
+        /*
         |--------------------------------------------------------------------------
         | Get Available Vehicle + Driver Pairs
         |--------------------------------------------------------------------------
@@ -2888,7 +2903,13 @@ class DispatchController extends Controller
                         );
                 },
                 'drivers.qualifications',
+                'drivers.licenseCodes',
                 'capabilities',
+                'lastCompletedMaintenance',
+                'latestPreTripChecklist',
+                'latestPostTripChecklist',
+                'activeSanitationLog',
+                'activeMaintenancePlans',
             ])
             ->where(
                 'status',
@@ -2914,7 +2935,7 @@ class DispatchController extends Controller
             ->flatMap(
                 function (
                     Vehicle $vehicle
-                ) use ($dispatch) {
+                ) use ($dispatch, $reservation, $suitability, $requireAssignedPair, $conflictCandidates, $defaultDurationHours) {
                     if (
                         $vehicle->drivers->isEmpty()
                     ) {
@@ -2927,8 +2948,45 @@ class DispatchController extends Controller
                                 Driver $driver
                             ) use (
                                 $vehicle,
-                                $dispatch
+                                $dispatch,
+                                $reservation,
+                                $suitability,
+                                $requireAssignedPair,
+                                $conflictCandidates,
+                                $defaultDurationHours
                             ) {
+                                $assessment = $suitability->assessPair(
+                                    $reservation,
+                                    $vehicle,
+                                    $driver,
+                                    $requireAssignedPair,
+                                    $conflictCandidates,
+                                    $defaultDurationHours,
+                                );
+                                $unavailableReasons = $assessment['pair_selectable']
+                                    ? []
+                                    : collect($assessment['eligibility']['failures'])
+                                        ->pluck('message')
+                                        ->merge($assessment['blocking_concerns'])
+                                        ->merge($assessment['information_gaps'])
+                                        ->filter()
+                                        ->unique()
+                                        ->values()
+                                        ->all();
+                                $driverAdvisory = $driver->qualificationAdvisory($vehicle->vehicle_type);
+                                $driverFailures = collect($assessment['eligibility']['failures'])
+                                    ->filter(fn (array $failure): bool => str_starts_with($failure['code'], 'driver_')
+                                        || str_starts_with($failure['code'], 'license_'));
+
+                                if ($driverFailures->isNotEmpty()) {
+                                    $driverAdvisory = [
+                                        ...$driverAdvisory,
+                                        'state' => 'blocking',
+                                        'label' => 'Not Eligible',
+                                        'message' => $driverFailures->first()['message'],
+                                    ];
+                                }
+
                                 $driverName =
                                     trim(
                                         ($driver->first_name ?? '').
@@ -2978,16 +3036,39 @@ class DispatchController extends Controller
                                         $dispatch->reservation?->requiredCapabilities
                                     ),
 
-                                    'driver_advisory' => $driver->qualificationAdvisory(
-                                        $vehicle->vehicle_type
-                                    ),
+                                    'driver_advisory' => $driverAdvisory,
 
                                     'driver_status' => $driver->status,
+
+                                    'suitability' => [
+                                        'status' => $assessment['status'],
+                                        'label' => $assessment['label'],
+                                        'warnings' => $assessment['warnings'],
+                                        'blocking_concerns' => $assessment['blocking_concerns'],
+                                        'information_gaps' => $assessment['information_gaps'],
+                                    ],
+
+                                    'eligibility' => $assessment['eligibility'],
+
+                                    'license' => $assessment['driver_license']['license_expiry_status'] ?? null,
+
+                                    'registration' => $assessment['registration'],
+
+                                    'insurance' => $assessment['insurance'],
+
+                                    'pair_selectable' => $assessment['pair_selectable'],
+
+                                    'pair_label' => $assessment['pair_selectable']
+                                        ? $assessment['label']
+                                        : 'Not Eligible',
+
+                                    'unavailable_reasons' => $unavailableReasons,
                                 ];
                             }
                         );
                 }
             )
+            ->sortBy(fn (array $pair): int => $pair['pair_selectable'] ? 0 : 1)
             ->values();
 
         return response()->json([

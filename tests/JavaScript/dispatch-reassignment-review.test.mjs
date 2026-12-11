@@ -175,10 +175,20 @@ function createPage({ pairs = [], approveStatus = 200 } = {}) {
 }
 
 const PAIRS = [
-    { vehicle_id: 12, vehicle_label: "Van 12", driver_id: 22, driver_name: "Ana Reyes" },
-    { vehicle_id: 11, vehicle_label: "Van 11", driver_id: 21, driver_name: "Current Driver" },
-    { vehicle_id: 12, vehicle_label: "Van 12", driver_id: 22, driver_name: "Ana Reyes" },
-    { vehicle_id: 13, vehicle_label: "SUV 13", driver_id: 23, driver_name: "Ben Cruz" },
+    { vehicle_id: 12, vehicle_label: "Van 12", driver_id: 22, driver_name: "Ana Reyes", pair_selectable: true },
+    { vehicle_id: 11, vehicle_label: "Van 11", driver_id: 21, driver_name: "Current Driver", pair_selectable: true },
+    { vehicle_id: 12, vehicle_label: "Van 12", driver_id: 22, driver_name: "Ana Reyes", pair_selectable: true },
+    { vehicle_id: 13, vehicle_label: "SUV 13", driver_id: 23, driver_name: "Ben Cruz", pair_selectable: true },
+];
+
+const INELIGIBLE_PAIRS = [
+    { vehicle_id: 12, vehicle_label: "Van 12", driver_id: 22, driver_name: "Ana Reyes", pair_selectable: true, pair_label: "Suitable", unavailable_reasons: [] },
+    {
+        vehicle_id: 12, vehicle_label: "Van 12", driver_id: 24, driver_name: "Expired Licence", pair_selectable: false,
+        pair_label: "Not Eligible", unavailable_reasons: ["Driver's license is expired."],
+        driver_advisory: { label: "Not Eligible", state: "blocking" },
+    },
+    { vehicle_id: 14, vehicle_label: "Van 14", driver_id: 25, driver_name: "Old Registration", unavailable_reasons: ["Registration has expired."] },
 ];
 
 test("review loads only dispatch details and server-validated available pairs", async () => {
@@ -246,6 +256,35 @@ test("a server rejection of the selected pair is shown and keeps the review open
     assert.deepEqual(page.toasts.at(-1), { message: "Pair is no longer eligible.", type: "error" });
     assert.equal(page.modalCalls.includes("hide"), false);
     assert.equal(page.el("btnApproveReassignment").disabled, false);
+});
+
+test("ineligible pairs are shown disabled with their reason and cannot be approved", async () => {
+    const page = createPage({ pairs: INELIGIBLE_PAIRS });
+    await page.openReview();
+    const select = page.el("reviewNewDriver");
+    const options = select.options.slice(1);
+
+    assert.equal(options.length, 3);
+    assert.equal(options[0].disabled, false);
+    assert.equal(options[0].textContent, "Van 12 - Ana Reyes");
+    assert.equal(options[1].disabled, true);
+    assert.equal(options[1].dataset.vehicleId, undefined);
+    assert.match(options[1].textContent, /Not eligible: Driver's license is expired\./);
+    assert.ok(!options[1].textContent.includes("Qualified"));
+    assert.equal(options[2].disabled, true, "a pair without an explicit server approval is never selectable");
+    assert.match(options[2].textContent, /Not eligible: Registration has expired\./);
+
+    select.value = "";
+    await select.dispatch("change");
+    assert.equal(page.el("btnApproveReassignment").disabled, true);
+});
+
+test("only ineligible pairs show that no eligible combination exists", async () => {
+    const page = createPage({ pairs: INELIGIBLE_PAIRS.slice(1) });
+    await page.openReview();
+
+    assert.match(page.el("reviewNewDriver").options[0].textContent, /No eligible vehicle and driver combination/);
+    assert.equal(page.el("btnApproveReassignment").disabled, true);
 });
 
 test("no eligible pair leaves approval disabled", async () => {
