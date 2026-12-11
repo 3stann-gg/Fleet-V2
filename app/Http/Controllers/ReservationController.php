@@ -22,6 +22,7 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -485,8 +486,26 @@ class ReservationController extends Controller
                 $validated['pickup_hospital_id'] = null;
                 $validated['destination_hospital_id'] = null;
 
+                /*
+                | No Fleet migration creates the legacy shipments table; LOG1 deliveries are booked
+                | through LOG1 Deliveries. The legacy numeric path is kept where the table exists.
+                */
+                $shipmentId = $validated['shipment_id'] ?? null;
+
+                if ($shipmentId === null) {
+                    throw new \Exception(
+                        'Select a Logistics shipment, or book the delivery from LOG1 Deliveries.'
+                    );
+                }
+
+                if (! Schema::hasTable((new Shipment)->getTable())) {
+                    throw new \Exception(
+                        'Logistics shipment records are not available in this installation. Book the delivery from LOG1 Deliveries.'
+                    );
+                }
+
                 $shipment = Shipment::find(
-                    $validated['shipment_id']
+                    $shipmentId
                 );
 
                 if (! $shipment) {
