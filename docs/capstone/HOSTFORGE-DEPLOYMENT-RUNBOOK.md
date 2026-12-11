@@ -1,0 +1,75 @@
+# HostForge Deployment Runbook (capstone corrections release)
+
+[Back to index](README.md)
+
+**Status:** This is a prepared procedure. **Nothing in it was executed in Phase 7.** It does not authorize a deployment. Every step that changes state needs explicit approval from the release owner.
+
+## What the repository says about deployment
+
+| Fact | Evidence | Label |
+|---|---|---|
+| The image is built from the tracked `Dockerfile` (`php:8.3-apache`, Composer without dev dependencies, `npm ci && npm run build`) | `Dockerfile` | [RV] |
+| The container starts supervisord with Apache, `schedule:work` and ClamAV | `docker/supervisord.conf` | [RV] |
+| **The entrypoint does not run migrations.** Migrations are a separate, deliberate step. | `docker/fleet-entrypoint.sh` | [RV] |
+| **No deployment workflow exists in the repository.** `.github/workflows/ci.yml` only runs tests on pull requests to `main`. | `.github/workflows` | [RV] |
+| Earlier runbooks describe **manual** HostForge releases: build the approved commit, record the image digest, run migrations as an authorized one-off task, keep the previous digest for rollback. The existing runbooks name `https://fleet.djnrmhs.com` as the Fleet service. | `CLINICAL1-PRODUCTION-RUNBOOK.md`, `CLINICAL1-CONFIRMED-RELEASE-RUNBOOK.md` | [RV] (documentation) |
+| Whether HostForge auto-deploys on a Git push or webhook is **not known**. Do not assume it does or does not. | — | [PP] |
+
+If auto-deploy turns out to be enabled for the branch HostForge tracks, merging to that branch **is** the deployment. In that case, every pre-deployment step below must be finished before the merge.
+
+## Stage 1: Pre-deployment
+
+1. **Reconcile branches.** `feat/capstone-corrections` is local, not pushed, and is based on `ad3f634`. The original workspace holds uncommitted Clinical 2 work. The owner decides how both reach `main`. Phase 7 does not decide this.
+2. **Approve the candidate commit.** Record the exact SHA.
+3. **Green CI on the candidate:** full Pest suite, JS tests, `npm run build`, and Pint.
+4. **MySQL/MariaDB verification.** Complete the isolated checklist in [DATABASE-SCHEMA-AND-ERD.md](DATABASE-SCHEMA-AND-ERD.md#5-mysql--mariadb-verification-checklist-isolated-environment-only).
+5. **Browser verification** of the corrected screens (dashboard analytics, maintenance plans, registration, fuel projection, dispatch recommendation when enabled) in a staging environment with synthetic data.
+6. **Confirm production facts** with the owner, using [PRODUCTION-VERIFICATION-CHECKLIST.md](PRODUCTION-VERIFICATION-CHECKLIST.md): engine and version, persistent storage, scheduler running, cache store.
+7. **Record the rollback point:** the current image digest or revision, the runtime configuration revision, and `migrate:status`.
+8. **Take a fresh backup** of the database and uploaded files, and record its checksum and location (see [DATABASE-SECURITY-AND-BACKUP.md](DATABASE-SECURITY-AND-BACKUP.md#part-b-backup-strategy)).
+9. **Confirm the flag plan.** These flags stay **off** by default unless separately approved:
+   - `FLEET_DISPATCH_RECOMMENDATIONS_ENABLED`
+   - `FLEET_DISPATCH_RECOMMENDATION_TRAFFIC_ENABLED`
+   - `FLEET_ROUTE_PLANNED_*`
+   - `FLEET_ROUTE_PROVENANCE_RECORDING_ENABLED`
+   - every `LOG1_*`, `LOG2_*`, `CLINICAL1_*`, `FINANCE_*` and `FINANCE_EXPENSE_*` flag
+
+   **Keep existing production values unchanged.**
+10. **Optional new setting:** `FLEET_MAINTENANCE_REMINDER_TIME`. It defaults to `06:00` (Asia/Manila) when unset.
+11. **Announce a maintenance window.** The `ALTER TABLE vehicles` statements may lock the table briefly on MySQL/MariaDB.
+
+## Stage 2: Deployment (manual, owner-executed)
+
+1. Build the approved SHA with the tracked Dockerfile in the existing HostForge build, and record the **immutable image digest**.
+2. In **one authorized release task** using that image and the verified production database:
+
+   ```sh
+   php artisan migrate:status --no-interaction
+   php artisan migrate --force --no-interaction   # applies the five additive migrations listed in DATABASE-SCHEMA-AND-ERD.md section 4
+   php artisan migrate:status --no-interaction
+   ```
+
+   All five pending entries must show as run. If the ledger disagrees with the schema, **stop** and review with the database administrator.
+3. Rebuild the framework caches for the new release:
+
+   ```sh
+   php artisan config:cache && php artisan route:cache && php artisan view:cache
+   ```
+
+4. Promote the new image or revision so that it serves traffic.
+5. Restart the container processes so that supervisord's `laravel-scheduler` loads the new code. `schedule:work` keeps running old code until it is restarted.
+
+## Stage 3: Post-deployment
+
+1. `GET /up` returns 200.
+2. Run the read-only checks in [PRODUCTION-VERIFICATION-CHECKLIST.md](PRODUCTION-VERIFICATION-CHECKLIST.md): release, migration status, scheduler listing, flags.
+3. Smoke-test with an authorized account: login, dashboard and analytics period switch, vehicle list, a maintenance plan view, fuel page, reports page. Do not create real operational records for testing unless the owner approves.
+4. Confirm `fleet:maintenance-reminders` appears in `schedule:list` with its next run at 06:00 Asia/Manila. After the next scheduled run, check that in-app notifications appeared for the authorized roles. Do not trigger the command by hand in production unless approved.
+5. Watch the application logs for errors during the first hours.
+6. Confirm the integrations are unchanged: LOG1/LOG2 status endpoints, Clinical 1 flags and Finance flags are exactly as before.
+
+## Rollback
+
+1. Redeploy the **recorded previous image digest** with its configuration.
+2. **Do not run `migrate:rollback`** in production. The five migrations are additive and nullable, so the previous code ignores the new columns and table. Rolling back would delete registration, intake, plan and odometer-provenance data that staff have entered.
+3. If data corruption occurred, follow the restore runbook in [DATABASE-SECURITY-AND-BACKUP.md](DATABASE-SECURITY-AND-BACKUP.md#part-c-restore-and-disaster-recovery-runbook). Never restore over production without verifying first.
