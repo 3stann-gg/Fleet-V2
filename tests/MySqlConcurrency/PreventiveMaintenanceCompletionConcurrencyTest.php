@@ -46,11 +46,15 @@ afterEach(function () use (&$r2cCompletionSettingIds) {
     $r2cCompletionSettingIds = [];
 });
 
+/**
+ * Maintenance is the role that holds maintenance.update under the final RBAC matrix;
+ * Fleet Manager has view-only Maintenance access and is refused with 403.
+ */
 function r2cCompletionUser(): User
 {
     return User::factory()->create([
         'email' => 'r2c-completion-'.str()->uuid().'@example.test',
-        'role' => 'fleet_manager',
+        'role' => 'maintenance',
         'status' => 'active',
     ]);
 }

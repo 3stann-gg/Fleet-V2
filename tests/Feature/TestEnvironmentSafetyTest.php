@@ -378,3 +378,56 @@ it('preserves the dedicated disposable MySQL concurrency harness', function () {
             ->and((string) $connection['force'])->toBe('true');
     }
 });
+
+it('lets only the MySQL concurrency base case replace the ordinary guard', function () {
+    $overrides = [];
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('tests'), FilesystemIterator::SKIP_DOTS));
+    foreach ($files as $file) {
+        if ($file->getExtension() === 'php' && preg_match('/^\s*(?:protected|public)\s+function\s+protectTestEnvironment\(/m', (string) file_get_contents($file->getPathname())) === 1) {
+            $overrides[] = str_replace('\\', '/', substr($file->getPathname(), strlen(base_path()) + 1));
+        }
+    }
+    sort($overrides);
+
+    expect($overrides)->toBe(['tests/MySqlConcurrency/TestCase.php', 'tests/TestCase.php'])
+        ->and(file_get_contents(base_path('tests/TestCase.php')))->toContain('TestEnvironmentGuard::protect($app);')
+        ->and(file_get_contents(base_path('tests/MySqlConcurrency/TestCase.php')))
+        ->toContain('TestEnvironmentGuard::protectDisposableMySql($app);')
+        ->toContain('IsolatedMySqlEnvironment::assertSafe();');
+});
+
+it('keeps the non-database checks in the disposable MySQL guard', function (string $key, mixed $value) {
+    $original = config($key);
+    config([$key => $value]);
+
+    try {
+        expect(fn () => TestEnvironmentGuard::protectDisposableMySql(app()))
+            ->toThrow(RuntimeException::class, 'Unsafe MySQL concurrency test configuration:');
+    } finally {
+        config([$key => $original]);
+    }
+})->with([
+    'SMTP mailer' => ['mail.default', 'smtp'],
+    'database queue' => ['queue.default', 'database'],
+    'ClamAV socket' => ['finance_expenses.clamav_socket', '/run/clamd.sock'],
+]);
+
+it('rejects a non-testing environment in the disposable MySQL guard', function () {
+    $original = app()['env'];
+    app()['env'] = 'local';
+
+    try {
+        expect(fn () => TestEnvironmentGuard::protectDisposableMySql(app()))
+            ->toThrow(RuntimeException::class, 'the application environment must be testing');
+    } finally {
+        app()['env'] = $original;
+    }
+});
+
+it('denies outbound HTTP and DNS in the disposable MySQL guard', function () {
+    TestEnvironmentGuard::protectDisposableMySql(app());
+
+    expect(fn () => Http::get(SAFETY_LOOPBACK_URL))->toThrow(StrayRequestException::class)
+        ->and(fn () => app(FinanceHostResolver::class)->addresses('finance.example.test'))
+        ->toThrow(RuntimeException::class, 'Live DNS resolution is blocked in the test suite.');
+});

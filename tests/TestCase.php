@@ -15,8 +15,17 @@ abstract class TestCase extends BaseTestCase
     {
         $app = parent::createApplication();
 
-        TestEnvironmentGuard::protect($app);
+        $this->protectTestEnvironment($app);
 
         return $app;
+    }
+
+    /**
+     * Apply the ordinary suite's in-memory SQLite safeguards. Only the disposable MySQL
+     * concurrency base case overrides this, with TestEnvironmentGuard::protectDisposableMySql().
+     */
+    protected function protectTestEnvironment(Application $app): void
+    {
+        TestEnvironmentGuard::protect($app);
     }
 }

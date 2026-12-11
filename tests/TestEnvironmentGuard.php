@@ -13,7 +13,9 @@ use RuntimeException;
  * Default-deny safeguards for the ordinary (in-memory SQLite) test suite.
  *
  * The MySQL concurrency suites use their own bootstrap and base test case and keep
- * their own disposable-database guards. Nothing in this class applies to them.
+ * their own disposable-database guards. Their base case applies protectDisposableMySql()
+ * instead of protect(): the same non-database checks and outbound denial, without the
+ * in-memory SQLite rule.
  */
 final class TestEnvironmentGuard
 {
@@ -80,6 +82,45 @@ final class TestEnvironmentGuard
     {
         self::assertApplicationConfiguration($app);
         self::guardDatabaseConnections($app);
+        self::denyOutboundTransports($app);
+    }
+
+    /**
+     * Safeguards for the disposable MySQL concurrency suites.
+     *
+     * The database itself is verified by Tests\MySqlConcurrency\Support\IsolatedMySqlEnvironment
+     * (fixed loopback endpoint, instance sentinel, privilege check and advisory lock). This keeps
+     * the remaining configuration checks and denies outbound HTTP and DNS.
+     */
+    public static function protectDisposableMySql(Application $app): void
+    {
+        $config = $app['config'];
+        $failures = [];
+
+        if (! $app->environment('testing')) {
+            $failures[] = 'the application environment must be testing';
+        }
+
+        if ($app->configurationIsCached()) {
+            $failures[] = 'a cached configuration file is active';
+        }
+
+        if ($config->get('mail.default') !== 'array') {
+            $failures[] = 'mail.default must use a local test driver';
+        }
+
+        if ($config->get('queue.default') !== 'sync') {
+            $failures[] = 'queue.default must use a local test driver';
+        }
+
+        if (filled($config->get('finance_expenses.clamav_socket'))) {
+            $failures[] = 'the ClamAV socket must not be configured';
+        }
+
+        if ($failures !== []) {
+            throw new RuntimeException('Unsafe MySQL concurrency test configuration: '.implode('; ', $failures).'.');
+        }
+
         self::denyOutboundTransports($app);
     }
 
