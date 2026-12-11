@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Driver;
+use App\Models\FinanceExpense;
 use App\Models\FleetSetting;
 use App\Models\FuelLog;
 use App\Models\Vehicle;
@@ -781,6 +782,20 @@ class FuelLogController extends Controller
                 */
                 $fuelLog = FuelLog::lockForUpdate()
                     ->findOrFail($fuelLog->id);
+
+                /*
+                | A fuel record that is the source of a submitted Finance expense stays as Finance
+                | received it. The expense row is locked after the fuel record, in the same order
+                | the Finance workflow uses.
+                */
+                $financeExpense = FinanceExpense::query()
+                    ->where('source_fuel_log_id', $fuelLog->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($financeExpense?->locksSourceFuelLog() === true) {
+                    throw new \RuntimeException('This fuel record is the source of a Finance expense that has been submitted. It cannot be edited unless Finance returns the expense for correction.');
+                }
 
                 $oldAuditValues =
                     $this->getFuelAuditValues(

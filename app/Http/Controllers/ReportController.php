@@ -8,10 +8,25 @@ use App\Models\FuelLog;
 use App\Models\Maintenance;
 use App\Models\Reservation;
 use App\Models\Vehicle;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class ReportController extends Controller
 {
+    /**
+     * Fields that no report view, browser export or server CSV uses. They are removed from every
+     * serialized record, including nested relations, so a report role never receives contact,
+     * licence, receipt or payment details its reports do not need.
+     *
+     * @var array<class-string<Model>, list<string>>
+     */
+    private const UNREPORTED_FIELDS = [
+        Driver::class => ['license_number', 'contact_number', 'email', 'address', 'emergency_contact', 'notes', 'photo', 'user_id'],
+        Reservation::class => ['contact_number', 'notes'],
+        FuelLog::class => ['receipt_number', 'payment_method', 'notes'],
+    ];
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -357,17 +372,17 @@ class ReportController extends Controller
         }
 
         return response()->json([
-            'vehicles' => $vehicles->values(),
+            'vehicles' => $this->minimized($vehicles),
 
-            'drivers' => $drivers->values(),
+            'drivers' => $this->minimized($drivers),
 
-            'reservations' => $reservations->values(),
+            'reservations' => $this->minimized($reservations),
 
-            'dispatches' => $dispatches->values(),
+            'dispatches' => $this->minimized($dispatches),
 
-            'maintenance' => $maintenance->values(),
+            'maintenance' => $this->minimized($maintenance),
 
-            'fuel' => $fuel->values(),
+            'fuel' => $this->minimized($fuel),
 
             'scope' => [
                 'department' => $user->hasRole(
@@ -391,6 +406,34 @@ class ReportController extends Controller
                 'viewOnly' => ! $user->hasPermission('reports.export'),
             ],
         ]);
+    }
+
+    /**
+     * @param  Collection<int, Model>  $records
+     * @return Collection<int, Model>
+     */
+    private function minimized(Collection $records): Collection
+    {
+        $records->each(fn (Model $record) => $this->hideUnreportedFields($record));
+
+        return $records->values();
+    }
+
+    private function hideUnreportedFields(Model $record): void
+    {
+        $record->makeHidden(self::UNREPORTED_FIELDS[$record::class] ?? []);
+
+        foreach ($record->getRelations() as $related) {
+            if ($related instanceof Model) {
+                $this->hideUnreportedFields($related);
+            } elseif ($related instanceof Collection) {
+                $related->each(function (mixed $item): void {
+                    if ($item instanceof Model) {
+                        $this->hideUnreportedFields($item);
+                    }
+                });
+            }
+        }
     }
 
     private function allowedReportTypes(

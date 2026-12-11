@@ -60,4 +60,20 @@ class FinanceExpense extends Model
     {
         return $this->events()->whereNotNull('provider_sequence')->orderBy('provider_sequence');
     }
+
+    /**
+     * Whether Finance holds, or is about to receive, this expense, so its source fuel record must not
+     * change. That is the case while a write is ready, dispatching or awaiting reconciliation, and
+     * while Finance holds an accepted revision it has not returned for correction. Before the first
+     * submission, after Finance returns the expense, and after Finance definitively refused the first
+     * write, the source stays editable; the source_changed eligibility check then requires new evidence.
+     */
+    public function locksSourceFuelLog(): bool
+    {
+        if ($this->operations()->whereIn('state', ['ready', 'dispatching', 'reconciliation_required'])->exists()) {
+            return true;
+        }
+
+        return $this->accepted_revision > 0 && ($this->provider_observation['status'] ?? null) !== 'RETURNED';
+    }
 }

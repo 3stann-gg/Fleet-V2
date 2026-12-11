@@ -115,5 +115,23 @@ class DispatchAssignmentService
             $driver,
             requireAssignedPair: $reservation->clinical1Receipt() !== null,
         );
+
+        $this->assertVehicleDocumentsCurrent($reservation, $vehicle);
+    }
+
+    /**
+     * Applies the dispatch-creation rule for expired registration and insurance again when an
+     * existing dispatch is accepted or started, so a document that expired after the dispatch was
+     * created cannot be used. An unrecorded expiry stays a non-blocking information gap.
+     */
+    private function assertVehicleDocumentsCurrent(Reservation $reservation, Vehicle $vehicle): void
+    {
+        $suitability = $this->suitabilityService->evaluate($reservation, $vehicle);
+
+        foreach (['registration', 'insurance'] as $document) {
+            if (($suitability[$document]['impact'] ?? null) === 'blocking') {
+                throw new RuntimeException($suitability[$document]['message']);
+            }
+        }
     }
 }
