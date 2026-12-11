@@ -41,6 +41,9 @@ return Application::configure(basePath: dirname(__DIR__))
                 Request::HEADER_X_FORWARDED_PROTO
         );
 
+        // A protected file is encrypted with exactly the password typed, spaces included.
+        $middleware->trimStrings(except: ['export_password', 'export_password_confirmation']);
+
         $middleware->web(append: [RejectRetiredFinanceAccounts::class]);
 
         $middleware->alias([

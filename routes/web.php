@@ -125,6 +125,11 @@ Route::middleware([
         [SecureReportExportController::class, 'downloadCsv']
     )->name('reports.export.csv');
 
+    Route::post(
+        '/reports/secure-export/protected-pdf',
+        [SecureReportExportController::class, 'downloadProtectedPdf']
+    )->middleware('throttle:10,1')->name('reports.export.protected-pdf');
+
     Route::get(
         '/settings/data',
         [SettingsController::class, 'show']

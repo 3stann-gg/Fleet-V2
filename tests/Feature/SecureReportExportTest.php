@@ -186,24 +186,49 @@ it('honestly rejects protected csv when encrypted zip is unavailable', function 
         );
 });
 
-it('authorizes native jsPDF protection with a separate file password', function () {
+it('fails closed on a protected PDF instead of authorizing weak browser encryption', function (string $context, ?string $reportType, string $message) {
     $user = User::factory()->create(['role' => 'dispatcher']);
 
     $response = secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'context' => $context,
+            'report_type' => $reportType,
             'format' => 'pdf',
             'protected_file' => true,
             'export_password' => 'separate-secret',
             'export_password_confirmation' => 'separate-secret',
         ]));
 
-    $response->assertOk()
-        ->assertJsonMissing(['export_password' => 'separate-secret']);
+    $response->assertUnprocessable()
+        ->assertJsonPath('errors.protected_file.0', $message);
 
-    $audit = AuditLog::query()->latest('id')->firstOrFail();
+    expect($response->getContent())->not->toContain('separate-secret')
+        ->and(AuditLog::query()->where('module', 'Reports')->count())->toBe(0)
+        ->and(session()->has('secure_report_export_confirmed_at'))->toBeFalse()
+        ->and(json_encode(session()->all()))->not->toContain('separate-secret');
+})->with([
+    'reports, which use the protected download' => ['reports', 'overview', 'Password-protected report PDFs are created by the protected PDF download. No file was created.'],
+    'dispatch module' => ['dispatch', null, 'Password-protected PDF is available from Reports & Analytics, where the server creates and encrypts the file. No file was created.'],
+]);
 
-    expect($audit->new_values['protected_file'])->toBeTrue()
-        ->and(json_encode($audit->toArray()))->not->toContain('separate-secret');
+it('still authorizes an unprotected PDF after the protected attempt is refused', function () {
+    $user = User::factory()->create(['role' => 'dispatcher']);
+
+    secureExportClient($this)->actingAs($user)
+        ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'format' => 'pdf',
+            'protected_file' => true,
+            'export_password' => 'separate-secret',
+            'export_password_confirmation' => 'separate-secret',
+        ]))
+        ->assertUnprocessable();
+
+    secureExportClient($this)->actingAs($user)
+        ->postJson(route('reports.export.authorize'), secureExportPayload(['format' => 'pdf']))
+        ->assertOk()
+        ->assertJsonPath('authorized', true);
+
+    expect(AuditLog::query()->latest('id')->firstOrFail()->new_values['protected_file'])->toBeFalse();
 });
 
 it('logs successful authorization without account or export passwords', function () {
@@ -289,14 +314,15 @@ it('downloads a scoped filtered csv and logs its record count', function () {
         ->and(AuditLog::query()->latest('id')->firstOrFail()->new_values['record_count'])->toBe(1);
 });
 
-it('keeps csrf middleware on both secure export routes', function () {
+it('keeps csrf middleware on every secure export route', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes())
         ->filter(fn ($route) => in_array($route->getName(), [
             'reports.export.authorize',
             'reports.export.csv',
+            'reports.export.protected-pdf',
         ], true));
 
-    expect($routes)->toHaveCount(2);
+    expect($routes)->toHaveCount(3);
 
     foreach ($routes as $route) {
         expect($route->gatherMiddleware())->toContain('web');

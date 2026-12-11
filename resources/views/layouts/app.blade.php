@@ -56,6 +56,8 @@
             @json(route('reports.export.authorize'));
         window.SECURE_EXPORT_CSV_URL =
             @json(route('reports.export.csv'));
+        window.SECURE_EXPORT_PROTECTED_PDF_URL =
+            @json(route('reports.export.protected-pdf'));
         window.SECURE_EXPORT_ALLOWED =
             @json(auth()->user()?->hasPermission('reports.export') === true);
     </script>

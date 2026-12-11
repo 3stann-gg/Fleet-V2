@@ -87,7 +87,7 @@ class SecureReportExportRequest extends FormRequest
             'protected_file' => ['required', 'boolean'],
             'export_password' => [
                 'nullable', 'required_if:protected_file,true', 'string',
-                'min:8', 'max:1024', 'confirmed',
+                'min:8', 'max:1024', 'confirmed', 'not_regex:/[\x00-\x1F\x7F]/',
             ],
             'filters' => [
                 'nullable',
@@ -116,6 +116,7 @@ class SecureReportExportRequest extends FormRequest
         return [
             'export_password.confirmed' => 'Export file passwords do not match.',
             'export_password.min' => 'The export file password must be at least 8 characters.',
+            'export_password.not_regex' => 'The export file password cannot contain line breaks or other control characters.',
             'format.in' => 'This export format is not supported here.',
             'report_type.in' => 'This report type is not supported.',
             'filters.date_range.in' => 'This date range is not supported.',

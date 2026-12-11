@@ -42,6 +42,7 @@ function element(extra = {}) {
 function loadExportScripts(responses) {
     const requests = [];
     const toasts = [];
+    const downloads = [];
     const pdfOptions = [];
     const documentListeners = {};
     const elements = {
@@ -81,6 +82,7 @@ function loadExportScripts(responses) {
         SECURE_EXPORT_ALLOWED: true,
         SECURE_EXPORT_AUTHORIZE_URL: "/reports/secure-export/authorize",
         SECURE_EXPORT_CSV_URL: "/reports/secure-export/csv",
+        SECURE_EXPORT_PROTECTED_PDF_URL: "/reports/secure-export/protected-pdf",
         FleetRBAC: { hasPermission: (module, key) => module === "reports" && key === "canExport" },
         jspdf: { jsPDF: FakePdf },
         showToast: (message, type) => toasts.push({ message, type }),
@@ -104,7 +106,7 @@ function loadExportScripts(responses) {
         querySelector: () => ({ getAttribute: () => "synthetic-csrf-token" }),
         querySelectorAll: () => [],
         addEventListener: (type, handler) => { documentListeners[type] = handler; },
-        createElement: () => ({ click() {}, remove() {} }),
+        createElement: () => ({ click() { downloads.push(this.download); }, remove() {} }),
         body: { appendChild() {} },
     };
 
@@ -112,7 +114,11 @@ function loadExportScripts(responses) {
         window,
         document,
         console: { error() {} },
-        URL,
+        URL: class extends URL {
+            static createObjectURL() { return "blob:synthetic"; }
+
+            static revokeObjectURL() {}
+        },
         Date,
         Number,
         JSON,
@@ -131,8 +137,9 @@ function loadExportScripts(responses) {
             return {
                 ok: next.status >= 200 && next.status < 300,
                 status: next.status,
-                headers: { get: () => null },
+                headers: { get: (name) => next.headers?.[name.toLowerCase()] ?? null },
                 json: async () => next.body,
+                blob: async () => ({ size: 1 }),
             };
         },
     });
@@ -162,6 +169,7 @@ function loadExportScripts(responses) {
 
     const pdfButton = button("exportReportsPDF", () => vm.runInContext("exportReportsToPdf()", context));
     const printButton = button("printReports", () => {});
+    const dispatchPdfButton = button("exportDispatchPDF", () => {});
 
     async function settle() {
         for (let index = 0; index < 10; index += 1) {
@@ -174,37 +182,99 @@ function loadExportScripts(responses) {
         await settle();
     }
 
-    return { window, elements, requests, toasts, pdfOptions, pdfButton, printButton, submitModal, settle };
+    return { window, elements, requests, toasts, downloads, pdfOptions, pdfButton, printButton, dispatchPdfButton, submitModal, settle };
 }
 
-test("a protected report PDF passes the separate file password to jsPDF exactly once", async () => {
-    const page = loadExportScripts([{ status: 200, body: { authorized: true, expires_in: 300 } }]);
+const PROTECTED_PDF_RESPONSE = {
+    status: 200,
+    headers: {
+        "content-type": "application/pdf",
+        "content-disposition": "attachment; filename=\"fleet_overview_report_2026-12-11_protected.pdf\"",
+        "x-export-confirmation-expires-in": "300",
+    },
+};
 
-    page.pdfButton.click();
-    assert.ok(page.elements.secureExportModal.classList.contains("show"));
-
+function fillProtectedPdfForm(page) {
     page.elements.secureExportCurrentPassword.value = "account-password";
     page.elements.secureExportProtectedFile.checked = true;
     page.elements.secureExportFilePassword.value = "file-password-123";
     page.elements.secureExportFilePasswordConfirmation.value = "file-password-123";
+}
+
+test("a protected Reports PDF is created by the server and never by the browser", async () => {
+    const page = loadExportScripts([PROTECTED_PDF_RESPONSE]);
+
+    page.pdfButton.click();
+    assert.ok(page.elements.secureExportModal.classList.contains("show"));
+    assert.equal(page.elements.secureExportProtectedFile.disabled, false);
+    assert.match(page.elements.secureExportProtectionHint.textContent, /AES-256/);
+
+    fillProtectedPdfForm(page);
     await page.submitModal();
 
     assert.equal(page.requests.length, 1);
-    assert.equal(page.requests[0].url, "/reports/secure-export/authorize");
-    assert.equal(page.requests[0].options.method, "POST");
-    assert.ok(!page.requests[0].url.includes("password"));
+    assert.equal(page.requests[0].url, "/reports/secure-export/protected-pdf");
+    assert.equal(page.requests[0].body.protected_file, true);
     assert.equal(page.requests[0].body.format, "pdf");
     assert.equal(page.requests[0].body.report_type, "overview");
-    assert.equal(page.requests[0].body.protected_file, true);
-
-    assert.equal(page.pdfOptions.length, 1);
-    assert.equal(page.pdfOptions[0].encryption.userPassword, "file-password-123");
+    assert.equal(page.requests[0].body.export_password, "file-password-123");
+    assert.match(page.requests[0].options.headers.Accept, /^application\/json,/);
+    assert.deepEqual(page.downloads, ["fleet_overview_report_2026-12-11_protected.pdf"]);
+    assert.equal(page.pdfOptions.length, 0);
     assert.deepEqual({ ...page.window.consumeSecurePdfEncryption() }, {});
+    assert.ok(page.toasts.some((toast) => toast.type === "success" && /Password-protected PDF/.test(toast.message)));
+    assert.ok(!page.elements.secureExportModal.classList.contains("show"));
+    assert.equal(page.elements.secureExportFilePassword.value, "");
+    assert.equal(page.elements.secureExportFilePasswordConfirmation.value, "");
+});
+
+test("a module page PDF cannot be protected and a tampered submit sends nothing", async () => {
+    const page = loadExportScripts([]);
+
+    page.dispatchPdfButton.click();
+    assert.equal(page.elements.secureExportProtectedFile.disabled, true);
+    assert.match(page.elements.secureExportProtectionHint.textContent, /Reports & Analytics/);
+
+    fillProtectedPdfForm(page);
+    await page.submitModal();
+
+    assert.equal(page.requests.length, 0);
+    assert.equal(page.downloads.length, 0);
+    assert.equal(page.pdfOptions.length, 0);
+    assert.match(page.elements.secureExportError.textContent, /Reports & Analytics/);
     assert.equal(page.elements.secureExportCurrentPassword.value, "");
     assert.equal(page.elements.secureExportFilePassword.value, "");
 });
 
-test("a later PDF in the confirmation window still offers file protection with an optional account password", async () => {
+test("a failed or non-PDF protected response downloads nothing and falls back to nothing", async (t) => {
+    const serverMessage = "The password-protected PDF could not be created on this server. No file was created.";
+    const cases = [
+        { status: 503, headers: { "content-type": "application/json" }, body: { message: serverMessage } },
+        { status: 200, headers: { "content-type": "text/html" }, body: {} },
+    ];
+
+    for (const response of cases) {
+        await t.test(`HTTP ${response.status} ${response.headers["content-type"]}`, async () => {
+            const page = loadExportScripts([response]);
+
+            page.pdfButton.click();
+            fillProtectedPdfForm(page);
+            await page.submitModal();
+
+            assert.equal(page.requests.length, 1);
+            assert.equal(page.downloads.length, 0);
+            assert.equal(page.pdfOptions.length, 0);
+            assert.ok(page.elements.secureExportModal.classList.contains("show"));
+            assert.equal(
+                page.elements.secureExportError.textContent,
+                response.status === 503 ? serverMessage : "Unable to export this report.",
+            );
+            assert.equal(page.elements.secureExportFilePassword.value, "");
+        });
+    }
+});
+
+test("a later unprotected PDF in the confirmation window needs no account password and is never encrypted", async () => {
     const page = loadExportScripts([
         { status: 200, body: { authorized: true, expires_in: 300 } },
         { status: 200, body: { authorized: true, expires_in: 300 } },
@@ -219,14 +289,11 @@ test("a later PDF in the confirmation window still offers file protection with a
     page.pdfButton.click();
     assert.ok(page.elements.secureExportModal.classList.contains("show"));
     assert.equal(page.elements.secureExportCurrentPassword.required, false);
-
-    page.elements.secureExportProtectedFile.checked = true;
-    page.elements.secureExportFilePassword.value = "second-file-password";
-    page.elements.secureExportFilePasswordConfirmation.value = "second-file-password";
     await page.submitModal();
 
     assert.equal(page.requests[1].body.current_password, null);
-    assert.equal(page.pdfOptions[1].encryption.userPassword, "second-file-password");
+    assert.equal(page.requests[1].body.protected_file, false);
+    assert.equal(page.pdfOptions[1].encryption, undefined);
 });
 
 test("rapid repeated print clicks send a single authorization request", async () => {
