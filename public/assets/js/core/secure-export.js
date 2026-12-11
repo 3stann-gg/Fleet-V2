@@ -258,7 +258,8 @@
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Accept: "text/csv, application/json",
+        // JSON first, so a refusal comes back as a JSON error instead of a redirect to a page.
+        Accept: "application/json, text/csv",
         "X-CSRF-TOKEN": csrfToken,
       },
       body: JSON.stringify({
@@ -274,7 +275,8 @@
       }),
     });
 
-    if (!response.ok) {
+    // Never save anything but the CSV itself (for example an HTML page) as the report file.
+    if (!response.ok || !(response.headers.get("Content-Type") || "").startsWith("text/csv")) {
       const payload = await response.json().catch(() => ({}));
       const error = new Error(payload.message || "Unable to export this report.");
       error.status = response.status;

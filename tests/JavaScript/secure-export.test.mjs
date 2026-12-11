@@ -170,6 +170,7 @@ function loadExportScripts(responses) {
     const pdfButton = button("exportReportsPDF", () => vm.runInContext("exportReportsToPdf()", context));
     const printButton = button("printReports", () => {});
     const dispatchPdfButton = button("exportDispatchPDF", () => {});
+    const csvButton = button("exportReportsExcel", () => {});
 
     async function settle() {
         for (let index = 0; index < 10; index += 1) {
@@ -182,7 +183,7 @@ function loadExportScripts(responses) {
         await settle();
     }
 
-    return { window, elements, requests, toasts, downloads, pdfOptions, pdfButton, printButton, dispatchPdfButton, submitModal, settle };
+    return { window, elements, requests, toasts, downloads, pdfOptions, pdfButton, printButton, dispatchPdfButton, csvButton, submitModal, settle };
 }
 
 const PROTECTED_PDF_RESPONSE = {
@@ -272,6 +273,31 @@ test("a failed or non-PDF protected response downloads nothing and falls back to
             assert.equal(page.elements.secureExportFilePassword.value, "");
         });
     }
+});
+
+test("a refused CSV download never saves the returned page as the report file", async () => {
+    const page = loadExportScripts([
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: {} },
+        { status: 422, headers: { "content-type": "application/json" }, body: { message: "Password confirmation failed.", errors: { current_password: ["Password confirmation failed."] } } },
+        { status: 200, headers: { "content-type": "text/csv; charset=UTF-8", "content-disposition": "attachment; filename=fleet_overview_report_2026-12-11.csv" } },
+    ]);
+
+    for (const expectedDownloads of [0, 0]) {
+        page.csvButton.click();
+        page.elements.secureExportCurrentPassword.value = "account-password";
+        await page.submitModal();
+        assert.equal(page.downloads.length, expectedDownloads);
+        assert.ok(page.elements.secureExportModal.classList.contains("show"));
+        assert.ok(!page.toasts.some((toast) => toast.type === "success"));
+    }
+    assert.equal(page.elements.secureExportCurrentPasswordError.textContent, "Password confirmation failed.");
+
+    page.elements.secureExportCurrentPassword.value = "account-password";
+    await page.submitModal();
+
+    assert.deepEqual(page.downloads, ["fleet_overview_report_2026-12-11.csv"]);
+    assert.ok(page.requests.every((request) => /^application\/json,/.test(request.options.headers.Accept)));
+    assert.ok(page.toasts.some((toast) => toast.type === "success"));
 });
 
 test("a later unprotected PDF in the confirmation window needs no account password and is never encrypted", async () => {
