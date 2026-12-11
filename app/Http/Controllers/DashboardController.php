@@ -81,6 +81,9 @@ class DashboardController extends Controller
             'canOpenDrivers' => $user->canViewModule('drivers'),
 
             'canOpenMaintenance' => $user->canViewModule('maintenance'),
+
+            // Mirrors the gate on GET /tracking/vehicles so the map never requests it unauthorized.
+            'canViewVehicleTracking' => $user->can('vehicles.view'),
         ];
 
         /*

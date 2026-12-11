@@ -22,6 +22,11 @@ async function loadDashboardVehicleMarkers() {
         return;
     }
 
+    // Live vehicle positions are requested only by roles the server lets read them.
+    if (!canDashboardOpen("canViewVehicleTracking")) {
+        return;
+    }
+
     try {
         const response = await fetch("/tracking/vehicles", {
             headers: {
