@@ -148,7 +148,7 @@ class SettingsController extends Controller
         }
 
         $record = DB::transaction(function () use ($patch, $request): FleetSetting {
-            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $record = FleetSetting::lockCurrentForUpdate();
             $settings = $record->settings ?? [];
             $general = $settings['general'] ?? [];
             abort_unless(is_array($general), 422, 'The stored General Fleet settings are invalid.');
@@ -196,7 +196,7 @@ class SettingsController extends Controller
         $station = ['id' => $input['id'], 'name' => $input['name'], 'contractType' => 'Contractual', 'active' => (bool) $input['active']];
 
         $record = DB::transaction(function () use ($request, $station): FleetSetting {
-            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $record = FleetSetting::lockCurrentForUpdate();
             $settings = $record->settings ?? [];
             $fuel = $settings['fuel'] ?? [];
             abort_unless(is_array($fuel), 422, 'The stored Fuel settings are invalid.');

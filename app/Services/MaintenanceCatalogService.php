@@ -60,7 +60,7 @@ class MaintenanceCatalogService
         $field = "settings.maintenance.{$list}.0";
 
         return DB::transaction(function () use ($list, $entry, $field, $actorId): array {
-            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $record = FleetSetting::lockCurrentForUpdate();
             $settings = $record->settings ?? [];
             $maintenance = $settings['maintenance'] ?? [];
             abort_unless(is_array($maintenance), 422, 'The stored Maintenance settings are invalid.');

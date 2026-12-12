@@ -27,7 +27,12 @@ final class Phase8BusinessConcurrencyWorker
         'p8_finance_submission_hold',
         'p8_fuel_edit',
         'p8_maintenance_reminders',
+        'p8_settings_catalog_save',
+        'p8_settings_fuel_station_save',
     ];
+
+    /** @var list<string> */
+    private const ISOLATION_LEVELS = ['REPEATABLE READ', 'READ COMMITTED'];
 
     /** Milliseconds the Finance participant keeps its locks after the editor has started. */
     private const FINANCE_HOLD_MILLISECONDS = 600;
@@ -49,6 +54,17 @@ final class Phase8BusinessConcurrencyWorker
             'p8_finance_submission_hold' => $this->holdFinanceSubmission($payload),
             'p8_fuel_edit' => $this->editFuel($payload),
             'p8_maintenance_reminders' => $this->checkReminders($payload),
+            'p8_settings_catalog_save' => $this->saveSettingsEntry($payload, 'settings.maintenance-catalog.update', [
+                'maintenance' => ['providers' => [[
+                    'id' => (string) $payload['entry_id'], 'name' => (string) $payload['entry_name'],
+                    'type' => 'Workshop', 'contractType' => 'Contractual', 'active' => true,
+                ]]],
+            ]),
+            'p8_settings_fuel_station_save' => $this->saveSettingsEntry($payload, 'settings.fuel-stations.update', [
+                'fuel' => ['fuelStations' => [[
+                    'id' => (string) $payload['entry_id'], 'name' => (string) $payload['entry_name'], 'active' => true,
+                ]]],
+            ]),
         };
 
         return ['connection_id' => (int) $identity->connection_id, ...$result];
@@ -156,6 +172,42 @@ final class Phase8BusinessConcurrencyWorker
         return [
             'outcome' => 'checked',
             'visible' => FleetNotification::query()->where('user_id', $user->id)->count(),
+        ];
+    }
+
+    /**
+     * Sends one production narrow settings save (maintenance catalog or fuel station) as the
+     * Fleet Manager, at the requested session isolation level, once every participant is ready.
+     *
+     * @param  array<string, int|string|null>  $payload
+     * @param  array<string, mixed>  $settings
+     * @return array<string, int|string|null>
+     */
+    private function saveSettingsEntry(array $payload, string $routeName, array $settings): array
+    {
+        $isolation = (string) ($payload['isolation'] ?? 'REPEATABLE READ');
+
+        if (! in_array($isolation, self::ISOLATION_LEVELS, true)) {
+            throw new \InvalidArgumentException("Unsupported isolation level: {$isolation}");
+        }
+
+        DB::statement("SET SESSION TRANSACTION ISOLATION LEVEL {$isolation}");
+        Auth::loginUsingId((int) $payload['user_id']);
+        $request = Request::create(route($routeName, absolute: false), 'PUT', ['settings' => $settings], server: [
+            'HTTP_ACCEPT' => 'application/json', 'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ]);
+
+        $this->wait($payload, 'start');
+        $started = hrtime(true);
+        $kernel = app(HttpKernel::class);
+        $response = $kernel->handle($request);
+        $kernel->terminate($request, $response);
+
+        return [
+            'outcome' => $response->getStatusCode() === 200 ? 'saved' : 'save_rejected',
+            'elapsed_ms' => (int) ((hrtime(true) - $started) / 1e6),
+            'http_status' => $response->getStatusCode(),
+            'isolation' => (string) DB::selectOne('SELECT @@transaction_isolation AS level')->level,
         ];
     }
 

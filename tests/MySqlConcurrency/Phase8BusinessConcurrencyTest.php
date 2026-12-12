@@ -193,3 +193,42 @@ it('rejects a fuel edit that races a Finance submission holding the source recor
         ->and($fuelLog->fresh()->getAttributes())->toBe($before)
         ->and($expense->operations()->count())->toBe(1);
 });
+
+it('keeps both entries in one settings record when two first-ever narrow settings saves race', function (string $isolation, string $secondAction) {
+    FleetSetting::query()->delete();
+    $auditFloor = (int) AuditLog::query()->max('id');
+    $manager = fn (): int => User::factory()->create(['email' => 'p8-settings-'.str()->uuid().'@example.test', 'role' => 'fleet_manager', 'status' => 'active'])->id;
+    $suffix = str()->upper(str()->random(6));
+
+    $results = p8RunWorkers([
+        'catalog' => ['action' => 'p8_settings_catalog_save', 'payload' => [
+            'user_id' => $manager(), 'isolation' => $isolation, 'entry_id' => 'provider_p8c_'.$suffix, 'entry_name' => 'P8C Race Workshop '.$suffix,
+        ]],
+        'other' => ['action' => $secondAction, 'payload' => [
+            'user_id' => $manager(), 'isolation' => $isolation, 'entry_id' => 'other_p8c_'.$suffix, 'entry_name' => 'P8C Race Entry '.$suffix,
+        ]],
+    ], ['start']);
+
+    $rows = FleetSetting::query()->orderBy('id')->get();
+    $current = $rows->last()?->settings ?? [];
+    $providers = collect($current['maintenance']['providers'] ?? [])->pluck('id');
+    $stations = collect($current['fuel']['fuelStations'] ?? [])->pluck('id');
+    $audits = AuditLog::query()->where('id', '>', $auditFloor)->where('module', 'Settings')->get();
+
+    try {
+        expect(collect($results)->pluck('isolation')->unique()->all())->toBe([str_replace(' ', '-', $isolation)])
+            ->and(collect($results)->pluck('http_status')->all())->toBe([200, 200])
+            ->and($rows)->toHaveCount(1)
+            ->and($providers->contains('provider_p8c_'.$suffix))->toBeTrue()
+            ->and($secondAction === 'p8_settings_fuel_station_save' ? $stations->contains('other_p8c_'.$suffix) : $providers->contains('other_p8c_'.$suffix))->toBeTrue()
+            ->and($audits)->toHaveCount(2)
+            ->and($audits->pluck('auditable_id')->unique()->all())->toBe([$rows->first()->id]);
+    } finally {
+        FleetSetting::query()->delete();
+    }
+})->with([
+    'repeatable read, catalog and fuel station' => ['REPEATABLE READ', 'p8_settings_fuel_station_save'],
+    'repeatable read, two catalog entries' => ['REPEATABLE READ', 'p8_settings_catalog_save'],
+    'read committed, catalog and fuel station' => ['READ COMMITTED', 'p8_settings_fuel_station_save'],
+    'read committed, two catalog entries' => ['READ COMMITTED', 'p8_settings_catalog_save'],
+]);
