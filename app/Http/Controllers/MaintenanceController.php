@@ -8,9 +8,13 @@ use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
 use App\Services\MaintenanceAuthorityChangedException;
+use App\Services\MaintenanceCatalogService;
 use App\Services\MaintenanceClassificationService;
 use App\Services\MySqlDeadlockRetryService;
 use App\Services\PreventiveMaintenanceRecurrenceCalculator;
+use App\Services\VehicleMaintenancePlanningService;
+use App\Services\VehicleOdometerService;
+use App\Support\ClientSafeError;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -36,7 +40,32 @@ class MaintenanceController extends Controller
         private MaintenanceClassificationService $maintenanceClassificationService,
         private MySqlDeadlockRetryService $deadlockRetryService,
         private PreventiveMaintenanceRecurrenceCalculator $preventiveMaintenanceRecurrenceCalculator,
+        private VehicleMaintenancePlanningService $maintenancePlanning,
     ) {}
+
+    /**
+     * A work order linked to a configured maintenance plan follows the plan's schedule, so it
+     * cannot also carry its own recurrence. The plan must be active, belong to the vehicle and
+     * have no other open work order.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function assertMaintenancePlanLink(array $values, int $vehicleId, ?int $ignoreMaintenanceId = null): void
+    {
+        $planId = $values['vehicle_maintenance_plan_id'] ?? null;
+
+        if ($planId === null || $planId === '') {
+            return;
+        }
+
+        if (! empty($values['recurrence_frequency'])) {
+            throw ValidationException::withMessages([
+                'vehicle_maintenance_plan_id' => 'A work order linked to a maintenance plan cannot also use its own weekly or monthly recurrence.',
+            ]);
+        }
+
+        $this->maintenancePlanning->assertPlanLinkable((int) $planId, $vehicleId, $ignoreMaintenanceId);
+    }
 
     private function calculateCompletedRecurringNextSchedule(
         Maintenance $maintenance,
@@ -531,70 +560,13 @@ class MaintenanceController extends Controller
             $settings['maintenance'] ?? [];
         /*
         |--------------------------------------------------------------------------
-        | Default service types
-        |--------------------------------------------------------------------------
-        | Used only when serviceTypes is not yet configured
-        |--------------------------------------------------------------------------
-        */
-        $defaultServiceTypes = [
-            [
-                'id' => 'preventive_maintenance',
-                'name' => 'Preventive Maintenance',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'corrective_repair',
-                'name' => 'Corrective Repair',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'inspection',
-                'name' => 'Inspection',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'oil_change',
-                'name' => 'Oil Change',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'tire_service',
-                'name' => 'Tire Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'brake_service',
-                'name' => 'Brake Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'engine_service',
-                'name' => 'Engine Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'other',
-                'name' => 'Other',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-        ];
-        /*
-        |--------------------------------------------------------------------------
         | Service Types
         |--------------------------------------------------------------------------
         */
         $serviceTypes =
             is_array($maintenanceSettings['serviceTypes'] ?? null)
                 ? $maintenanceSettings['serviceTypes']
-                : $defaultServiceTypes;
+                : MaintenanceCatalogService::BUILT_IN_SERVICE_TYPES;
         $activeServiceTypes = collect($serviceTypes)
             ->filter(function ($service) {
                 return is_array($service)
@@ -1041,6 +1013,10 @@ class MaintenanceController extends Controller
                     'required',
                     'exists:vehicles,id',
                 ],
+                'vehicle_maintenance_plan_id' => [
+                    'nullable',
+                    'integer',
+                ],
                 'maintenance_type' => [
                     'required',
                     'string',
@@ -1188,6 +1164,8 @@ class MaintenanceController extends Controller
                     );
                 }
 
+                $this->assertMaintenancePlanLink($validated, (int) $vehicle->id);
+
                 /*
                 |--------------------------------------------------------------------------
                 | Create Maintenance
@@ -1242,10 +1220,12 @@ class MaintenanceController extends Controller
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1327,6 +1307,11 @@ class MaintenanceController extends Controller
                     Rule::excludeIf($isLifecycleTransition),
                     'required',
                     'exists:vehicles,id',
+                ],
+                'vehicle_maintenance_plan_id' => [
+                    Rule::excludeIf($isLifecycleTransition),
+                    'nullable',
+                    'integer',
                 ],
                 'maintenance_type' => [
                     Rule::excludeIf($isLifecycleTransition),
@@ -1600,6 +1585,23 @@ class MaintenanceController extends Controller
                         $maintenance->fill($validated);
 
                         if (
+                            ! $isLifecycleTransition &&
+                            $maintenance->isDirty(['vehicle_maintenance_plan_id', 'vehicle_id'])
+                        ) {
+                            if ($currentStatus !== 'Scheduled' && $maintenance->isDirty('vehicle_maintenance_plan_id')) {
+                                throw ValidationException::withMessages([
+                                    'vehicle_maintenance_plan_id' => 'The maintenance plan link can only be changed while the work order is Scheduled.',
+                                ]);
+                            }
+
+                            $this->assertMaintenancePlanLink(
+                                $maintenance->only(['vehicle_maintenance_plan_id', 'recurrence_frequency']),
+                                $newVehicleId,
+                                (int) $maintenance->id,
+                            );
+                        }
+
+                        if (
                             $maintenanceSettings['requireCost'] &&
                             $newStatus === 'Completed' &&
                             (
@@ -1729,6 +1731,28 @@ class MaintenanceController extends Controller
                                     $calculatedNextSchedule;
                             }
 
+                            $this->maintenancePlanning->recordCompletion(
+                                $maintenance,
+                                (string) $validated['completion_date'],
+                                $validated['odometer'] ?? $maintenance->odometer,
+                            );
+
+                            /*
+                            | A completed service reading feeds the vehicle odometer through the shared
+                            | forward-only rule, so plan anchors never sit above the current reading.
+                            */
+                            $serviceOdometer = $validated['odometer'] ?? $maintenance->odometer;
+
+                            if ($serviceOdometer !== null && $serviceOdometer !== '') {
+                                app(VehicleOdometerService::class)->record(
+                                    $completionVehicle,
+                                    $serviceOdometer,
+                                    CarbonImmutable::parse((string) $validated['completion_date'], (string) config('app.timezone')),
+                                    'maintenance_completion',
+                                    dateOnly: true,
+                                );
+                            }
+
                             $this->releaseVehicleFromMaintenance($completionVehicle);
                         }
                         /*
@@ -1835,10 +1859,12 @@ class MaintenanceController extends Controller
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1918,10 +1944,12 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1986,10 +2014,12 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2129,11 +2159,13 @@ class MaintenanceController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 500);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to archive maintenance records.',
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2144,6 +2176,8 @@ class MaintenanceController extends Controller
             'maintenance_number' => $maintenance->maintenance_number,
 
             'vehicle_id' => $maintenance->vehicle_id,
+
+            'vehicle_maintenance_plan_id' => $maintenance->vehicle_maintenance_plan_id,
 
             'request_type' => $maintenance->request_type,
 

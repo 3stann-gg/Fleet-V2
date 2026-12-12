@@ -23,8 +23,15 @@ function appendDispatchCandidateText(parent, tagName, text, className = "") {
     return element;
 }
 
+function dispatchCandidateEligibilityMessages(candidate) {
+    return (candidate.eligibility?.failures || [])
+        .map((failure) => failure?.message)
+        .filter(Boolean);
+}
+
 function dispatchCandidateDetailMessages(candidate) {
     return [
+        ...dispatchCandidateEligibilityMessages(candidate),
         ...(candidate.blocking_concerns || []),
         ...(candidate.warnings || []),
         ...(candidate.information_gaps || []),
@@ -154,20 +161,12 @@ function createDispatchCandidateRow(prefix, candidate, allowSelection) {
         button.textContent = candidate.selected ? "Selected" : "Select Pair";
         button.disabled = candidate.selected || !candidate.pair_selectable;
         if (!candidate.pair_selectable && !candidate.selected) {
-            button.title = "This vehicle and driver pair is not currently eligible for dispatch.";
+            button.title =
+                dispatchCandidateEligibilityMessages(candidate)[0] ||
+                "This vehicle and driver pair is not currently eligible for dispatch.";
         }
         button.addEventListener("click", () => {
-            const state = dispatchCandidateState.get(prefix);
-            if (!state) {
-                return;
-            }
-            state.candidates.forEach((item) => {
-                item.selected =
-                    item.vehicle_id === candidate.vehicle_id &&
-                    item.driver_id === candidate.driver_id;
-            });
-            renderDispatchCandidateComparison(prefix, state);
-            renderDispatchSelectedCandidate(prefix, candidate);
+            selectDispatchCandidatePair(prefix, candidate.vehicle_id, candidate.driver_id);
         });
         actionCell.appendChild(button);
     } else {
@@ -175,6 +174,30 @@ function createDispatchCandidateRow(prefix, candidate, allowSelection) {
     }
 
     return row;
+}
+
+/**
+ * Select a pair from the loaded candidate comparison. Only pairs the server marked
+ * selectable can be chosen; this fills the form and never submits or assigns.
+ */
+function selectDispatchCandidatePair(prefix, vehicleId, driverId) {
+    const state = dispatchCandidateState.get(prefix);
+    const candidate = (state?.candidates || []).find(
+        (item) =>
+            Number(item.vehicle_id) === Number(vehicleId) &&
+            Number(item.driver_id) === Number(driverId),
+    );
+    if (!candidate || candidate.pair_selectable !== true) {
+        return null;
+    }
+
+    state.candidates.forEach((item) => {
+        item.selected = item === candidate;
+    });
+    renderDispatchCandidateComparison(prefix, state);
+    renderDispatchSelectedCandidate(prefix, candidate);
+
+    return candidate;
 }
 
 function renderDispatchCandidateComparison(prefix, data) {
@@ -198,10 +221,53 @@ function renderDispatchCandidateComparison(prefix, data) {
         body.appendChild(createDispatchCandidateRow(prefix, candidate, allowSelection));
     });
 
+    const noEligible = document.getElementById(`${prefix}CandidateNoEligible`);
+    if (noEligible) {
+        noEligible.textContent = data.no_eligible_pair_message || "";
+        noEligible.hidden = candidates.length === 0 || !data.no_eligible_pair_message;
+    }
+
     renderDispatchSelectedCandidate(
         prefix,
         candidates.find((candidate) => candidate.selected) || null,
     );
+}
+
+async function refreshDispatchCandidateVehicles(prefix) {
+    const reservationId = dispatchCandidateState.get(prefix)?.reservation_id;
+    if (!reservationId) {
+        return null;
+    }
+
+    return loadDispatchCandidateVehicles(prefix, reservationId);
+}
+
+function bindDispatchCandidateRefresh() {
+    document.querySelectorAll("[data-candidate-refresh]").forEach((button) => {
+        if (button.dataset.bound === "true") {
+            return;
+        }
+        button.dataset.bound = "true";
+        button.addEventListener("click", () => {
+            const prefix = button.dataset.candidateRefresh;
+            button.disabled = true;
+            refreshDispatchCandidateVehicles(prefix)
+                .catch((error) => {
+                    if (typeof showToast === "function") {
+                        showToast(error.message || "Unable to refresh candidate vehicles.", "error");
+                    }
+                })
+                .finally(() => {
+                    button.disabled = false;
+                });
+        });
+    });
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindDispatchCandidateRefresh);
+} else {
+    bindDispatchCandidateRefresh();
 }
 
 async function loadDispatchCandidateVehicles(prefix, reservationId) {

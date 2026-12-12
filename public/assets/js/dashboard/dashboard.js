@@ -22,6 +22,11 @@ async function loadDashboardVehicleMarkers() {
         return;
     }
 
+    // Live vehicle positions are requested only by roles the server lets read them.
+    if (!canDashboardOpen("canViewVehicleTracking")) {
+        return;
+    }
+
     try {
         const response = await fetch("/tracking/vehicles", {
             headers: {
@@ -1139,13 +1144,6 @@ const DASHBOARD_ROUTES = {
     settings: "/settings",
 };
 
-function dashboardToast(message, type) {
-    if (typeof ensureToastHost === "function") ensureToastHost();
-    if (typeof showToast === "function") {
-        showToast(message, type || "info");
-    }
-}
-
 function dashboardGo(url) {
     if (!url) return;
     window.location.href = url;
@@ -1189,22 +1187,6 @@ function initDashboardHeaderControls() {
     updateDashboardDateLabel();
 }
 
-function initDashboardChartControls() {
-    const periodBtn = document.querySelector(".dashboard-chart .btn-filter");
-
-    if (!periodBtn || periodBtn.dataset.dashBound === "true") {
-        return;
-    }
-    periodBtn.dataset.dashBound = "true";
-    periodBtn.title = "Current week fleet activity";
-    periodBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        dashboardToast(
-            "Fleet Activity shows this week’s dispatch activity. Open Reports for detailed analytics.",
-            "info",
-        );
-    });
-}
 
 function initDashboardVehicleStatus() {
     document.querySelectorAll(".dashboard-page .btn-filter").forEach((btn) => {
@@ -1380,7 +1362,6 @@ function initDashboardPage() {
         }
 
         initDashboardHeaderControls();
-        initDashboardChartControls();
         initDashboardVehicleStatus();
         initDashboardDispatchQueue();
         initDashboardMaintenanceAlerts();

@@ -9,7 +9,7 @@ use App\Models\Reservation;
 use App\Models\RoutePlan;
 use App\Models\User;
 use App\Models\Vehicle;
-use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
 
@@ -540,7 +540,13 @@ it('keeps duplicate dispatch protection and reservation ownership unchanged', fu
         ->and(Schema::hasColumn('dispatch', 'driver_id'))->toBeFalse();
 });
 
-it('preserves recommendation pair persistence', function () {
+/*
+ * The retired ReservationController::applyDispatchRecommendation wrote a recommended pair
+ * straight onto the reservation without Phase 1B eligibility. The requirement it guarded,
+ * that a chosen pair persists on the reservation rather than the dispatch row, is now
+ * covered through the authorized dispatch workflow below.
+ */
+it('keeps the retired recommendation assignment endpoint unavailable', function () {
     $dispatcher = User::factory()->create(['role' => 'dispatcher']);
     $originalVehicle = p51Vehicle();
     $originalDriver = p51Driver($originalVehicle);
@@ -548,20 +554,120 @@ it('preserves recommendation pair persistence', function () {
     $replacementDriver = p51Driver($replacementVehicle);
     $reservation = p51Reservation($originalVehicle, $originalDriver);
 
-    $this->actingAs($dispatcher);
-    $request = Request::create('/internal/recommendation', 'POST', [
+    expect(method_exists(ReservationController::class, 'applyDispatchRecommendation'))->toBeFalse()
+        ->and(Route::has('reservation.apply-dispatch-recommendation'))->toBeFalse();
+
+    $this->actingAs($dispatcher)->postJson("/reservation/{$reservation->id}/apply-dispatch-recommendation", [
         'vehicle_id' => $replacementVehicle->id,
         'driver_id' => $replacementDriver->id,
-    ]);
-    $request->setUserResolver(fn (): User => $dispatcher);
+    ])->assertNotFound();
 
-    $response = app(ReservationController::class)
-        ->applyDispatchRecommendation($request, $reservation);
+    expect($reservation->fresh())
+        ->vehicle_id->toBe($originalVehicle->id)
+        ->driver_id->toBe($originalDriver->id);
+});
 
-    expect($response->getStatusCode())->toBe(200)
+it('persists no assignment or dispatch when a recommendation is generated', function () {
+    config(['services.dispatch_recommendations.enabled' => true]);
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $originalVehicle = p51Vehicle();
+    $originalDriver = p51Driver($originalVehicle);
+    $replacementVehicle = p51Vehicle(['current_fuel' => 50]);
+    $replacementDriver = p51Driver($replacementVehicle);
+    $reservation = p51Reservation($originalVehicle, $originalDriver);
+
+    $this->actingAs($dispatcher)->getJson(route('dispatch.recommendation', $reservation))->assertOk();
+    $this->actingAs($dispatcher)->postJson(route('dispatch.recommendation', $reservation), [
+        'vehicle_id' => $replacementVehicle->id,
+        'driver_id' => $replacementDriver->id,
+    ])->assertStatus(405);
+
+    expect(Dispatch::query()->where('reservation_id', $reservation->id)->exists())->toBeFalse()
         ->and($reservation->fresh())
+        ->vehicle_id->toBe($originalVehicle->id)
+        ->driver_id->toBe($originalDriver->id);
+});
+
+it('persists a replacement pair on the reservation through the authorized dispatch workflow', function () {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $originalVehicle = p51Vehicle();
+    $originalDriver = p51Driver($originalVehicle);
+    $replacementVehicle = p51Vehicle();
+    $replacementDriver = p51Driver($replacementVehicle);
+    $reservation = p51Reservation($originalVehicle, $originalDriver);
+
+    $this->actingAs($dispatcher)->postJson(route('dispatch.store'), [
+        'reservation_id' => $reservation->id,
+        'vehicle_id' => $replacementVehicle->id,
+        'driver_id' => $replacementDriver->id,
+    ])->assertCreated();
+
+    expect($reservation->fresh())
         ->vehicle_id->toBe($replacementVehicle->id)
-        ->driver_id->toBe($replacementDriver->id);
+        ->driver_id->toBe($replacementDriver->id)
+        ->and(Dispatch::query()->where('reservation_id', $reservation->id)->count())->toBe(1);
+});
+
+it('denies assignment changes through dispatch creation to :dataset', function (string $role) {
+    $originalVehicle = p51Vehicle();
+    $originalDriver = p51Driver($originalVehicle);
+    $replacementVehicle = p51Vehicle();
+    $replacementDriver = p51Driver($replacementVehicle);
+    $reservation = p51Reservation($originalVehicle, $originalDriver);
+
+    $this->actingAs(User::factory()->create(['role' => $role]))->postJson(route('dispatch.store'), [
+        'reservation_id' => $reservation->id,
+        'vehicle_id' => $replacementVehicle->id,
+        'driver_id' => $replacementDriver->id,
+    ])->assertForbidden();
+
+    expect(Dispatch::query()->count())->toBe(0)
+        ->and($reservation->fresh())
+        ->vehicle_id->toBe($originalVehicle->id)
+        ->driver_id->toBe($originalDriver->id);
+})->with(['fleet_manager', 'it_admin', 'maintenance', 'department_head', 'driver']);
+
+it('rejects a replacement driver with an expired license without changing the assignment', function () {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $originalVehicle = p51Vehicle();
+    $originalDriver = p51Driver($originalVehicle);
+    $replacementVehicle = p51Vehicle();
+    $replacementDriver = p51Driver($replacementVehicle, ['license_expiry' => now()->subDay()->toDateString()]);
+    $reservation = p51Reservation($originalVehicle, $originalDriver);
+
+    $this->actingAs($dispatcher)->postJson(route('dispatch.store'), [
+        'reservation_id' => $reservation->id,
+        'vehicle_id' => $replacementVehicle->id,
+        'driver_id' => $replacementDriver->id,
+    ])->assertUnprocessable();
+
+    expect(Dispatch::query()->count())->toBe(0)
+        ->and($reservation->fresh())
+        ->vehicle_id->toBe($originalVehicle->id)
+        ->driver_id->toBe($originalDriver->id);
+});
+
+it('rolls back the replacement pair when dispatch creation fails inside the transaction', function () {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $originalVehicle = p51Vehicle();
+    $originalDriver = p51Driver($originalVehicle);
+    $replacementVehicle = p51Vehicle();
+    $replacementDriver = p51Driver($replacementVehicle);
+    $reservation = p51Reservation($originalVehicle, $originalDriver);
+    Dispatch::creating(function (): never {
+        throw new RuntimeException('Synthetic dispatch creation failure.');
+    });
+
+    $this->actingAs($dispatcher)->postJson(route('dispatch.store'), [
+        'reservation_id' => $reservation->id,
+        'vehicle_id' => $replacementVehicle->id,
+        'driver_id' => $replacementDriver->id,
+    ])->assertServerError()->assertDontSee('Synthetic dispatch creation failure.');
+
+    expect(Dispatch::query()->count())->toBe(0)
+        ->and($reservation->fresh())
+        ->vehicle_id->toBe($originalVehicle->id)
+        ->driver_id->toBe($originalDriver->id);
 });
 
 it('preserves reassignment pair persistence', function () {

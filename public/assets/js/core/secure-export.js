@@ -31,6 +31,17 @@
     exportReportsExcel: { context: "reports", format: "csv" },
   };
 
+  // These pages hold patient or driver personal details, and the browser can only build
+  // unprotected files, so their exports are refused here and by the server.
+  const CONFIDENTIAL_EXPORT_MESSAGES = {
+    reservations:
+      "Reservation exports are unavailable because they contain patient names and contact numbers. No file was created. Use Reports & Analytics > Reservations for a password-protected report without patient details.",
+    dispatch:
+      "Dispatch exports are unavailable because they contain patient names and contact numbers. No file was created. Use Reports & Analytics > Trips for a password-protected report without patient details.",
+    drivers:
+      "Driver exports are unavailable because they contain employee IDs, licence numbers and contact details. No file was created. Use Reports & Analytics > Driver Performance for a password-protected report without these details.",
+  };
+
   const modal = document.getElementById("secureExportModal");
   const form = document.getElementById("secureExportForm");
   const formatInput = document.getElementById("secureExportFormat");
@@ -54,15 +65,45 @@
   let pendingButton = null;
   let pendingExport = null;
   let confirmedUntil = 0;
-  let pendingPdfPassword = null;
+  let requestInFlight = false;
 
+  function hasActiveConfirmation() {
+    return Date.now() < confirmedUntil;
+  }
+
+  function exportErrorMessage(error) {
+    if (error.status === 403) {
+      return "You are not authorized to export this report.";
+    }
+    if (error.status === 429) {
+      return "Too many failed password attempts. Please wait before trying again.";
+    }
+    if (!error.status) {
+      return "Unable to reach the server. Check your connection and try again.";
+    }
+
+    return error.message || "Unable to authorize this export.";
+  }
+
+  const PROTECTED_PDF_REPORTS_ONLY =
+    "Password-protected PDF is available from Reports & Analytics, where the server creates and encrypts the file. No file was created.";
+  const PROTECTED_FORMAT_UNAVAILABLE =
+    "Protected export is not available for this format on the current server configuration.";
+
+  // Only Reports & Analytics PDFs can be protected: the server renders them and encrypts
+  // them with AES-256. Other pages build PDFs in the browser, which cannot encrypt safely.
+  function supportsProtectedFile(exportDefinition) {
+    return (
+      exportDefinition?.context === "reports" &&
+      exportDefinition?.format === "pdf" &&
+      typeof window.SECURE_EXPORT_PROTECTED_PDF_URL === "string"
+    );
+  }
+
+  // jsPDF's built-in protection is RC4 40-bit and opens without the password, so the
+  // browser never encrypts PDFs. Module exporters still call this and receive no options.
   window.consumeSecurePdfEncryption = function () {
-    const password = pendingPdfPassword;
-    pendingPdfPassword = null;
-
-    return password
-      ? { encryption: { userPassword: password } }
-      : {};
+    return {};
   };
 
   if (window.SECURE_EXPORT_ALLOWED !== true) {
@@ -96,18 +137,30 @@
     pendingExport = null;
   }
 
-  function openModal(button, exportDefinition) {
+  function openModal(button, exportDefinition, notice = "") {
     pendingButton = button;
     pendingExport = exportDefinition;
     clearPasswords();
     clearErrors();
     protectedInput.checked = false;
+    protectedInput.disabled = !supportsProtectedFile(exportDefinition);
     passwordFields.hidden = true;
     formatInput.value = exportDefinition.format.toUpperCase();
+    if (currentPasswordInput) {
+      const recentlyConfirmed = hasActiveConfirmation();
+      currentPasswordInput.required = !recentlyConfirmed;
+      currentPasswordInput.placeholder = recentlyConfirmed
+        ? "Confirmed recently. Leave blank to continue."
+        : "";
+    }
+    if (notice && formError) {
+      formError.textContent = notice;
+    }
     if (protectionHint) {
-      protectionHint.textContent =
-        exportDefinition.format === "pdf"
-          ? "PDF protection uses the separate export file password."
+      protectionHint.textContent = supportsProtectedFile(exportDefinition)
+        ? "The server creates this PDF and encrypts it with AES-256. The file password is not stored and cannot be recovered."
+        : exportDefinition.format === "pdf"
+          ? "This page creates its PDF in the browser without a file password. Use Reports & Analytics for a password-protected PDF."
           : "Protected CSV/Excel requires encrypted ZIP support, which is unavailable on this server.";
     }
     modal?.classList.add("show");
@@ -216,7 +269,8 @@
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Accept: "text/csv, application/json",
+        // JSON first, so a refusal comes back as a JSON error instead of a redirect to a page.
+        Accept: "application/json, text/csv",
         "X-CSRF-TOKEN": csrfToken,
       },
       body: JSON.stringify({
@@ -232,7 +286,8 @@
       }),
     });
 
-    if (!response.ok) {
+    // Never save anything but the CSV itself (for example an HTML page) as the report file.
+    if (!response.ok || !(response.headers.get("Content-Type") || "").startsWith("text/csv")) {
       const payload = await response.json().catch(() => ({}));
       const error = new Error(payload.message || "Unable to export this report.");
       error.status = response.status;
@@ -252,6 +307,59 @@
 
     link.href = objectUrl;
     link.download = filenameMatch?.[1] || "fleet_report.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  async function requestProtectedPdfDownload(exportDefinition, passwordData) {
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute("content");
+    const response = await fetch(window.SECURE_EXPORT_PROTECTED_PDF_URL, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        // JSON first, so a refusal comes back as a JSON error instead of a redirect to a page.
+        Accept: "application/json, application/pdf",
+        "X-CSRF-TOKEN": csrfToken,
+      },
+      body: JSON.stringify({
+        context: exportDefinition.context,
+        format: exportDefinition.format,
+        report_type: activeReportType(),
+        filters: collectFilters(),
+        protected_file: true,
+        current_password: passwordData.currentPassword || null,
+        export_password: passwordData.exportPassword || null,
+        export_password_confirmation:
+          passwordData.exportPasswordConfirmation || null,
+      }),
+    });
+    const contentType = response.headers.get("Content-Type") || "";
+
+    if (!response.ok || !contentType.startsWith("application/pdf")) {
+      const payload = await response.json().catch(() => ({}));
+      const error = new Error(payload.message || "Unable to export this report.");
+      error.status = response.status;
+      error.validationErrors = payload.errors || {};
+      throw error;
+    }
+
+    confirmedUntil =
+      Date.now() +
+      Number(response.headers.get("X-Export-Confirmation-Expires-In") || 0) * 1000;
+
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = objectUrl;
+    link.download = filenameMatch?.[1] || "fleet_report_protected.pdf";
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -279,11 +387,21 @@
       event.preventDefault();
       event.stopImmediatePropagation();
 
-      if (Date.now() >= confirmedUntil) {
+      const confidentialMessage = CONFIDENTIAL_EXPORT_MESSAGES[exportDefinition.context];
+      if (confidentialMessage) {
+        showMessage(confidentialMessage, "error");
+        return;
+      }
+
+      if (requestInFlight) return;
+
+      // PDF always shows the dialog so the optional file password is offered every time.
+      if (!hasActiveConfirmation() || exportDefinition.format === "pdf") {
         openModal(button, exportDefinition);
         return;
       }
 
+      requestInFlight = true;
       try {
         if (exportDefinition.context === "reports" && exportDefinition.format === "csv") {
           await requestCsvDownload(exportDefinition);
@@ -295,17 +413,18 @@
       } catch (error) {
         confirmedUntil = 0;
 
-        if (error.status === 422) {
-          openModal(button, exportDefinition);
+        if (error.status === 422 && error.validationErrors?.current_password) {
+          openModal(
+            button,
+            exportDefinition,
+            "Your export confirmation expired. Confirm your password again.",
+          );
           return;
         }
 
-        showMessage(
-          error.status === 403
-            ? "You are not authorized to export this report."
-            : "Unable to authorize this export.",
-          "error",
-        );
+        showMessage(exportErrorMessage(error), "error");
+      } finally {
+        requestInFlight = false;
       }
     },
     true,
@@ -321,10 +440,27 @@
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
 
-    if (!pendingButton || !pendingExport || submitButton.disabled) return;
+    if (!pendingButton || !pendingExport || submitButton.disabled || requestInFlight) return;
 
     clearErrors();
+
+    // Fail closed: outside Reports & Analytics PDFs a protected file is never requested,
+    // and the browser never falls back to its weak encryption.
+    const protectedPdf = protectedInput.checked && supportsProtectedFile(pendingExport);
+
+    if (protectedInput.checked && !protectedPdf) {
+      if (formError) {
+        formError.textContent =
+          pendingExport.format === "pdf"
+            ? PROTECTED_PDF_REPORTS_ONLY
+            : PROTECTED_FORMAT_UNAVAILABLE;
+      }
+      clearPasswords();
+      return;
+    }
+
     submitButton.disabled = true;
+    requestInFlight = true;
 
     try {
       const passwordData = {
@@ -334,24 +470,21 @@
         exportPasswordConfirmation: filePasswordConfirmationInput.value,
       };
 
-      if (pendingExport.context === "reports" && pendingExport.format === "csv") {
+      if (protectedPdf) {
+        await requestProtectedPdfDownload(pendingExport, passwordData);
+      } else if (pendingExport.context === "reports" && pendingExport.format === "csv") {
         await requestCsvDownload(pendingExport, passwordData);
       } else {
         await requestAuthorization(pendingExport, passwordData);
-      }
-
-      if (pendingExport.format === "pdf" && passwordData.protectedFile) {
-        pendingPdfPassword = passwordData.exportPassword;
-        window.setTimeout(() => {
-          pendingPdfPassword = null;
-        }, 5000);
       }
 
       const button = pendingButton;
       const wasServerCsv =
         pendingExport.context === "reports" && pendingExport.format === "csv";
       closeModal();
-      if (wasServerCsv) {
+      if (protectedPdf) {
+        showMessage("Password-protected PDF downloaded.", "success");
+      } else if (wasServerCsv) {
         showMessage("Report exported to CSV successfully.", "success");
       } else {
         continueExport(button);
@@ -361,7 +494,7 @@
       const otherMessage =
         error.validationErrors?.export_password?.[0] ||
         error.validationErrors?.protected_file?.[0] ||
-        error.message;
+        exportErrorMessage(error);
 
       if (currentPasswordError) {
         currentPasswordError.textContent = passwordMessage || "";
@@ -373,6 +506,7 @@
       currentPasswordInput?.focus();
     } finally {
       submitButton.disabled = false;
+      requestInFlight = false;
     }
   });
 

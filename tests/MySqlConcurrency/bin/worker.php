@@ -6,6 +6,7 @@ use Tests\MySqlConcurrency\Support\Clinical1ReceiptWorker;
 use Tests\MySqlConcurrency\Support\HarnessEnvironment;
 use Tests\MySqlConcurrency\Support\HarnessSafetyPolicy;
 use Tests\MySqlConcurrency\Support\IsolatedMySqlEnvironment;
+use Tests\MySqlConcurrency\Support\Phase8BusinessConcurrencyWorker;
 
 $projectRoot = dirname(__DIR__, 3);
 
@@ -54,7 +55,9 @@ try {
     $result = match ($action) {
         'clinical1-receive' => (new Clinical1ReceiptWorker)->run($payload),
         'clinical1-operate' => (new Clinical1ReceiptWorker)->operate($payload),
-        default => (new BusinessConcurrencyWorker)->run($action, $payload),
+        default => in_array($action, Phase8BusinessConcurrencyWorker::ACTIONS, true)
+            ? (new Phase8BusinessConcurrencyWorker)->run($action, $payload)
+            : (new BusinessConcurrencyWorker)->run($action, $payload),
     };
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR).PHP_EOL);
 } catch (Throwable $exception) {

@@ -8,6 +8,7 @@
             $canUpdateAllSettings = auth()->user()->can('settings.update');
             $canUpdateGeneral = auth()->user()->can('settings.general.update');
             $canManageFuelStations = auth()->user()->can('settings.fuel_stations.update');
+            $canManageMaintenanceCatalog = auth()->user()->can('settings.maintenance_catalog.update');
         @endphp
 
         <section class="page-wrapper fleet-module-workspace" data-fleet-module="settings" data-fleet-phase="2">
@@ -24,8 +25,12 @@
                 </p>
                 @if($canUpdateGeneral)
                   <p class="settings-note">You can edit General Fleet settings. Other sections are read-only.</p>
+                @elseif($canManageFuelStations && $canManageMaintenanceCatalog)
+                  <p class="settings-note">You can manage contractual fuel stations in the Fuel section and the service types and technicians or workshops in the Maintenance section. Other settings are read-only.</p>
                 @elseif($canManageFuelStations)
                   <p class="settings-note">You can manage contractual fuel stations in the Fuel section.</p>
+                @elseif($canManageMaintenanceCatalog)
+                  <p class="settings-note">You can manage service types and technicians or workshops in the Maintenance section. Other settings are read-only.</p>
                 @elseif(!$canUpdateAllSettings)
                   <p class="settings-note">Read-only access. System settings cannot be changed from this account.</p>
                 @endif
@@ -379,6 +384,7 @@
                     </div>
                   </div>
                 </section>
+                </fieldset>
 
                 <!-- Maintenance -->
                 <section
@@ -401,6 +407,7 @@
                         </div>
                     </div>
                     <!-- Maintenance Preferences -->
+                    <fieldset class="settings-permission-fields" @disabled(!$canUpdateAllSettings || $canUpdateGeneral)>
                     <div class="settings-check-list">
                         <label class="settings-check">
                             <input
@@ -459,6 +466,8 @@
                             </select>
                         </div>
                     </div>
+                    </fieldset>
+                    <fieldset class="settings-permission-fields" @disabled(!$canManageMaintenanceCatalog)>
                     <!-- Maintenance Service Types -->
                     <div class="settings-subsection">
                         <div class="card-header">
@@ -476,6 +485,7 @@
                             </div>
                         </div>
                         <div class="settings-data-actions">
+                            @if($canManageMaintenanceCatalog)
                             <button
                                 type="button"
                                 class="btn-primary"
@@ -487,6 +497,7 @@
                                 ></i>
                                 Add Service Type
                             </button>
+                            @endif
                         </div>
 
                         <div class="table-responsive">
@@ -499,7 +510,8 @@
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody id="maintenanceServiceTypesTableBody">
+                                <tbody id="maintenanceServiceTypesTableBody"
+                                    @if($canManageMaintenanceCatalog) data-update-url="{{ route('settings.maintenance-catalog.update') }}" @endif>
                                     <!-- Service types will be rendered by JavaScript -->
                                 </tbody>
                             </table>
@@ -529,6 +541,7 @@
                             </div>
                         </div>
                         <div class="settings-data-actions">
+                            @if($canManageMaintenanceCatalog)
                             <button
                                 type="button"
                                 class="btn-primary"
@@ -540,6 +553,7 @@
                                 ></i>
                                 Add Technician / Workshop
                             </button>
+                            @endif
                         </div>
                         <div class="table-responsive">
                             <table class="fleet-table" aria-label="Maintenance technicians and workshops">
@@ -552,19 +566,22 @@
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody id="maintenanceProvidersTableBody">
+                                <tbody id="maintenanceProvidersTableBody"
+                                    @if($canManageMaintenanceCatalog) data-update-url="{{ route('settings.maintenance-catalog.update') }}" @endif>
                                     <!-- Technicians / workshops will be rendered by JavaScript -->
                                 </tbody>
                             </table>
                         </div>
                         <p class="settings-note">
                             Only active technicians and workshops will be available for
-                            selection in the Maintenance request form.
+                            selection in the Maintenance request form. Entries are never
+                            deleted: deactivate one to hide it from new work orders while
+                            existing work orders keep the name they were recorded with.
                         </p>
                     </div>
+                    </fieldset>
                 </section>
 
-                </fieldset>
                 <!-- Fuel -->
                 <section class="card settings-card" id="settingsFuel">
                   <div class="card-header">
@@ -892,7 +909,7 @@
 
     <script src="{{ asset('assets/js/settings/settings-store.js') }}?v={{ hash_file('sha256', public_path('assets/js/settings/settings-store.js')) }}"></script>
     <script src="{{ asset('assets/js/settings/settings.js') }}?v={{ hash_file('sha256', public_path('assets/js/settings/settings.js')) }}"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js" integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q" crossorigin="anonymous"></script>
 
     @endpush
 

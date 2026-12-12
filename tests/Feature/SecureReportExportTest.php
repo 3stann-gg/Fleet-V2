@@ -186,24 +186,49 @@ it('honestly rejects protected csv when encrypted zip is unavailable', function 
         );
 });
 
-it('authorizes native jsPDF protection with a separate file password', function () {
+it('fails closed on a protected PDF instead of authorizing weak browser encryption', function (string $context, ?string $reportType, string $message) {
     $user = User::factory()->create(['role' => 'dispatcher']);
 
     $response = secureExportClient($this)->actingAs($user)
         ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'context' => $context,
+            'report_type' => $reportType,
             'format' => 'pdf',
             'protected_file' => true,
             'export_password' => 'separate-secret',
             'export_password_confirmation' => 'separate-secret',
         ]));
 
-    $response->assertOk()
-        ->assertJsonMissing(['export_password' => 'separate-secret']);
+    $response->assertUnprocessable()
+        ->assertJsonPath('errors.protected_file.0', $message);
 
-    $audit = AuditLog::query()->latest('id')->firstOrFail();
+    expect($response->getContent())->not->toContain('separate-secret')
+        ->and(AuditLog::query()->where('module', 'Reports')->count())->toBe(0)
+        ->and(session()->has('secure_report_export_confirmed_at'))->toBeFalse()
+        ->and(json_encode(session()->all()))->not->toContain('separate-secret');
+})->with([
+    'reports, which use the protected download' => ['reports', 'overview', 'Password-protected report PDFs are created by the protected PDF download. No file was created.'],
+    'route planning module' => ['route_planning', null, 'Password-protected PDF is available from Reports & Analytics, where the server creates and encrypts the file. No file was created.'],
+]);
 
-    expect($audit->new_values['protected_file'])->toBeTrue()
-        ->and(json_encode($audit->toArray()))->not->toContain('separate-secret');
+it('still authorizes an unprotected PDF after the protected attempt is refused', function () {
+    $user = User::factory()->create(['role' => 'dispatcher']);
+
+    secureExportClient($this)->actingAs($user)
+        ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'format' => 'pdf',
+            'protected_file' => true,
+            'export_password' => 'separate-secret',
+            'export_password_confirmation' => 'separate-secret',
+        ]))
+        ->assertUnprocessable();
+
+    secureExportClient($this)->actingAs($user)
+        ->postJson(route('reports.export.authorize'), secureExportPayload(['format' => 'pdf']))
+        ->assertOk()
+        ->assertJsonPath('authorized', true);
+
+    expect(AuditLog::query()->latest('id')->firstOrFail()->new_values['protected_file'])->toBeFalse();
 });
 
 it('logs successful authorization without account or export passwords', function () {
@@ -223,7 +248,10 @@ it('logs successful authorization without account or export passwords', function
     $audit = AuditLog::query()->latest('id')->firstOrFail();
     $encoded = json_encode($audit->toArray());
 
-    expect($audit->action)->toBe('Exported')
+    // Authorization is recorded as such: the PDF is built in the browser, so the server cannot claim it was exported.
+    expect($audit->action)->toBe('Export Authorized')
+        ->and($audit->new_values['stage'])->toBe('authorized')
+        ->and($audit->new_values['generated_by'])->toBe('browser')
         ->and($audit->new_values['format'])->toBe('pdf')
         ->and($audit->new_values['report_type'])->toBe('overview')
         ->and($audit->new_values['filters']['department'])->toBe('Emergency')
@@ -286,16 +314,99 @@ it('downloads a scoped filtered csv and logs its record count', function () {
         ->and(AuditLog::query()->latest('id')->firstOrFail()->new_values['record_count'])->toBe(1);
 });
 
-it('keeps csrf middleware on both secure export routes', function () {
+it('keeps csrf middleware on every secure export route', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes())
         ->filter(fn ($route) => in_array($route->getName(), [
             'reports.export.authorize',
             'reports.export.csv',
+            'reports.export.protected-pdf',
         ], true));
 
-    expect($routes)->toHaveCount(2);
+    expect($routes)->toHaveCount(3);
 
     foreach ($routes as $route) {
         expect($route->gatherMiddleware())->toContain('web');
     }
 });
+
+it('refuses every module export that would carry patient or driver personal details', function (string $context, string $format, string $reportName) {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+
+    $response = secureExportClient($this)->actingAs($dispatcher)
+        ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'context' => $context,
+            'format' => $format,
+            'report_type' => null,
+        ]));
+
+    $response->assertUnprocessable()
+        ->assertJsonPath('errors.format.0', fn (string $message): bool => str_contains($message, 'No file was created.')
+            && str_contains($message, "Reports & Analytics offers a password-protected {$reportName} report"));
+
+    expect(AuditLog::query()->count())->toBe(0)
+        ->and(session()->has('secure_report_export_confirmed_at'))->toBeFalse();
+})->with([
+    'reservations print' => ['reservations', 'print', 'Reservations'],
+    'reservations pdf' => ['reservations', 'pdf', 'Reservations'],
+    'reservations excel' => ['reservations', 'excel', 'Reservations'],
+    'dispatch print' => ['dispatch', 'print', 'Trips'],
+    'dispatch pdf' => ['dispatch', 'pdf', 'Trips'],
+    'dispatch excel' => ['dispatch', 'excel', 'Trips'],
+    'drivers print' => ['drivers', 'print', 'Driver Performance'],
+    'drivers pdf' => ['drivers', 'pdf', 'Driver Performance'],
+    'drivers excel' => ['drivers', 'excel', 'Driver Performance'],
+]);
+
+it('refuses confidential module exports even inside an active export confirmation', function () {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+
+    secureExportClient($this)->actingAs($dispatcher)
+        ->postJson(route('reports.export.authorize'), secureExportPayload(['format' => 'print']))
+        ->assertOk();
+
+    secureExportClient($this)->actingAs($dispatcher)
+        ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'context' => 'reservations',
+            'format' => 'excel',
+            'report_type' => null,
+            'current_password' => null,
+        ]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('format');
+
+    expect(AuditLog::query()->where('module', 'Reports')->count())->toBe(1);
+});
+
+it('keeps authorizing module exports without patient or driver personal details', function (string $role, string $context) {
+    $user = User::factory()->create(['role' => $role]);
+
+    secureExportClient($this)->actingAs($user)
+        ->postJson(route('reports.export.authorize'), secureExportPayload([
+            'context' => $context,
+            'format' => 'excel',
+            'report_type' => null,
+        ]))
+        ->assertOk();
+})->with([
+    'dispatcher vehicles' => ['dispatcher', 'vehicles'],
+    'dispatcher route planning' => ['dispatcher', 'route_planning'],
+    'maintenance maintenance' => ['maintenance', 'maintenance'],
+    'maintenance fuel' => ['maintenance', 'fuel'],
+    'maintenance cost analysis' => ['maintenance', 'cost_analysis'],
+]);
+
+it('shows the confidential module export menus as unavailable without loading browser file generators', function (string $route, string $script, string $reportName) {
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+
+    $this->actingAs($dispatcher)->get(route($route))
+        ->assertOk()
+        ->assertSee('Exports are unavailable here because', false)
+        ->assertSee("Reports &amp; Analytics &rarr; {$reportName}", false)
+        ->assertDontSee($script, false)
+        ->assertDontSee('jspdf', false)
+        ->assertDontSee('xlsx.full.min.js', false);
+})->with([
+    'reservations' => ['reservation.index', 'reservation-export.js', 'Reservations'],
+    'dispatch' => ['dispatch', 'dispatch-export.js', 'Trips'],
+    'drivers' => ['driver', 'driver-export.js', 'Driver Performance'],
+]);

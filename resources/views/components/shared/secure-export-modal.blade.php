@@ -45,15 +45,15 @@
 
           <div class="form-section-heading">
             <h3>Optional File Protection</h3>
-            <p>Add a separate password to supported downloaded files.</p>
+            <p>Reports &amp; Analytics PDFs can be protected with a separate file password.</p>
           </div>
           <div class="form-group full-width secure-export-protection-toggle">
             <label class="secure-export-checkbox" for="secureExportProtectedFile">
-              <input type="checkbox" id="secureExportProtectedFile" />
+              <input type="checkbox" id="secureExportProtectedFile" disabled />
               <span>Protect Downloaded File</span>
             </label>
             <small id="secureExportProtectionHint">
-              PDF protection uses the separate file password. Protected CSV requires encrypted ZIP support.
+              Password-protected PDF is available from Reports &amp; Analytics, where the server encrypts the file with AES-256.
             </small>
           </div>
 

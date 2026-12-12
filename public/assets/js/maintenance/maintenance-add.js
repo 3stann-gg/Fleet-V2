@@ -5,6 +5,26 @@
 /* ==========================================
    Maintenance Module Settings
 ========================================== */
+/*
+ * Service types the server accepts before the catalog has ever been saved
+ * (MaintenanceCatalogService::BUILT_IN_SERVICE_TYPES). No technician or
+ * workshop is ever assumed: the Fleet Manager must configure one.
+ */
+const MAINTENANCE_BUILT_IN_SERVICE_TYPES = [
+    "Preventive Maintenance",
+    "Corrective Repair",
+    "Inspection",
+    "Oil Change",
+    "Tire Service",
+    "Brake Service",
+    "Engine Service",
+    "Other",
+].map((name) => ({
+    id: name.toLowerCase().replaceAll(" ", "_"),
+    name,
+    defaultCost: 0,
+}));
+
 window.getMaintenanceModuleSettings =
     window.getMaintenanceModuleSettings ||
     async function () {
@@ -12,7 +32,7 @@ window.getMaintenanceModuleSettings =
             overdueWarnDays: 3,
             requireCost: true,
             defaultType: "Preventive Maintenance",
-            serviceTypes: [],
+            serviceTypes: MAINTENANCE_BUILT_IN_SERVICE_TYPES.map((service) => ({ ...service })),
             providers: [],
         };
         try {
@@ -81,7 +101,7 @@ window.getMaintenanceModuleSettings =
                                     ) || 0,
                             })
                         )
-                    : [];
+                    : defaults.serviceTypes;
 
             const providers =
                 Array.isArray(
@@ -320,6 +340,10 @@ function applyMaintenanceAddSettings(settings) {
         ) {
             provider.value = currentValue;
         }
+    }
+    const catalogNotice = document.getElementById("maintenanceCatalogNotice");
+    if (catalogNotice) {
+        catalogNotice.hidden = settings.providers.length > 0;
     }
 
     /*
@@ -874,6 +898,8 @@ async function saveMaintenance(form) {
     const selectedProvider = technicianSelect?.selectedOptions?.[0];
     const values = {
         vehicle_id: document.getElementById("maintenanceVehicle")?.value || "",
+        vehicle_maintenance_plan_id:
+            document.getElementById("maintenancePlanLink")?.value || null,
         request_type:
             document.getElementById("maintenanceRequestType")?.value ||
             "Normal",

@@ -122,6 +122,10 @@ function applyVehicleEditRbac() {
     managerFields.forEach((id) => {
         setEditVehicleFieldAccess(id, ["fleet_manager", "it_admin"].includes(role));
     });
+    window.VehicleRegistrationFields?.setAccess(
+        "editVehicle",
+        ["fleet_manager", "it_admin"].includes(role),
+    );
     /*
      * Limited Vehicle editors
      */
@@ -366,10 +370,6 @@ function populateEditVehicleModal(vehicle) {
               : "0",
     );
     setEditVehicleFieldValue("editVehicleCargoCapacity", vehicle.cargo_capacity_kg);
-    setEditVehicleFieldValue(
-        "editVehicleRegistrationExpiry",
-        String(vehicle.registration_expiry || "").slice(0, 10),
-    );
     void window.VehicleCapabilityFields?.render(
         "editVehicleCapabilities",
         (vehicle.capabilities || []).map((capability) => capability.id),
@@ -514,6 +514,7 @@ async function initEditVehicleModal() {
             modal.currentRow = row || null;
 
             populateEditVehicleModal(data.vehicle);
+            window.VehicleRegistrationFields?.populate("editVehicle", data.vehicle, data.registration);
             populateEditDriverDropdown(data.drivers || [], data.vehicle);
             applyVehicleEditRbac();
             applyVehicleEditStatusOptions(data.vehicle.status);
@@ -649,10 +650,12 @@ async function initEditVehicleModal() {
                     null;
                 formData.cargo_capacity_kg =
                     document.getElementById("editVehicleCargoCapacity")?.value || null;
-                formData.registration_expiry =
-                    document.getElementById("editVehicleRegistrationExpiry")?.value ||
-                    null;
             }
+
+            Object.assign(
+                formData,
+                window.VehicleRegistrationFields?.collect("editVehicle") || {},
+            );
 
             if (window.VehicleEnergyFields?.supportsFuel(powertrainType)) {
                 formData.fuel_type =

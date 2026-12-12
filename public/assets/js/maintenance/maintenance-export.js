@@ -129,6 +129,13 @@ function formatMaintenancePdfCost(cost) {
 }
 
 
+/**
+ * Spreadsheet cost cell: the same "PHP 1,234.50" text as the PDF report.
+ */
+function formatMaintenanceExportCostDisplay(cost) {
+    return formatMaintenancePdfCost(cost);
+}
+
 function showMaintenanceExportToast(message, type) {
     if (typeof showToast === "function") {
         showToast(message, type);
@@ -171,7 +178,10 @@ function buildMaintenanceExportSheetData(rows) {
             formatMaintenanceExportCostDisplay(record.cost),
             record.priority,
             record.status,
-            record.notes || record.description || "",
+            record.odometer,
+            record.description,
+            record.partsUsed,
+            record.notes,
         ];
     });
 

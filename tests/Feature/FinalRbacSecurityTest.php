@@ -196,11 +196,17 @@ it('denies an unauthorized report export and bulk action', function () {
         ->assertForbidden();
 });
 
-it('removes public registration and production AI recommendation routes', function () {
+it('removes public registration and assignment-writing AI recommendation routes', function () {
     expect(Route::has('register'))->toBeFalse()
-        ->and(Route::has('dispatch.recommendation'))->toBeFalse()
         ->and(Route::has('dispatch.reassignments.recommendation'))->toBeFalse()
-        ->and(Route::has('reservation.apply-dispatch-recommendation'))->toBeFalse();
+        ->and(Route::has('reservation.apply-dispatch-recommendation'))->toBeFalse()
+        ->and(Route::getRoutes()->getByName('dispatch.recommendation')?->methods())->toBe(['GET', 'HEAD'])
+        ->and(config('services.dispatch_recommendations.enabled'))->toBeFalse();
+
+    $dispatcher = User::factory()->create(['role' => 'dispatcher']);
+    $this->actingAs($dispatcher)->getJson('/dispatch/recommendation/1')->assertNotFound();
+    $this->actingAs($dispatcher)->postJson('/dispatch/recommendation/1')->assertStatus(405);
+    $this->actingAs($dispatcher)->postJson('/reservation/1/apply-dispatch-recommendation')->assertNotFound();
 });
 
 it('rejects non-canonical role values in account administration', function () {

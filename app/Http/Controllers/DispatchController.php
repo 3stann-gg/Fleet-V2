@@ -18,9 +18,10 @@ use App\Services\DispatchAssignmentService;
 use App\Services\DispatchRecommendationService;
 use App\Services\DispatchSuitabilityService;
 use App\Services\FleetNotificationService;
-use App\Services\GeminiDispatchExplanationService;
 use App\Services\InternalRouteEstimateAttestationService;
+use App\Services\ReservationAssignmentEligibilityService;
 use App\Services\SupplierPickupBooking;
+use App\Support\ClientSafeError;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -331,417 +332,55 @@ class DispatchController extends Controller
     }
 
     /**
-     * Generate an explainable AI-based dispatch recommendation
-     * for an approved Reservation.
+     * Read-only rule-based dispatch recommendation for an approved reservation.
+     *
+     * Ranks only pairs that pass every mandatory dispatch check; it never assigns,
+     * dispatches or changes any record other than the audit log entry.
      */
     public function recommendation(
         Reservation $reservation,
-        DispatchRecommendationService $recommendationService,
-        GeminiDispatchExplanationService $geminiService
+        DispatchRecommendationService $recommendationService
     ) {
+        abort_unless(config('services.dispatch_recommendations.enabled', false) === true, 404);
+
         $this->authorize('create', Dispatch::class);
+        $this->authorize('viewCandidateComparison', Dispatch::class);
+        $this->authorize('view', $reservation);
 
-        $reservation->load([
-            'vehicle',
-            'driver',
-            'routePlan.stops',
-        ]);
+        $reservation->loadMissing('routePlan');
 
-        if ($reservation->status !== 'Approved') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Approved reservations can receive a dispatch recommendation.',
-            ], 422);
+        $blocker = match (true) {
+            $reservation->archived_at !== null => 'Archived reservations cannot receive a dispatch recommendation.',
+            $reservation->status !== 'Approved' => 'Only Approved reservations can receive a dispatch recommendation.',
+            $reservation->routePlan === null => 'A Route Plan is required before generating a dispatch recommendation.',
+            $reservation->routePlan->status !== 'Ready For Dispatch' => 'The Route Plan must be Ready For Dispatch before generating a dispatch recommendation.',
+            $reservation->dispatch()->exists() => 'This reservation already has a Dispatch.',
+            default => null,
+        };
+
+        if ($blocker !== null) {
+            return response()->json(['success' => false, 'message' => $blocker], 422);
         }
 
-        if (! $reservation->routePlan) {
-            return response()->json([
-                'success' => false,
-                'message' => 'A Route Plan is required before generating a dispatch recommendation.',
-            ], 422);
-        }
+        $recommendation = $recommendationService->recommend($reservation);
 
-        if (
-            $reservation->routePlan->status !==
-            'Ready For Dispatch'
-        ) {
-            return response()->json([
-                'success' => false,
-                'message' => 'The Route Plan must be Ready For Dispatch before generating a dispatch recommendation.',
-            ], 422);
-        }
-
-        if ($reservation->dispatch()->exists()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This reservation already has a Dispatch.',
-            ], 422);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Generate Smart Dispatch Recommendation
-        |--------------------------------------------------------------------------
-        */
-        $recommendation =
-            $recommendationService->recommend(
-                $reservation
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Gemini Explanation
-        |--------------------------------------------------------------------------
-        |
-        | Gemini explains the already-computed recommendation.
-        | Gemini does NOT select the vehicle or driver.
-        |
-        */
-        $recommendation['gemini_available'] = false;
-        $recommendation['gemini_explanation'] = null;
-
-        if (! empty($recommendation['recommended'])) {
-            $recommended =
-                $recommendation['recommended'];
-
-            try {
-                $recommendation['gemini_explanation'] =
-                    $geminiService->explain([
-                        'reservation_number' => $reservation->reservation_number,
-
-                        'priority' => $reservation->priority,
-
-                        'vehicle_label' => $recommended['vehicle_label']
-                                ?? 'Unavailable',
-
-                        'driver_name' => $recommended['driver_name']
-                                ?? 'Unavailable',
-
-                        'score' => $recommended['score']
-                                ?? 0,
-
-                        'availability_score' => 25,
-
-                        'proximity_score' => $recommended['proximity_score']
-                                ?? 0,
-
-                        'assigned_fit_score' => $recommended['assigned_fit_score']
-                                ?? 0,
-
-                        'priority_score' => $recommended['priority_score']
-                                ?? 0,
-
-                        'gps_freshness_score' => $recommended['gps_freshness_score']
-                                ?? 0,
-
-                        'traffic_score' => $recommended['traffic_score']
-                                ?? 0,
-
-                        'fuel_score' => $recommended['fuel_score']
-                                ?? 0,
-
-                        'fuel_percentage' => $recommended['fuel_percentage']
-                                ?? null,
-
-                        'vehicle_suitability_score' => $recommended['vehicle_suitability_score']
-                                ?? 0,
-
-                        'maintenance_score' => $recommended['maintenance_score']
-                                ?? 0,
-
-                        'maintenance_status' => $recommended['maintenance_status']
-                                ?? 'Unavailable',
-
-                        'maintenance_next_schedule' => $recommended['maintenance_next_schedule']
-                                ?? null,
-
-                        'distance_to_pickup_km' => $recommended['distance_to_pickup_km']
-                                ?? 'Unavailable',
-
-                        'traffic_eta_minutes' => $recommended['traffic_eta_minutes']
-                                ?? 'Unavailable',
-
-                        'traffic_delay_minutes' => $recommended['traffic_delay_minutes']
-                                ?? 'Unavailable',
-
-                        'traffic_provider' => $recommended['traffic_provider']
-                                ?? 'Unavailable',
-
-                        'has_live_location' => $recommended['has_live_location']
-                                ?? false,
-
-                        'location_age_seconds' => $recommended['location_age_seconds']
-                                ?? null,
-
-                        'reasons' => $recommended['reasons']
-                                ?? [],
-                    ]);
-
-                $recommendation['gemini_summary'] =
-                    $recommendation['gemini_explanation']['summary']
-                        ?? null;
-
-                $recommendation['gemini_factors'] =
-                    $recommendation['gemini_explanation']['key_factors']
-                        ?? [];
-
-                $recommendation['gemini_limitations'] =
-                    $recommendation['gemini_explanation']['limitations']
-                        ?? [];
-
-                $recommendation['gemini_available'] = true;
-
-            } catch (\Throwable $e) {
-                report($e);
-                /*
-                |--------------------------------------------------------------------------
-                | Gemini Failure Must NOT Break Dispatch Recommendation
-                |--------------------------------------------------------------------------
-                */
-                $recommendation['gemini_available'] = false;
-                $recommendation['gemini_explanation'] = null;
-                $recommendation['gemini_error'] = $e->getMessage();
-            }
-        }
-
-        return response()->json(
-            $recommendation
-        );
-    }
-
-    public function reassignmentRecommendation(
-        Request $request,
-        DispatchReassignment $reassignment,
-        DispatchRecommendationService $recommendationService,
-        GeminiDispatchExplanationService $geminiService
-    ) {
-        $lockedReassignment = DispatchReassignment::query()
-            ->with([
-                'dispatch.reservation.vehicle',
-                'dispatch.reservation.driver',
-                'dispatch.reservation.routePlan',
-            ])
-            ->findOrFail($reassignment->id);
-
-        $dispatch = $lockedReassignment->dispatch;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Authorization
-        |--------------------------------------------------------------------------
-        */
-        $this->authorize(
-            'reviewReassignment',
-            $dispatch
+        AuditLogService::log(
+            module: 'Dispatch Management',
+            action: 'Recommendation Generated',
+            description: "Generated a rule-based dispatch recommendation for reservation {$reservation->reservation_number}.",
+            record: $reservation,
+            newValues: [
+                'algorithm_version' => DispatchRecommendationService::ALGORITHM_VERSION,
+                'evaluated_pair_count' => $recommendation['evaluated_pair_count'],
+                'eligible_count' => $recommendation['eligible_count'],
+                'top_vehicle_id' => $recommendation['recommended']['vehicle_id'] ?? null,
+                'top_driver_id' => $recommendation['recommended']['driver_id'] ?? null,
+                'top_score' => $recommendation['recommended']['score'] ?? null,
+                'traffic_requests' => $recommendation['traffic']['requests'],
+            ],
         );
 
-        /*
-        |--------------------------------------------------------------------------
-        | Reassignment State Validation
-        |--------------------------------------------------------------------------
-        */
-        if ($dispatch->archived_at) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Archived dispatch cannot receive a reassignment recommendation.',
-            ], 422);
-        }
-
-        if ($lockedReassignment->status !== 'Requested') {
-            return response()->json([
-                'success' => false,
-                'message' => 'This reassignment request has already been reviewed.',
-            ], 422);
-        }
-
-        if ($dispatch->trip_status !== 'Pending') {
-            return response()->json([
-                'success' => false,
-                'message' => 'AI reassignment recommendation is only available while the dispatch is Pending.',
-            ], 422);
-        }
-
-        $reservation = $dispatch->reservation;
-
-        if (! $reservation) {
-            return response()->json([
-                'success' => false,
-                'message' => 'The reservation associated with this dispatch was not found.',
-            ], 422);
-        }
-
-        if ($reservation->status !== 'Approved') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only Approved reservations can receive a reassignment recommendation.',
-            ], 422);
-        }
-
-        if (! $reservation->vehicle) {
-            return response()->json([
-                'success' => false,
-                'message' => 'The reservation has no assigned vehicle.',
-            ], 422);
-        }
-
-        $currentDriverId = (int) $reservation->driver_id;
-
-        if ($currentDriverId <= 0) {
-            return response()->json([
-                'success' => false,
-                'message' => 'The dispatch does not have a valid current driver assignment.',
-            ], 422);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Generate Replacement Driver Recommendation
-        |--------------------------------------------------------------------------
-        |
-        | The scoring engine determines the recommendation.
-        | Gemini only explains the computed result.
-        |
-        */
-        $recommendation =
-            $recommendationService->recommendReplacementDriver(
-                $reservation,
-                $currentDriverId
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Gemini Explanation
-        |--------------------------------------------------------------------------
-        */
-        $recommendation['gemini_available'] = false;
-        $recommendation['gemini_explanation'] = null;
-        $recommendation['gemini_summary'] = null;
-        $recommendation['gemini_factors'] = [];
-        $recommendation['gemini_limitations'] = [];
-
-        if (! empty($recommendation['recommended'])) {
-            $recommended = $recommendation['recommended'];
-            /*
-            |--------------------------------------------------------------------------
-            | Persist AI Recommendation
-            |--------------------------------------------------------------------------
-            | Store the exact vehicle + driver recommended by the scoring engine.
-            | This allows the Dispatch View modal to show the recommendation later
-            | even after the reassignment request has already been approved.
-            */
-            $lockedReassignment->update([
-                'recommended_vehicle_id' => $recommended['vehicle_id'] ?? null,
-                'recommended_driver_id' => $recommended['driver_id'] ?? null,
-            ]);
-
-            try {
-                $recommendation['gemini_explanation'] =
-                    $geminiService->explain([
-                        'reservation_number' => $reservation->reservation_number,
-
-                        'priority' => $reservation->priority,
-
-                        'vehicle_label' => $recommended['vehicle_label']
-                                ?? 'Unavailable',
-
-                        'driver_name' => $recommended['driver_name']
-                                ?? 'Unavailable',
-
-                        'score' => $recommended['score']
-                                ?? 0,
-
-                        'availability_score' => $recommended['availability_score']
-                                ?? 25,
-
-                        'proximity_score' => $recommended['proximity_score']
-                                ?? 0,
-
-                        'assigned_fit_score' => $recommended['assigned_fit_score']
-                                ?? 0,
-
-                        'priority_score' => $recommended['priority_score']
-                                ?? 0,
-
-                        'gps_freshness_score' => $recommended['gps_freshness_score']
-                                ?? 0,
-
-                        'traffic_score' => $recommended['traffic_score']
-                                ?? 0,
-
-                        'fuel_score' => $recommended['fuel_score']
-                                ?? 0,
-
-                        'fuel_percentage' => $recommended['fuel_percentage']
-                                ?? null,
-
-                        'vehicle_suitability_score' => $recommended['vehicle_suitability_score']
-                                ?? 0,
-
-                        'maintenance_score' => $recommended['maintenance_score']
-                                ?? 0,
-
-                        'maintenance_status' => $recommended['maintenance_status']
-                                ?? 'Unavailable',
-
-                        'maintenance_next_schedule' => $recommended['maintenance_next_schedule']
-                                ?? null,
-
-                        'distance_to_pickup_km' => $recommended['distance_to_pickup_km']
-                                ?? 'Unavailable',
-
-                        'traffic_eta_minutes' => $recommended['traffic_eta_minutes']
-                                ?? 'Unavailable',
-
-                        'traffic_delay_minutes' => $recommended['traffic_delay_minutes']
-                                ?? 'Unavailable',
-
-                        'traffic_provider' => $recommended['traffic_provider']
-                                ?? 'Unavailable',
-
-                        'has_live_location' => $recommended['has_live_location']
-                                ?? false,
-
-                        'location_age_seconds' => $recommended['location_age_seconds']
-                                ?? null,
-
-                        'reasons' => $recommended['reasons']
-                                ?? [],
-                    ]);
-
-                $recommendation['gemini_summary'] =
-                    $recommendation['gemini_explanation']['summary']
-                        ?? null;
-
-                $recommendation['gemini_factors'] =
-                    $recommendation['gemini_explanation']['key_factors']
-                        ?? [];
-
-                $recommendation['gemini_limitations'] =
-                    $recommendation['gemini_explanation']['limitations']
-                        ?? [];
-
-                $recommendation['gemini_available'] = true;
-
-            } catch (\Throwable $e) {
-                report($e);
-
-                /*
-                |--------------------------------------------------------------------------
-                | Gemini Failure Must NOT Break Manual Reassignment
-                |--------------------------------------------------------------------------
-                */
-                $recommendation['gemini_available'] = false;
-                $recommendation['gemini_explanation'] = null;
-                $recommendation['gemini_summary'] = null;
-                $recommendation['gemini_factors'] = [];
-                $recommendation['gemini_limitations'] = [];
-                $recommendation['gemini_error'] = $e->getMessage();
-            }
-        }
-
-        return response()->json(
-            $recommendation
-        );
+        return response()->json($recommendation);
     }
 
     /**
@@ -973,8 +612,9 @@ class DispatchController extends Controller
                     );
                 }
 
-                if ($reservation->clinical1Receipt() !== null && ! isset($pair)) {
-                    $assignmentService->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
+                // An unchanged pair is revalidated from current records too; approval-time checks may be stale.
+                if (! isset($pair)) {
+                    $assignmentService->validateManualPair($reservation, (int) $reservation->vehicle_id, (int) $reservation->driver_id);
                 }
 
                 $dispatchNumber = $validated['dispatch_number']
@@ -1096,10 +736,12 @@ class DispatchController extends Controller
             ], 201);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1192,6 +834,8 @@ class DispatchController extends Controller
                     }
                     app(ReservationMapping::class)->assertDispatchRoute($reservation, $reservation->routePlan);
                     app(DispatchAssignmentService::class)->validateManualPair($reservation, $reservation->vehicle_id, $reservation->driver_id);
+                } else {
+                    app(DispatchAssignmentService::class)->revalidateAssignedPair($reservation);
                 }
 
                 $oldAuditValues =
@@ -1294,10 +938,12 @@ class DispatchController extends Controller
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1468,10 +1114,12 @@ class DispatchController extends Controller
                 'reassignment' => $reassignment,
             ], 201);
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1766,6 +1414,10 @@ class DispatchController extends Controller
                     $this->validateTripResourcesAvailable(
                         $reservation
                     );
+
+                    if ($startingTrip && $clinic1Receipt === null) {
+                        $assignmentService->revalidateAssignedPair($reservation);
+                    }
                 }
 
                 /*
@@ -2024,10 +1676,12 @@ class DispatchController extends Controller
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2129,10 +1783,12 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2236,10 +1892,12 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2377,11 +2035,13 @@ class DispatchController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 500);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to archive dispatches.',
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -2628,7 +2288,8 @@ class DispatchController extends Controller
                     $newDriver->id,
                 );
             } catch (\RuntimeException $exception) {
-                abort(422, $exception->getMessage());
+                $error = ClientSafeError::from($exception, 422);
+                abort($error->status, $error->message);
             }
 
             /*
@@ -3198,6 +2859,20 @@ class DispatchController extends Controller
             (int) $dispatch->reservation?->driver_id;
 
         /*
+        | Each pair is assessed with the same suitability and mandatory eligibility rules
+        | that reassignment approval applies, so an ineligible pair is never offered as
+        | selectable. Approval still revalidates the chosen pair before saving.
+        */
+        $reservation = $dispatch->reservation;
+        $suitability = app(DispatchSuitabilityService::class);
+        $eligibilityService = app(ReservationAssignmentEligibilityService::class);
+        $requireAssignedPair = $reservation?->clinical1Receipt() !== null;
+        $defaultDurationHours = $eligibilityService->defaultDurationHours();
+        $conflictCandidates = $reservation
+            ? $eligibilityService->conflictCandidatesForReservation($reservation, $defaultDurationHours)
+            : collect();
+
+        /*
         |--------------------------------------------------------------------------
         | Get Available Vehicle + Driver Pairs
         |--------------------------------------------------------------------------
@@ -3228,7 +2903,13 @@ class DispatchController extends Controller
                         );
                 },
                 'drivers.qualifications',
+                'drivers.licenseCodes',
                 'capabilities',
+                'lastCompletedMaintenance',
+                'latestPreTripChecklist',
+                'latestPostTripChecklist',
+                'activeSanitationLog',
+                'activeMaintenancePlans',
             ])
             ->where(
                 'status',
@@ -3254,7 +2935,7 @@ class DispatchController extends Controller
             ->flatMap(
                 function (
                     Vehicle $vehicle
-                ) use ($dispatch) {
+                ) use ($dispatch, $reservation, $suitability, $requireAssignedPair, $conflictCandidates, $defaultDurationHours) {
                     if (
                         $vehicle->drivers->isEmpty()
                     ) {
@@ -3267,8 +2948,45 @@ class DispatchController extends Controller
                                 Driver $driver
                             ) use (
                                 $vehicle,
-                                $dispatch
+                                $dispatch,
+                                $reservation,
+                                $suitability,
+                                $requireAssignedPair,
+                                $conflictCandidates,
+                                $defaultDurationHours
                             ) {
+                                $assessment = $suitability->assessPair(
+                                    $reservation,
+                                    $vehicle,
+                                    $driver,
+                                    $requireAssignedPair,
+                                    $conflictCandidates,
+                                    $defaultDurationHours,
+                                );
+                                $unavailableReasons = $assessment['pair_selectable']
+                                    ? []
+                                    : collect($assessment['eligibility']['failures'])
+                                        ->pluck('message')
+                                        ->merge($assessment['blocking_concerns'])
+                                        ->merge($assessment['information_gaps'])
+                                        ->filter()
+                                        ->unique()
+                                        ->values()
+                                        ->all();
+                                $driverAdvisory = $driver->qualificationAdvisory($vehicle->vehicle_type);
+                                $driverFailures = collect($assessment['eligibility']['failures'])
+                                    ->filter(fn (array $failure): bool => str_starts_with($failure['code'], 'driver_')
+                                        || str_starts_with($failure['code'], 'license_'));
+
+                                if ($driverFailures->isNotEmpty()) {
+                                    $driverAdvisory = [
+                                        ...$driverAdvisory,
+                                        'state' => 'blocking',
+                                        'label' => 'Not Eligible',
+                                        'message' => $driverFailures->first()['message'],
+                                    ];
+                                }
+
                                 $driverName =
                                     trim(
                                         ($driver->first_name ?? '').
@@ -3318,16 +3036,39 @@ class DispatchController extends Controller
                                         $dispatch->reservation?->requiredCapabilities
                                     ),
 
-                                    'driver_advisory' => $driver->qualificationAdvisory(
-                                        $vehicle->vehicle_type
-                                    ),
+                                    'driver_advisory' => $driverAdvisory,
 
                                     'driver_status' => $driver->status,
+
+                                    'suitability' => [
+                                        'status' => $assessment['status'],
+                                        'label' => $assessment['label'],
+                                        'warnings' => $assessment['warnings'],
+                                        'blocking_concerns' => $assessment['blocking_concerns'],
+                                        'information_gaps' => $assessment['information_gaps'],
+                                    ],
+
+                                    'eligibility' => $assessment['eligibility'],
+
+                                    'license' => $assessment['driver_license']['license_expiry_status'] ?? null,
+
+                                    'registration' => $assessment['registration'],
+
+                                    'insurance' => $assessment['insurance'],
+
+                                    'pair_selectable' => $assessment['pair_selectable'],
+
+                                    'pair_label' => $assessment['pair_selectable']
+                                        ? $assessment['label']
+                                        : 'Not Eligible',
+
+                                    'unavailable_reasons' => $unavailableReasons,
                                 ];
                             }
                         );
                 }
             )
+            ->sortBy(fn (array $pair): int => $pair['pair_selectable'] ? 0 : 1)
             ->values();
 
         return response()->json([

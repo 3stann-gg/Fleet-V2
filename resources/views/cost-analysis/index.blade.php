@@ -257,6 +257,10 @@
                     <div class="cost-chart-body"><div class="cost-bars"></div></div>
                   </div>
                 </div>
+                <p class="cost-availability-note">
+                  Electric efficiency is estimated only for battery-electric vehicles, from Trip Log distance and kWh bought at the charger (not measured battery use). Plug-in hybrid trip distance mixes fuel and electric driving, so no km/kWh is derived for it; litres and kWh are never added together.
+                </p>
+                @include('cost-analysis.partials.fuel-price-projection')
               </div>
 
               <!-- Overview charts -->
@@ -703,9 +707,9 @@
 
     <script src="{{ asset('assets/js/helpers/rbac.js') }}"></script>
 
-    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js" integrity="sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js" integrity="sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3" crossorigin="anonymous"></script>
 
     @push('scripts')
 
@@ -713,13 +717,14 @@
     <script src="{{ asset('assets/js/cost-analysis/cost-data.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-pipeline.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/energy-analytics.js') }}"></script>
+    <script src="{{ asset('assets/js/cost-analysis/fuel-projection.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-charts.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-table.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-budget.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-presets.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-export.js') }}"></script>
     <script src="{{ asset('assets/js/cost-analysis/cost-init.js') }}"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js" integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q" crossorigin="anonymous"></script>
 
     @endpush
     

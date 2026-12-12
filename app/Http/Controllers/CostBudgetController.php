@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CostBudget;
 use App\Models\CostBudgetHistory;
 use App\Services\AuditLogService;
+use App\Support\ClientSafeError;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -271,11 +272,13 @@ class CostBudgetController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
                 'message' =>
-                    $e->getMessage(),
-            ], 422);
+                    $error->message,
+            ], $error->status);
         }
     }
 
@@ -338,11 +341,13 @@ class CostBudgetController extends Controller
             ]);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
                 'message' =>
-                    $e->getMessage(),
-            ], 422);
+                    $error->message,
+            ], $error->status);
         }
     }
 

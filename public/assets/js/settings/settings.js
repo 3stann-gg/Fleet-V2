@@ -142,10 +142,99 @@ function maintenanceFormatCost(value) {
         })
     );
 }
+/** Escapes text for element content and for double- or single-quoted attributes. */
 function maintenanceEscapeText(value) {
     const div = document.createElement("div");
     div.textContent = value ?? "";
-    return div.innerHTML;
+    return div.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+/* Service types whose names maintenance rules recognise; they keep their names. */
+const MAINTENANCE_RULE_BOUND_SERVICE_TYPES = [
+    "preventive maintenance",
+    "inspection",
+    "oil change",
+    "corrective repair",
+    "corrective maintenance",
+    "emergency repair",
+];
+
+/* Recurrence, maintenance plans and intake inspections need these to stay active. */
+const MAINTENANCE_ALWAYS_ACTIVE_SERVICE_TYPES = [
+    "preventive maintenance",
+    "inspection",
+];
+
+function maintenanceServiceTypeIsRuleBound(name) {
+    return MAINTENANCE_RULE_BOUND_SERVICE_TYPES.includes(
+        String(name ?? "").trim().toLowerCase(),
+    );
+}
+
+function maintenanceServiceTypeMustStayActive(name) {
+    return MAINTENANCE_ALWAYS_ACTIVE_SERVICE_TYPES.includes(
+        String(name ?? "").trim().toLowerCase(),
+    );
+}
+
+/** The exact fields the maintenance catalog endpoint accepts for one entry. */
+function maintenanceCatalogEntryPayload(list, item) {
+    if (list === "serviceTypes") {
+        return {
+            id: String(item.id),
+            name: String(item.name),
+            defaultCost: Number(item.defaultCost) || 0,
+            active: item.active !== false,
+        };
+    }
+
+    return {
+        id: String(item.id),
+        name: String(item.name),
+        type: item.type === "Workshop" ? "Workshop" : "Technician",
+        contractType:
+            item.contractType === "In-house" ? "In-house" : "Contractual",
+        active: item.active !== false,
+    };
+}
+
+let maintenanceCatalogSaving = false;
+
+/**
+ * Saves one service type or technician/workshop through the dedicated catalog
+ * endpoint. The page shows what the server stored, never the unsaved edit.
+ */
+async function saveMaintenanceCatalogEntry(list, item, successMessage) {
+    const tableId =
+        list === "serviceTypes"
+            ? "maintenanceServiceTypesTableBody"
+            : "maintenanceProvidersTableBody";
+    const url = document.getElementById(tableId)?.dataset.updateUrl;
+    if (!url || maintenanceCatalogSaving) return false;
+
+    maintenanceCatalogSaving = true;
+    try {
+        await initialSettingsLoad;
+        const saved = await persistFleetSettings(
+            { maintenance: { [list]: [maintenanceCatalogEntryPayload(list, item)] } },
+            { partial: true, url },
+        );
+        if (!saved) return false;
+
+        maintenanceServiceTypes = settingsClone(saved.maintenance.serviceTypes);
+        maintenanceProviders = settingsClone(saved.maintenance.providers);
+        if (settingsBaseline) {
+            settingsBaseline.maintenance.serviceTypes = settingsClone(maintenanceServiceTypes);
+            settingsBaseline.maintenance.providers = settingsClone(maintenanceProviders);
+        }
+        renderMaintenanceServiceTypes();
+        renderMaintenanceProviders();
+        renderSettingsLastSaved(saved.updatedAt);
+        showToast?.(successMessage, "success");
+        return true;
+    } finally {
+        maintenanceCatalogSaving = false;
+    }
 }
 
 function renderMaintenanceServiceTypes() {
@@ -167,6 +256,8 @@ function renderMaintenanceServiceTypes() {
 
     maintenanceServiceTypes.forEach((service) => {
         const row = document.createElement("tr");
+        const locked =
+            service.active && maintenanceServiceTypeMustStayActive(service.name);
         const statusText = service.active ? "Active" : "Inactive";
         const statusClass = service.active
             ? "status-badge completed"
@@ -203,8 +294,13 @@ function renderMaintenanceServiceTypes() {
                                 service.active ? "Deactivate" : "Activate"
                             } ${maintenanceEscapeText(service.name)}"
                             title="${
-                                service.active ? "Deactivate" : "Activate"
+                                locked
+                                    ? "Stays active: recurring maintenance, plans and intake inspections need it"
+                                    : service.active
+                                      ? "Deactivate"
+                                      : "Activate"
                             }"
+                            ${locked ? "disabled" : ""}
                         >
                             <i class="ph ${
                                 service.active ? "ph-eye-slash" : "ph-eye"
@@ -293,6 +389,9 @@ function renderMaintenanceProviders() {
 
 function openMaintenanceServiceTypeEditor(service = null) {
     const isEdit = Boolean(service);
+    const nameLocked = isEdit && maintenanceServiceTypeIsRuleBound(service.name);
+    const activeLocked =
+        isEdit && maintenanceServiceTypeMustStayActive(service.name);
     const modalId = "maintenanceServiceTypeEditorModal";
     document.getElementById(modalId)?.remove();
     const modal = document.createElement("div");
@@ -348,7 +447,13 @@ function openMaintenanceServiceTypeEditor(service = null) {
                                     service?.name || "",
                                 )}"
                                 placeholder="Enter service type"
+                                ${nameLocked ? 'readonly aria-describedby="maintenanceServiceTypeNameNote"' : ""}
                             />
+                            ${
+                                nameLocked
+                                    ? '<p class="settings-note" id="maintenanceServiceTypeNameNote">This built-in name stays as it is because maintenance rules depend on it. Add a new service type for a different name.</p>'
+                                    : ""
+                            }
                         </div>
 
                         <div class="form-group">
@@ -360,6 +465,7 @@ function openMaintenanceServiceTypeEditor(service = null) {
                                 type="number"
                                 id="maintenanceServiceTypeCost"
                                 min="0"
+                                max="1000000"
                                 step="0.01"
                                 required
                                 value="${service?.defaultCost ?? 0}"
@@ -377,6 +483,7 @@ function openMaintenanceServiceTypeEditor(service = null) {
                                             ? "checked"
                                             : ""
                                     }
+                                    ${activeLocked ? "disabled" : ""}
                                 />
 
                                 <span>
@@ -427,7 +534,7 @@ function openMaintenanceServiceTypeEditor(service = null) {
             close();
         }
     });
-    form?.addEventListener("submit", (event) => {
+    form?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const name = document
             .getElementById("maintenanceServiceTypeName")
@@ -442,8 +549,8 @@ function openMaintenanceServiceTypeEditor(service = null) {
             showToast?.("Service type name is required.", "warning");
             return;
         }
-        if (!Number.isFinite(cost) || cost < 0) {
-            showToast?.("Enter a valid default cost.", "warning");
+        if (!Number.isFinite(cost) || cost < 0 || cost > 1000000) {
+            showToast?.("Enter a default cost from 0 to 1,000,000.", "warning");
             return;
         }
         /*
@@ -458,31 +565,17 @@ function openMaintenanceServiceTypeEditor(service = null) {
             showToast?.("That service type already exists.", "warning");
             return;
         }
-        if (isEdit) {
-            const target = maintenanceServiceTypes.find(
-                (item) => item.id === service.id,
-            );
-
-            if (target) {
-                target.name = name;
-                target.defaultCost = cost;
-                target.active = active;
-            }
-        } else {
-            maintenanceServiceTypes.push({
-                id: maintenanceGenerateId("service"),
+        const saved = await saveMaintenanceCatalogEntry(
+            "serviceTypes",
+            {
+                id: service?.id ?? maintenanceGenerateId("service"),
                 name,
                 defaultCost: cost,
-                active,
-            });
-        }
-        renderMaintenanceServiceTypes();
-        markSettingsDirty();
-        close();
-        showToast?.(
+                active: activeLocked ? true : active,
+            },
             isEdit ? "Service type updated." : "Service type added.",
-            "success",
         );
+        if (saved) close();
     });
     document.getElementById("maintenanceServiceTypeName")?.focus();
 }
@@ -673,7 +766,7 @@ function openMaintenanceProviderEditor(provider = null) {
             close();
         }
     });
-    form?.addEventListener("submit", (event) => {
+    form?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const name = document
             .getElementById("maintenanceProviderName")
@@ -709,34 +802,20 @@ function openMaintenanceProviderEditor(provider = null) {
             );
             return;
         }
-        if (isEdit) {
-            const target = maintenanceProviders.find(
-                (item) => item.id === provider.id,
-            );
-            if (target) {
-                target.name = name;
-                target.type = type;
-                target.contractType = contractType;
-                target.active = active;
-            }
-        } else {
-            maintenanceProviders.push({
-                id: maintenanceGenerateId("provider"),
+        const saved = await saveMaintenanceCatalogEntry(
+            "providers",
+            {
+                id: provider?.id ?? maintenanceGenerateId("provider"),
                 name,
                 type,
                 contractType,
                 active,
-            });
-        }
-        renderMaintenanceProviders();
-        markSettingsDirty();
-        close();
-        showToast?.(
+            },
             isEdit
                 ? "Technician / workshop updated."
                 : "Technician / workshop added.",
-            "success",
         );
+        if (saved) close();
     });
     document.getElementById("maintenanceProviderName")?.focus();
 }
@@ -1836,96 +1915,63 @@ function initSettingsDataActions() {
             requestBrowserNotificationPermission();
         });
 
+}
+
+function initMaintenanceCatalogActions() {
+    const serviceTable = document.getElementById("maintenanceServiceTypesTableBody");
+    const providerTable = document.getElementById("maintenanceProvidersTableBody");
+    if (!serviceTable?.dataset.updateUrl || !providerTable?.dataset.updateUrl) return;
+
     document
         .getElementById("addMaintenanceServiceType")
-        ?.addEventListener("click", () => {
-            openMaintenanceServiceTypeEditor();
-        });
-
+        ?.addEventListener("click", () => openMaintenanceServiceTypeEditor());
     document
         .getElementById("addMaintenanceProvider")
-        ?.addEventListener("click", () => {
-            openMaintenanceProviderEditor();
-        });
+        ?.addEventListener("click", () => openMaintenanceProviderEditor());
 
-    document
-        .getElementById("maintenanceServiceTypesTableBody")
-        ?.addEventListener("click", (event) => {
-            const editButton = event.target.closest(
-                ".edit-maintenance-service-type",
-            );
-            const toggleButton = event.target.closest(
-                ".toggle-maintenance-service-type",
-            );
-            if (editButton) {
-                const id = editButton.dataset.id;
-                const service = maintenanceServiceTypes.find(
-                    (item) => item.id === id,
-                );
-                if (service) {
-                    openMaintenanceServiceTypeEditor(service);
-                }
-                return;
-            }
+    serviceTable.addEventListener("click", async (event) => {
+        const button = event.target.closest(
+            ".edit-maintenance-service-type, .toggle-maintenance-service-type",
+        );
+        const service = maintenanceServiceTypes.find(
+            (item) => item.id === button?.dataset.id,
+        );
+        if (!service || button.disabled) return;
 
-            if (toggleButton) {
-                const id = toggleButton.dataset.id;
-                const service = maintenanceServiceTypes.find(
-                    (item) => item.id === id,
-                );
-                if (!service) {
-                    return;
-                }
-                service.active = !service.active;
-                renderMaintenanceServiceTypes();
-                markSettingsDirty();
-                showToast?.(
-                    service.active
-                        ? "Service type activated."
-                        : "Service type deactivated.",
-                    "success",
-                );
-            }
-        });
+        if (button.matches(".edit-maintenance-service-type")) {
+            openMaintenanceServiceTypeEditor(service);
+            return;
+        }
 
-    document
-        .getElementById("maintenanceProvidersTableBody")
-        ?.addEventListener("click", (event) => {
-            const editButton = event.target.closest(
-                ".edit-maintenance-provider",
-            );
-            const toggleButton = event.target.closest(
-                ".toggle-maintenance-provider",
-            );
-            if (editButton) {
-                const id = editButton.dataset.id;
-                const provider = maintenanceProviders.find(
-                    (item) => item.id === id,
-                );
-                if (provider) {
-                    openMaintenanceProviderEditor(provider);
-                }
-                return;
-            }
-            if (toggleButton) {
-                const id = toggleButton.dataset.id;
-                const provider = maintenanceProviders.find(
-                    (item) => item.id === id,
-                );
-                if (!provider) {
-                    return;
-                }
-                provider.active = !provider.active;
-                renderMaintenanceProviders();
-                markSettingsDirty();
-                showToast?.(
-                    provider.active
-                        ? "Technician / workshop activated."
-                        : "Technician / workshop deactivated.",
-                    "success",
-                );
-            }
-        });
+        await saveMaintenanceCatalogEntry(
+            "serviceTypes",
+            { ...service, active: !service.active },
+            service.active ? "Service type deactivated." : "Service type activated.",
+        );
+    });
+
+    providerTable.addEventListener("click", async (event) => {
+        const button = event.target.closest(
+            ".edit-maintenance-provider, .toggle-maintenance-provider",
+        );
+        const provider = maintenanceProviders.find(
+            (item) => item.id === button?.dataset.id,
+        );
+        if (!provider) return;
+
+        if (button.matches(".edit-maintenance-provider")) {
+            openMaintenanceProviderEditor(provider);
+            return;
+        }
+
+        await saveMaintenanceCatalogEntry(
+            "providers",
+            { ...provider, active: !provider.active },
+            provider.active
+                ? "Technician / workshop deactivated."
+                : "Technician / workshop activated.",
+        );
+    });
 }
 
 function initFuelStationActions() {
@@ -1961,6 +2007,7 @@ async function initSettingsPage() {
     }
     settingsPageInitialized = true;
     initFuelStationActions();
+    initMaintenanceCatalogActions();
     initSettingsSectionNav();
     initialSettingsLoad = loadFleetSettings();
     const loaded = await initialSettingsLoad;

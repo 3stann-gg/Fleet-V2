@@ -106,206 +106,96 @@
             />
           </div>
 
-          <!-- AI Recommendation -->
+          @if (config('services.dispatch_recommendations.enabled', false) === true
+              && auth()->user()?->can('create', \App\Models\Dispatch::class)
+              && auth()->user()?->can('viewCandidateComparison', \App\Models\Dispatch::class))
+          <div class="form-section-heading">
+            <h3>Dispatch Recommendation</h3>
+            <p>Rule-based recommendation that ranks only vehicle and driver pairs that pass every mandatory dispatch check. You make the final selection.</p>
+          </div>
+
           <div class="form-group full-width">
             <div
-                id="dispatchAiRecommendation"
-                class="dispatch-ai-recommendation"
-                hidden
+                id="dispatchRecommendation"
+                class="dispatch-ai-recommendation dispatch-recommendation"
                 aria-live="polite"
             >
                 <div class="dispatch-ai-recommendation-header">
                     <div>
-                        <strong>AI Dispatch Recommendation</strong>
-                        <small>
-                            System-generated recommendation based on current fleet data.
-                        </small>
+                        <strong>Dispatch Recommendation</strong>
+                        <small>Rule-based recommendation. The suitability score is a sum of documented points, not a probability or a prediction.</small>
                     </div>
-
-                    <span
-                        id="dispatchAiScoreBadge"
-                        class="status-badge scheduled"
-                    >
-                        —
-                    </span>
-                </div>
-
-                <div class="dispatch-ai-assignment-grid">
-                    <div>
-                        <label>Recommended Vehicle</label>
-                        <strong id="dispatchAiVehicle">—</strong>
-                    </div>
-
-                    <div>
-                        <label>Recommended Driver</label>
-                        <strong id="dispatchAiDriver">—</strong>
-                    </div>
-
-                    <div>
-                        <label>Distance to Pickup</label>
-                        <strong id="dispatchAiDistance">—</strong>
-                    </div>
-
-                    <div>
-                        <label>Traffic ETA</label>
-                        <strong id="dispatchAiEta">—</strong>
-                    </div>
-
-                    <div>
-                        <label>Traffic Delay</label>
-                        <strong id="dispatchAiTrafficDelay">—</strong>
-                    </div>
-
-                    <div>
-                        <label>Traffic</label>
-                        <strong id="dispatchAiTraffic">—</strong>
-                    </div>
-
-                    <div>
-                        <label>GPS Status</label>
-                        <strong id="dispatchAiGps">—</strong>
-                    </div>
-                </div>
-
-                <div class="dispatch-ai-reasons">
-                    <label>Recommendation Reasons</label>
-                    <ul id="dispatchAiReasons"></ul>
-                </div>
-
-                <!-- Score Breakdown -->
-                <div class="dispatch-ai-score-breakdown-toggle">
-                    <button
-                        type="button"
-                        class="btn-outline"
-                        id="toggleDispatchAiScoreBreakdown"
-                        aria-expanded="false"
-                        aria-controls="dispatchAiScoreBreakdown"
-                    >
-                        <i class="ph ph-chart-bar"></i>
-                        View Score Breakdown
-                    </button>
-                </div>
-
-                <div
-                    id="dispatchAiScoreBreakdown"
-                    class="dispatch-ai-score-breakdown"
-                    hidden
-                >
-                    <div class="dispatch-ai-score-breakdown-header">
-                        <div>
-                            <strong>Recommendation Score</strong>
-                            <small>
-                                How the system calculated the overall recommendation.
-                            </small>
-                        </div>
-
-                        <span id="dispatchAiBreakdownTotal">0/100</span>
-                    </div>
-
-                    <div
-                        id="dispatchAiScoreBreakdownList"
-                        class="dispatch-ai-score-breakdown-list"
-                    ></div>
-                </div>
-
-                <div
-                    id="dispatchAiMessage"
-                    class="dispatch-ai-message"
-                ></div>
-
-                <!-- Gemini AI Explanation -->
-                <div
-                    id="dispatchAiGemini"
-                    class="dispatch-ai-gemini"
-                    hidden
-                >
-                    <div class="dispatch-ai-gemini-header">
-                        <div class="dispatch-ai-gemini-title">
-                            <i class="ph ph-sparkle"></i>
-
-                            <div>
-                                <strong>Gemini AI Explanation</strong>
-                                <small>
-                                    AI-generated explanation of the system recommendation.
-                                </small>
-                            </div>
-                        </div>
-
-                        <span class="dispatch-ai-gemini-badge">
-                            AI
-                        </span>
-                    </div>
-
-                    <!-- Summary -->
-                    <div class="dispatch-ai-gemini-section">
-                        <div class="dispatch-ai-gemini-section-label">
-                            <i class="ph ph-info"></i>
-                            Summary
-                        </div>
-
-                        <p
-                            id="dispatchAiGeminiSummary"
-                            class="dispatch-ai-gemini-summary"
-                        ></p>
-                    </div>
-
-                    <!-- Key Factors -->
-                    <div
-                        id="dispatchAiGeminiFactorsSection"
-                        class="dispatch-ai-gemini-section"
-                        hidden
-                    >
-                        <div class="dispatch-ai-gemini-section-label">
-                            <i class="ph ph-check-circle"></i>
-                            Key Factors
-                        </div>
-
-                        <ul
-                            id="dispatchAiGeminiFactors"
-                            class="dispatch-ai-gemini-list"
-                        ></ul>
-                    </div>
-
-                    <!-- Limitations -->
-                    <div
-                        id="dispatchAiGeminiLimitationsSection"
-                        class="dispatch-ai-gemini-section"
-                        hidden
-                    >
-                        <div class="dispatch-ai-gemini-section-label">
-                            <i class="ph ph-warning"></i>
-                            Limitations
-                        </div>
-
-                        <ul
-                            id="dispatchAiGeminiLimitations"
-                            class="dispatch-ai-gemini-list dispatch-ai-gemini-limitations"
-                        ></ul>
-                    </div>
+                    <span id="dispatchRecommendationScore" class="status-badge scheduled">—</span>
                 </div>
 
                 <div class="dispatch-ai-actions">
-                    <button
-                        type="button"
-                        class="btn-outline"
-                        id="applyDispatchAiRecommendation"
-                        hidden
-                    >
-                        <i class="ph ph-magic-wand"></i>
-                        Use Recommendation
+                    <button type="button" class="btn-outline" id="dispatchRecommendationGenerate">
+                        <i class="ph ph-list-numbers"></i> Generate
+                    </button>
+                    <button type="button" class="btn-outline" id="dispatchRecommendationRefresh" hidden>
+                        <i class="ph ph-arrow-clockwise"></i> Refresh
+                    </button>
+                    <button type="button" class="btn-primary" id="dispatchRecommendationSelect" disabled>
+                        <i class="ph ph-check"></i> Select Recommended Candidate
+                    </button>
+                    <button type="button" class="btn-outline" id="dispatchRecommendationManual">
+                        <i class="ph ph-hand-pointing"></i> Manual Selection
                     </button>
                 </div>
-            </div>
 
-            <div
-                id="dispatchAiLoading"
-                class="dispatch-ai-loading"
-                hidden
-            >
-                <i class="ph ph-spinner"></i>
-                Evaluating available fleet resources...
+                <div id="dispatchRecommendationLoading" class="dispatch-ai-loading" hidden>
+                    <i class="ph ph-spinner"></i>
+                    Ranking eligible vehicle and driver pairs...
+                </div>
+
+                <div id="dispatchRecommendationMessage" class="dispatch-ai-message"></div>
+
+                <div id="dispatchRecommendationResult" hidden>
+                    <div class="dispatch-ai-assignment-grid">
+                        <div>
+                            <label>Recommended Vehicle</label>
+                            <strong id="dispatchRecommendationVehicle">—</strong>
+                        </div>
+                        <div>
+                            <label>Recommended Driver</label>
+                            <strong id="dispatchRecommendationDriver">—</strong>
+                        </div>
+                        <div>
+                            <label>Eligible Pairs</label>
+                            <strong id="dispatchRecommendationEligible">—</strong>
+                        </div>
+                        <div>
+                            <label>Generated</label>
+                            <strong id="dispatchRecommendationGeneratedAt">—</strong>
+                        </div>
+                    </div>
+
+                    <div class="dispatch-ai-score-breakdown">
+                        <div class="dispatch-ai-score-breakdown-header">
+                            <div>
+                                <strong>Suitability score breakdown</strong>
+                                <small>Unavailable factors earn no points.</small>
+                            </div>
+                            <span id="dispatchRecommendationTotal">—</span>
+                        </div>
+                        <div id="dispatchRecommendationFactors" class="dispatch-ai-score-breakdown-list"></div>
+                    </div>
+
+                    <div class="dispatch-ai-reasons">
+                        <label>Advisories and missing data</label>
+                        <ul id="dispatchRecommendationAdvisories"></ul>
+                    </div>
+
+                    <div class="dispatch-ai-reasons">
+                        <label>Other eligible pairs</label>
+                        <ul id="dispatchRecommendationAlternatives"></ul>
+                    </div>
+
+                    <small id="dispatchRecommendationNotice" class="dispatch-recommendation-notice"></small>
+                </div>
             </div>
-        </div>
+          </div>
+          @endif
 
           <div class="form-section-heading">
             <h3>Candidate Comparison</h3>

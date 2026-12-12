@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\ClientSafeError;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Symfony\Component\Process\Process;
@@ -238,8 +239,10 @@ it('accepts only explicit success stale revision or injected audit failure', fun
 })->with([
     [200, ['success' => true, 'routePlan' => []], false, 'accepted'],
     [409, ['code' => 'ROUTE_ESTIMATE_REVISION_STALE'], false, 'revision_conflict'],
-    [422, ['message' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE], true, 'audit_rolled_back'],
-    [422, ['message' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE], false, 'unexpected_response'],
+    [500, ['message' => ClientSafeError::GENERIC_MESSAGE.' Reference: ABCDEFGHJKMN.'], true, 'audit_rolled_back'],
+    [500, ['message' => ClientSafeError::GENERIC_MESSAGE.' Reference: ABCDEFGHJKMN.'], false, 'unexpected_response'],
+    [422, ['message' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE], true, 'unexpected_response'],
+    [500, ['message' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE], true, 'unexpected_response'],
     [422, ['message' => 'Unrelated failure'], true, 'unexpected_response'], [403, [], false, 'unexpected_response'],
     [419, [], false, 'unexpected_response'], [500, [], false, 'unexpected_response'],
     [200, ['success' => false, 'routePlan' => []], false, 'unexpected_response'],
@@ -311,7 +314,7 @@ it('preserves ordinary accepted stale and injected audit outcomes with closed tr
 })->with([
     [200, ['success' => true, 'routePlan' => []], false, 'accepted'],
     [409, ['code' => 'ROUTE_ESTIMATE_REVISION_STALE'], false, 'revision_conflict'],
-    [422, ['message' => RouteProvenanceConcurrencyWorker::AUDIT_FAILURE], true, 'audit_rolled_back'],
+    [500, ['message' => ClientSafeError::GENERIC_MESSAGE.' Reference: ABCDEFGHJKMN.'], true, 'audit_rolled_back'],
 ]);
 
 it('keeps unrelated constraints deadlocks timeouts and multiple SQL failures fatal with safe evidence', function (array $failures): void {

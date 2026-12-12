@@ -32,6 +32,12 @@ class AppServiceProvider extends ServiceProvider
     {
         RateLimiter::for('supplier-pickups', fn (): Limit => Limit::perMinute(60)->by('hims-supplier-pickups'));
 
+        RateLimiter::for('dispatch-recommendations', function (Request $request): Limit {
+            abort_unless($request->user(), 401);
+
+            return Limit::perMinute(10)->by('dispatch-recommendations:'.$request->user()->getAuthIdentifier());
+        });
+
         RateLimiter::for('route-traffic', function (Request $request): array {
             abort_unless($request->user(), 401);
 

@@ -51,4 +51,43 @@ final class PreventiveMaintenanceRecurrenceCalculator
 
         return $nextDueDate->startOfDay();
     }
+
+    /**
+     * Next calendar threshold for a configured plan interval. Uses the same boundary rules as
+     * calculateNextDueDate(): dates are normalized to the start of the day, months never
+     * overflow (31 January + 1 month = 28 or 29 February), and month-end preservation is
+     * available only for monthly intervals. calculateNextDueDate() is unchanged.
+     */
+    public function calculateIntervalDueDate(
+        CarbonImmutable $anchorDate,
+        string $unit,
+        int $value,
+        bool $preserveMonthEnd = false,
+    ): CarbonImmutable {
+        if ($value < 1) {
+            throw new InvalidArgumentException('The maintenance time interval must be at least 1.');
+        }
+
+        if (! in_array($unit, ['weeks', 'months'], true)) {
+            throw new InvalidArgumentException('The maintenance time interval unit must be weeks or months.');
+        }
+
+        if ($unit === 'weeks' && $preserveMonthEnd) {
+            throw new InvalidArgumentException('Month-end preservation is only supported for monthly intervals.');
+        }
+
+        $normalizedAnchor = $anchorDate->startOfDay();
+
+        if ($unit === 'weeks') {
+            return $normalizedAnchor->addWeeks($value)->startOfDay();
+        }
+
+        $nextDueDate = $normalizedAnchor->addMonthsNoOverflow($value);
+
+        if ($preserveMonthEnd) {
+            $nextDueDate = $nextDueDate->endOfMonth();
+        }
+
+        return $nextDueDate->startOfDay();
+    }
 }

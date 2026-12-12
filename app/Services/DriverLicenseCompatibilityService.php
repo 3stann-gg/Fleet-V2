@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Driver;
 use App\Models\Vehicle;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 
 class DriverLicenseCompatibilityService
@@ -37,11 +38,16 @@ class DriverLicenseCompatibilityService
         return self::CATEGORY_TO_DL_CODE[$vehicleCategory ?? ''] ?? null;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @param  CarbonInterface|null  $requiredAt  Trip start; when given, expiry is checked against the trip instead of fleet advisory thresholds.
+     * @param  CarbonInterface|null  $requiredUntil  Planned trip end (exclusive); the license must stay valid on every calendar day the trip touches.
+     * @return array<string, mixed>
+     */
     public function evaluate(
         ?Driver $driver,
         Vehicle $vehicle,
         ?CarbonInterface $requiredAt = null,
+        ?CarbonInterface $requiredUntil = null,
     ): array {
         if ($driver === null) {
             return [
@@ -67,7 +73,7 @@ class DriverLicenseCompatibilityService
         $checks = [
             'dl_code_status' => $this->dlCodeCheck($driver, $vehicle),
             'transmission_status' => $this->transmissionCheck($driver, $vehicle),
-            'license_expiry_status' => $this->licenseExpiryCheck($driver, $requiredAt),
+            'license_expiry_status' => $this->licenseExpiryCheck($driver, $requiredAt, $requiredUntil),
             'license_classification_status' => $this->classificationCheck($driver, $vehicle),
             'special_purpose_status' => $this->specialPurposeCheck($vehicle),
         ];
@@ -208,6 +214,7 @@ class DriverLicenseCompatibilityService
     private function licenseExpiryCheck(
         Driver $driver,
         ?CarbonInterface $requiredAt,
+        ?CarbonInterface $requiredUntil = null,
     ): array {
         if ($requiredAt !== null) {
             if ($driver->license_expiry === null) {
@@ -220,7 +227,10 @@ class DriverLicenseCompatibilityService
                 );
             }
 
-            if ($driver->license_expiry->startOfDay()->lt(now()->startOfDay())) {
+            // A license stays valid through its recorded expiry date (inclusive), compared as fleet-local calendar days.
+            $expiryDate = $driver->license_expiry->toDateString();
+
+            if ($expiryDate < $this->fleetDate(now())) {
                 return $this->check(
                     'expired',
                     'Expired',
@@ -229,11 +239,23 @@ class DriverLicenseCompatibilityService
                 );
             }
 
-            if ($driver->license_expiry->startOfDay()->lt($requiredAt->copy()->startOfDay())) {
+            if ($expiryDate < $this->fleetDate($requiredAt)) {
                 return $this->check(
                     'expires_before_required_date',
                     'Expires Before Requested Trip',
                     "Driver's license expires before the requested trip date.",
+                    'blocking',
+                );
+            }
+
+            // The end is exclusive, so a trip ending exactly at midnight does not touch the next day.
+            if ($requiredUntil !== null
+                && $requiredUntil->greaterThan($requiredAt)
+                && $expiryDate < $this->fleetDate(CarbonImmutable::instance($requiredUntil)->subSecond())) {
+                return $this->check(
+                    'expires_during_trip',
+                    'Expires During Planned Trip',
+                    "Driver's license expires before the planned trip ends.",
                     'blocking',
                 );
             }
@@ -304,6 +326,16 @@ class DriverLicenseCompatibilityService
             'Ambulance Special-Purpose Training: Not Recorded.',
             'warning',
         );
+    }
+
+    /**
+     * Calendar date of an instant in the fleet's configured timezone (Asia/Manila).
+     */
+    private function fleetDate(CarbonInterface $moment): string
+    {
+        return CarbonImmutable::instance($moment)
+            ->setTimezone(config('app.timezone'))
+            ->toDateString();
     }
 
     /** @return array{state: string, label: string, message: string, impact: string, essential_gap: bool} */

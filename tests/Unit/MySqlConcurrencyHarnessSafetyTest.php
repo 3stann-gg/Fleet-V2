@@ -107,6 +107,23 @@ it('accepts only the exact dedicated database identity', function (array $overri
     'invalid instance identity' => [['instance_id' => 'not-a-uuid']],
 ]);
 
+it('requires a well-formed throwaway application key for business mode', function (?string $key) {
+    expect(fn () => HarnessSafetyPolicy::assertEphemeralApplicationKey($key))
+        ->toThrow(RuntimeException::class, 'throwaway APP_KEY');
+})->with([
+    'missing' => [null],
+    'empty' => [''],
+    'not base64 prefixed' => [str_repeat('a', 32)],
+    'invalid base64' => ['base64:not*valid*base64'],
+    'too short' => ['base64:'.base64_encode(random_bytes(16))],
+]);
+
+it('accepts a 32-byte base64 application key for business mode', function () {
+    HarnessSafetyPolicy::assertEphemeralApplicationKey('base64:'.base64_encode(random_bytes(32)));
+
+    expect(true)->toBeTrue();
+});
+
 it('accepts the exact dedicated configuration', function () {
     HarnessSafetyPolicy::assertConfiguration(safeHarnessConfiguration());
 

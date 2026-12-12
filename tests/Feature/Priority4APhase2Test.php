@@ -269,7 +269,7 @@ it('keeps PHEV fuel and battery semantics separate', function () {
         ->and($result['status'])->toBe('suitable_with_advisory');
 });
 
-it('applies registration only where the current schema makes it relevant', function (string $type, ?int $days, string $expectedState, string $expectedStatus) {
+it('applies recorded registration expiry consistently across vehicle types', function (string $type, ?int $days, string $expectedState, string $expectedStatus) {
     $vehicle = p42Vehicle([
         'vehicle_type' => $type,
         'registration_expiry' => $days === null ? null : now()->addDays($days)->toDateString(),
@@ -283,7 +283,10 @@ it('applies registration only where the current schema makes it relevant', funct
     'expired motorcycle' => ['Motorcycle', -1, 'expired', 'not_recommended'],
     'expiring motorcycle' => ['Motorcycle', 20, 'expiring_30_days', 'suitable_with_advisory'],
     'motorcycle not recorded' => ['Motorcycle', null, 'not_recorded', 'suitable_with_advisory'],
-    'legacy non-motorcycle not applicable' => ['Service Vehicle', null, 'not_applicable', 'suitable'],
+    'non-motorcycle not recorded stays dispatchable' => ['Service Vehicle', null, 'not_recorded', 'suitable'],
+    'expired non-motorcycle' => ['Service Vehicle', -1, 'expired', 'not_recommended'],
+    'expired ambulance' => ['Ambulance', -1, 'expired', 'not_recommended'],
+    'expiring suv' => ['SUV', 20, 'expiring_30_days', 'suitable_with_advisory'],
 ]);
 
 it('returns an insurance warning without disabling records', function (int $days, string $expectedStatus) {

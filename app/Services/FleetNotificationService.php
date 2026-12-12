@@ -695,7 +695,8 @@ class FleetNotificationService
         string $message,
         string $eventKey,
         bool $default = true,
-        ?string $link = null
+        ?string $link = null,
+        ?User $recipient = null,
     ): ?FleetNotification {
         if (
             ! self::enabled(
@@ -707,7 +708,7 @@ class FleetNotificationService
         }
 
         $user =
-            auth()->user();
+            $recipient ?? auth()->user();
 
         if (! $user) {
             return null;
