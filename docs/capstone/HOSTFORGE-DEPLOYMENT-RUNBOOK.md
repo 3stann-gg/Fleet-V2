@@ -38,8 +38,18 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 10. **Optional new setting:** `FLEET_MAINTENANCE_REMINDER_TIME`. It defaults to `06:00` (Asia/Manila) when unset.
 11. **LOG1 trigger prerequisite.** The LOG1 identity migration creates two `BEFORE` triggers. If the production server has binary logging on, creating them needs `SUPER` or `log_bin_trust_function_creators`. The database administrator chooses the method before the release. Do not grant `SUPER` or change the global variable without DBA approval (see R-32).
 12. **Protected PDF prerequisite.** Password-protected report PDFs need the `qpdf` binary (installed by the Dockerfile). Without it they fail closed: users get "could not be created" and no file. Optional settings: `FLEET_QPDF_BINARY` (default `qpdf`) and `FLEET_SECURE_PDF_WORK_PATH` (default `storage/framework/secure-pdf`, must be writable by the web user). Composer now installs `dompdf/dompdf`.
+
+    **Work-path hygiene (Phase 8B.3, R-39):**
+    - Prefer a private, per-container **tmpfs** for `FLEET_SECURE_PDF_WORK_PATH`, so a plaintext source never reaches persistent storage. Keep it readable only by the web user. The application creates folders `0700` and files `0600`.
+    - The work path must be a real directory, not a symlink. The cleanup command refuses a linked work path.
+    - The scheduler runs `fleet:secure-pdf:prune-orphans` hourly at minute 17 on **every** container. Work folders are per container, so it deliberately does not use `onOneServer`. It removes only request folders left by a worker that was killed during an export, and only after `secure_exports.protected_pdf.orphan_after_minutes` (default 60; never below the safe minimum: three qpdf timeouts plus 5 minutes, and at least 10 minutes).
+    - A non-zero exit means an unsafe work path or a deletion failure, and is logged with counts only. Check it after the first scheduled run with `php artisan fleet:secure-pdf:prune-orphans --dry-run`.
 13. **Announce a maintenance window.** The `ALTER TABLE vehicles` statements may lock the table briefly on MySQL/MariaDB.
-14. **Dependency decision.** The approved lockfile has open Composer advisories (R-37). The owner decides on the proposed minimal upgrade set, which was tested only as a dry run, before the release. Do not run a blanket `composer update` or `npm audit fix --force`.
+14. **Dependencies (Phase 8B.3, R-37 and R-31).**
+    - **Composer:** the approved Set A (production) and Set B (development) lockfile updates are applied in separate commits. `composer.json` constraints are unchanged. `composer audit` reports 0 advisories with and without `--no-dev` on the date of verification. That reflects only known advisories; it is not a claim that the packages are secure. Re-run `composer audit --locked` on the release candidate.
+    - **Browser CDN files:** jsPDF 4.2.1, jspdf-autotable 5.0.9, SheetJS xlsx 0.20.3 (from `cdn.sheetjs.com`), Bootstrap 5.3.7, Leaflet 1.9.4 and Phosphor icons 2.1.2 are pinned to exact versions with `sha384` SRI and `crossorigin="anonymous"`. `tests/Feature/CdnAssetIntegrityTest.php` fails if a tag loses its pin or hash. The Breeze guest layout's `fonts.bunny.net` stylesheet has no SRI because its CSS varies by browser.
+    - **npm:** `package-lock.json` is unchanged, and `npm audit` reports 0.
+    - Do not run a blanket `composer update` or `npm audit fix --force`.
 15. **Local image verification is not production evidence.** Phase 8B.2 built the tracked Dockerfile and ran it offline on a local machine (R-36). Record the digest of the image that HostForge builds, not the local one.
 
 ## Stage 2: Deployment (manual, owner-executed)
