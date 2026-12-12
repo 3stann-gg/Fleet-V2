@@ -97,6 +97,19 @@ public/exports/**
 **/*~
 **/evidence
 **/evidence/**
+# Local dataset audits are reviewed by hand and never ship, whatever their file type.
+database/audits
+database/audits/**
+**/*.dump
+**/*.dump.gz
+**/*.mysql
+**/*.mysql.gz
+**/*-secrets
+**/*-secrets/**
+**/chrome-profiles
+**/chrome-profiles/**
+**/browser-profiles
+**/browser-profiles/**
 **/node_modules
 **/node_modules/**
 **/vendor

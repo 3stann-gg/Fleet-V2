@@ -51,12 +51,17 @@ The correction topics come from the panel summary of corrections and the earlier
 | — | Dashboard auto-refresh (Phase 8B.3) | Test-verified and browser-verified; no code change | — | `dashboard.js` | `dashboard-live-refresh.test.mjs` [TV] | — | — |
 | — | MySQL harness encryption key preflight (Phase 8B.3, R-45) | Implemented and test-verified | Phase 8B.3 (uncommitted) | `HarnessSafetyPolicy`, `tests/MySqlConcurrency/bin/run.php`, harness README | `MySqlConcurrencyHarnessSafetyTest` [TV] | — | — |
 | — | Maintenance catalog configuration (R-42) | Implemented and test-verified; browser-verified end to end on a fresh synthetic installation. Fleet Manager maintains service types and technicians or workshops from Settings; Maintenance uses the active entries | R-42 (uncommitted) | `settings.maintenance_catalog.update` (Fleet Manager only), `PUT /settings/maintenance-catalog`, `MaintenanceCatalogService`, `SettingsController`, Settings view and `settings.js`, Maintenance add form | `MaintenanceCatalogSettingsTest`, `FinalRbacRevisionTest`, `settings-maintenance-catalog.test.mjs` [TV] | `config:cache` on every serving container; Fleet Manager configures the production catalog | — |
+| — | Settings data exposure review (Phase 8C, R-49) | Reviewed: no confidential fields; test-verified for all six roles and checked on the image; no code change | Phase 8C (uncommitted) | `SettingsController::show` | `SettingsDataExposureTest` [TV] | — | — |
+| — | First-ever settings save race (Phase 8C, R-50) | Implemented; reproduced, then verified on disposable MySQL and test-verified on SQLite; no migration | Phase 8C (uncommitted) | `FleetSetting::lockCurrentForUpdate`, `SettingsController`, `MaintenanceCatalogService` | `FleetSettingFirstSaveTest` [TV], `Phase8BusinessConcurrencyTest` (MySQL) [TV] | — | — |
+| — | Docker build context exclusions (Phase 8C, R-51) | Implemented; verified with a probe build and in the final image | Phase 8C (uncommitted) | `.dockerignore` | — | — | — |
 
 **Phase 8B.2 note.** Rows 2, 3, 9, 10, 11, 12 and 15 were browser-verified on the local container with synthetic data (see R-01). Their remaining verification is now staging and production only. Row 5 adds R-38: module-page PDFs are unprotected and some include confidential fields. Row 3 is unchanged: the recommendation is rule-based, and **trained ML remains not implemented**.
 
 **Phase 8B.3 note.** Row 5: R-38 is resolved by making the Reservation, Dispatch and Driver module exports unavailable, with a server-side refusal. Reports & Analytics offers password-protected Reservations, Trips and Driver Performance reports without patient names or contact numbers. Authorized viewers can still read, and copy or photograph, records shown on screen. The settings permission for maintenance catalogs (R-42) is still an owner decision and blocks the related Settings workflow. All Phase 8B.3 verification is local and synthetic; it is not production evidence.
 
 **R-42 note.** The maintenance catalog row closes R-42. Fleet Manager holds the single new permission `settings.maintenance_catalog.update`; no role holds `settings.update`, and no other assignment changed. The catalog endpoint saves one service type or one technician/workshop at a time and never deletes an entry. Work orders keep the names they were recorded with, so deactivating or renaming an entry does not change history. A fresh installation has the eight built-in service types and no technician or workshop until the Fleet Manager adds one.
+
+**Phase 8C note.** The candidate `release/capstone-corrections-rc` merges `feat/capstone-corrections` (`0f36e7d`) into `main` (`ad3f634`). There were no conflicts, and the merge is not yet committed. `main` had no new development. Clinical 2 and the Central Admin account integration are **not included** (see `INTEGRATION-ARCHITECTURE.md`). Row 3 is unchanged: the dispatch recommendation is rule-based, and **trained ML remains not implemented**.
 
 ## Role naming map (row 1)
 
@@ -97,3 +102,23 @@ The correction topics come from the panel summary of corrections and the earlier
 | 8B.1 | `50662bf` | fix(dashboard): request live tracking only for roles that may read it |
 | 8B.1 | `7ae1407` | perf(dispatch): load active maintenance plans once for candidate comparison |
 | 8B.1 | `4df9d1d` | test(mysql): add Phase 8 odometer, plan, reminder and Finance race coverage |
+
+### Commits after `4df9d1d` (to `0f36e7d`)
+
+| Phase | Commit | Subject |
+|---|---|---|
+| 8B.1 | `9f26e7c` | docs(capstone): Phase 8B and 8B.1 risk, runbook and traceability updates |
+| 8B.2 | `31b62f4` | fix(reports): tolerate concurrent creation of the protected PDF work folder |
+| 8B.2 | `33b81c6` | fix(vehicles): serve insurance expiry as a calendar date so edits keep it |
+| 8B.2 | `17da454` | docs(capstone): Phase 8B.2 container, dependency and browser verification results |
+| 8B.3 | `952fbec` | fix(deps): update production packages with security advisories (Set A) |
+| 8B.3 | `bda9243` | chore(deps): update development packages with security advisories (Set B) |
+| 8B.3 | `4bc03aa` | fix(exports): refuse unprotected Reservation, Dispatch and Driver exports (R-38) |
+| 8B.3 | `007046a` | fix(frontend): pin CDN libraries to reviewed versions with SRI (Set C) |
+| 8B.3 | `344add7` | fix(reports): remove protected PDF work folders left by killed workers (R-39) |
+| 8B.3 | `4da6a1c` | fix(fuel): let Maintenance record fuel and stop leaking driver records (R-43, R-46) |
+| 8B.3 | `779a307` | fix(maintenance): make the Excel export work and align its columns (R-47) |
+| 8B.3 | `33db601` | test(mysql): require a throwaway APP_KEY before business concurrency runs (R-45) |
+| 8B.3 | `a54589a` | test(dashboard): cover the live refresh loop |
+| 8B.3 | `83cdce6` | docs(capstone): Phase 8B.3 dependency, confidentiality and cleanup results |
+| R-42 | `0f36e7d` | feat(settings): let Fleet Manager manage the maintenance catalog (R-42) |

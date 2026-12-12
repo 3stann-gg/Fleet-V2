@@ -45,7 +45,57 @@ Existing detailed runbooks: `CLINICAL1-*.md` and `FINANCE-EXPENSE-RELEASE-RUNBOO
 
 ## 2. Clinical 2 status
 
-Clinical 2 (biohazard transport preview) exists **only as uncommitted work in the original workspace** (`Fleet-System-main`, branch `fix/integration-https-proxy`). It was **not imported** into `feat/capstone-corrections`, and Phase 7 did not copy, read into this branch, or modify any of its files. Before Clinical 2 can be released it needs a **separate reconciliation**, because it overlaps with `routes/web.php`, `config/fleet_rbac.php`, `config/services.php`, `AppServiceProvider.php` and `phpunit.xml`.
+Clinical 2 (biohazard transport preview) exists **only as uncommitted work in the original workspace** (`Fleet-System-main`, branch `fix/integration-https-proxy`). It is **not included** in the capstone corrections or in the Phase 8C release candidate. No runtime coverage of Clinical 2 is claimed.
+
+**Phase 8C read-only inventory** (nothing was copied, staged or modified in the original workspace)
+- **Scope:** a read-only preview of a provider's transport requests. It sends `X-API-Key`, caps responses at 64 KiB, makes at most 2 attempts, keeps a request budget of 30 per minute and a per-user page limit of 12 per minute, and sits behind `reservations.clinical2_transport.view` for Fleet Manager and Dispatcher. All `CLINICAL2_*` flags default to false, and `approved_origins` is empty. The provider contract is still provisional.
+- **New files absent from `main` (22):**
+  - `Clinical2IntegrationException`
+  - `Clinical2TransportPreviewController`
+  - `Clinical2HttpClient`, `Clinical2RequestBudget` and `Clinical2TransportRequestClient`
+  - `Support/Clinical2TransportRequest`
+  - the `reservation/clinical2-transport` view
+  - `docs/integrations/clinical2/*` (8 files)
+  - 4 browser test helpers and fixtures
+  - `tests/Clinical2Fixture.php`, `Clinical2HttpClientTest` and `Clinical2TransportPreviewTest`
+- **Clinical 2 changes inside 8 tracked files:**
+  - `.env.example` flags
+  - an `AppServiceProvider` HTTP client binding and rate limiter
+  - one RBAC permission
+  - a `clinical2` block in `config/services.php`
+  - `phpunit.xml` flags forced off
+  - a preview button in `reservation/index`
+  - two `routes/web.php` routes
+  - a refactor of one LOG1 browser test onto the shared helper
+- **Stale Finance files in that workspace (must not be imported):**
+  - Ten Finance files are identical to `main`.
+  - `FinanceRequestBudget.php` is **older** than `main`, which added a scope.
+  - The Finance parts of `.env.example`, `config/services.php` and `phpunit.xml` are older than `main`.
+
+**Selective import proposal (needs separate approval; not started)**
+1. Start a new branch from the committed candidate.
+2. Copy only the 22 Clinical 2 files.
+3. Apply only the Clinical 2 changes in the 8 tracked files, by hand.
+4. Reject every Finance file and Finance change from that workspace.
+5. Run the Clinical 2 feature and browser tests and the full suite.
+6. Keep every flag off until the provider confirms the contract.
+
+## 2A. Central Admin account integration status
+
+**Not included in this release candidate.** Another session's work exists only locally. It lives in branch `release/central-admin-accounts-phase2b`, in worktree `Fleet-admin-release`: three commits on `ad3f634`, not pushed. A further uncommitted worktree, `Fleet-admin-accounts`, is also present. Phase 8C only read them.
+
+**Design.** Fleet records a request. An Admin reviews and approves it. An authenticated callback creates one inactive dispatcher or maintenance user. The user activates the account through a link, then signs in with the existing login and e-mail two-factor code.
+
+**Status.** That work's own release document reports **"Phase 3A blocked: provider corrections still required"**. The open issues are:
+- pagination that follows off-origin links forwards the key;
+- manual recovery loses approval correlation;
+- retries are not immutable;
+- role and department fallbacks are missing;
+- ownership of the Core HR push is unconfirmed.
+
+**Trial merge.** A trial merge against the candidate, written to the object store only with no ref or worktree changed, produced **one conflict**, in `bootstrap/app.php`. It is resolved by keeping both `dontFlash` lists (`activation_token`, plus `export_password` and `export_password_confirmation`) and both sets of exception callbacks. The branch also adds one migration (`admin_account_requests`) and touches the API routes, the login request, two-factor authentication and the LOG1 key middleware. Those parts need their own review and regression run.
+
+**Owner decision.** Import the Admin integration only after the provider corrections, under separate approval.
 
 ## 3. Shared tables at integration boundaries
 

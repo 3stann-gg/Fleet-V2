@@ -56,6 +56,12 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
     - Permissions are read from `config/fleet_rbac.php`. There is no permission table, seeder or data migration, so existing users, roles and settings are not touched.
     - The only synchronization step is rebuilding the configuration cache on **every** serving container (Stage 2, step 3). A container that keeps an old `config:cache` keeps the old permission set and refuses the new endpoint with 403.
     - Do not run `db:seed` or any other seeder in production for this change.
+17. **Release candidate (Phase 8C).** Deploy only the reviewed merge of `feat/capstone-corrections` into `main` (branch `release/capstone-corrections-rc`, once approved and committed). Clinical 2 and the Central Admin account integration are **not part of this release**; keep their flags unset or false.
+    - **Migrations:** 101 in total, of which 5 are new relative to `main`. All five are additive: new nullable columns and one new table, with no drops, renames or data rewrites. Run `php artisan migrate:status` first and expect exactly those 5 pending. The LOG1 trigger prerequisite (step 11) still applies to a database that has not yet run the LOG1 identity migration.
+    - **Settings record (R-50):** no migration or data change. Before release, record which `fleet_settings` id is the latest. After release, the narrow settings saves keep updating that record. Only an installation with no settings record creates one, at id 1.
+    - **Settings data check (R-49), read-only:** run `SELECT JSON_KEYS(settings) FROM fleet_settings ORDER BY id DESC LIMIT 1;` and confirm that only operational sections appear (general, regional, vehicles, reservations, dispatch, drivers, maintenance, fuel, routes, costAnalysis, notifications, dataManagement). Any other key must be reviewed before release, because every signed-in user can read this document.
+    - **Image contents (R-51):** build from a clean checkout. `.dockerignore` keeps environment files, keys, SQL and dump files, `database/audits`, evidence, secrets folders and browser profiles out of the build context. Still, do not build from a workspace that contains production data.
+    - **Configuration cache:** as for R-42, rebuild `config:cache` on **every** serving container. Do not run any seeder.
 
 ## Stage 2: Deployment (manual, owner-executed)
 
