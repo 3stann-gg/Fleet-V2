@@ -9,6 +9,7 @@ use App\Notifications\AccountCreatedNotification;
 use App\Notifications\AccountUpdatedNotification;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
+use App\Support\ClientSafeError;
 use Carbon\Carbon;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
@@ -594,11 +595,13 @@ class DriverController extends Controller
                 );
             }
 
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
 
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1019,10 +1022,12 @@ class DriverController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1083,10 +1088,12 @@ class DriverController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1180,11 +1187,13 @@ class DriverController extends Controller
             ]);
 
         } catch (\Throwable $e) {
+            $error = ClientSafeError::from($e, 500);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to archive drivers.',
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $error->message,
+            ], $error->status);
         }
     }
 

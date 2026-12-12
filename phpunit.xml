@@ -44,6 +44,8 @@
         <server name="FLEET_ROUTE_PLANNED_APPLY_ENABLED" value="false"/>
         <server name="FLEET_ROUTE_PLANNED_SAVE_ENABLED" value="false"/>
         <server name="FLEET_ROUTE_PROVENANCE_RECORDING_ENABLED" value="false"/>
+        <server name="FLEET_DISPATCH_RECOMMENDATIONS_ENABLED" value="false"/>
+        <server name="FLEET_DISPATCH_RECOMMENDATION_TRAFFIC_ENABLED" value="false"/>
         <server name="TOMTOM_API_KEY" value=""/>
         <server name="GEMINI_API_KEY" value=""/>
         <server name="LOG1_INTEGRATION_ENABLED" value="false"/>
@@ -61,5 +63,128 @@
         <server name="FINANCE_COST_CENTER_CODE" value="" force="true"/>
         <server name="FINANCE_API_TIMEOUT_SECONDS" value="10" force="true"/>
         <server name="FINANCE_API_CONNECT_TIMEOUT_SECONDS" value="5" force="true"/>
+
+        <!--
+            Test isolation pins. PHPUnit always writes <server> values, and Laravel reads
+            $_SERVER before .env, so an inherited or copied .env cannot override these.
+            Integration tests enable features explicitly with synthetic values and fakes.
+        -->
+        <!-- Database credentials: ordinary tests may only use in-memory SQLite. -->
+        <server name="DB_HOST" value="127.0.0.1"/>
+        <server name="DB_PORT" value=""/>
+        <server name="DB_USERNAME" value=""/>
+        <server name="DB_PASSWORD" value=""/>
+        <server name="DB_SOCKET" value=""/>
+        <server name="SESSION_CONNECTION" value=""/>
+        <server name="REDIS_URL" value=""/>
+        <server name="REDIS_HOST" value="127.0.0.1"/>
+        <server name="REDIS_USERNAME" value=""/>
+        <server name="REDIS_PASSWORD" value=""/>
+
+        <!-- Logging, mail, storage and notification providers: local drivers only. -->
+        <server name="LOG_CHANNEL" value="stack"/>
+        <server name="LOG_STACK" value="single"/>
+        <server name="LOG_DEPRECATIONS_CHANNEL" value="null"/>
+        <server name="LOG_SLACK_WEBHOOK_URL" value=""/>
+        <server name="LOG_SLACK_USERNAME" value="Laravel"/>
+        <server name="LOG_SLACK_EMOJI" value=":boom:"/>
+        <server name="PAPERTRAIL_URL" value=""/>
+        <server name="PAPERTRAIL_PORT" value=""/>
+        <server name="MAIL_URL" value=""/>
+        <server name="MAIL_SCHEME" value=""/>
+        <server name="MAIL_HOST" value="127.0.0.1"/>
+        <server name="MAIL_PORT" value="2525"/>
+        <server name="MAIL_USERNAME" value=""/>
+        <server name="MAIL_PASSWORD" value=""/>
+        <server name="MAIL_FROM_ADDRESS" value="hello@example.com"/>
+        <server name="POSTMARK_API_KEY" value=""/>
+        <server name="POSTMARK_MESSAGE_STREAM_ID" value=""/>
+        <server name="RESEND_API_KEY" value=""/>
+        <server name="SLACK_BOT_USER_OAUTH_TOKEN" value=""/>
+        <server name="SLACK_BOT_USER_DEFAULT_CHANNEL" value=""/>
+        <server name="FILESYSTEM_DISK" value="local"/>
+        <server name="PRIVATE_TRIP_PROOF_STORAGE" value="local"/>
+        <server name="AWS_ACCESS_KEY_ID" value=""/>
+        <server name="AWS_SECRET_ACCESS_KEY" value=""/>
+        <server name="AWS_DEFAULT_REGION" value="us-east-1"/>
+        <server name="AWS_BUCKET" value=""/>
+        <server name="AWS_URL" value=""/>
+        <server name="AWS_ENDPOINT" value=""/>
+        <server name="AWS_USE_PATH_STYLE_ENDPOINT" value="false"/>
+
+        <!-- Other external services and seed secrets. -->
+        <server name="GEMINI_MODEL" value="gemini-3.6-flash"/>
+        <server name="GEMINI_FALLBACK_MODEL" value="gemini-3.5-flash-lite"/>
+        <server name="GOOGLE_MAPS_API_KEY" value=""/>
+        <server name="INTEGRATION_HTTPS_PROBE" value=""/>
+        <server name="ADMIN_SEED_PASSWORD" value=""/>
+
+        <!-- Fleet notification occurrence and reconciliation flags. -->
+        <server name="FLEET_NOTIFICATION_OCCURRENCES_ENABLED" value="false"/>
+        <server name="FLEET_NOTIFICATION_AFTER_COMMIT_RECONCILIATION_ENABLED" value="false"/>
+        <server name="FLEET_NOTIFICATION_SCHEDULED_RECOVERY_ENABLED" value="false"/>
+        <server name="FLEET_NOTIFICATION_HISTORICAL_RECONCILIATION_ENABLED" value="false"/>
+
+        <!-- LOG 1 settings not pinned above. -->
+        <server name="LOG1_INTERNAL_ROUTE_FACILITIES" value="[]"/>
+        <server name="LOG1_DELIVERY_POLL_INTERVAL_SECONDS" value="120"/>
+
+        <!-- LOG 2 supplier pickups. -->
+        <server name="LOG2_SUPPLIER_PICKUPS_ENABLED" value="false"/>
+        <server name="LOG2_SUPPLIER_PICKUP_BOOKING_ENABLED" value="false"/>
+        <server name="LOG2_SUPPLIER_PICKUP_STATUS_ENABLED" value="false"/>
+        <server name="LOG2_SUPPLIER_PICKUP_POLLING_ENABLED" value="false"/>
+        <server name="LOG2_SUPPLIER_PICKUP_DESTINATIONS" value="{}"/>
+        <server name="LOG2_SUPPLIER_PICKUP_INBOUND_KEYS" value="{}"/>
+        <server name="LOG2_SUPPLIER_PICKUP_INBOUND_TRUSTED_PROXIES" value=""/>
+        <server name="LOG2_SUPPLIER_PICKUP_POLL_INTERVAL_SECONDS" value="120"/>
+        <server name="LOG2_SUPPLIER_PICKUP_POLL_PAGE_SIZE" value="25"/>
+        <server name="LOG2_SUPPLIER_PICKUP_POLL_MAX_PAGES" value="5"/>
+
+        <!-- Clinical 1 inbound requests, lifecycle and status webhooks. -->
+        <server name="CLINICAL1_INTEGRATION_ENABLED" value="false"/>
+        <server name="CLINICAL1_INBOUND_ENABLED" value="false"/>
+        <server name="CLINICAL1_PREVIEW_ENABLED" value="false"/>
+        <server name="CLINICAL1_RESERVATION_CREATION_ENABLED" value="false"/>
+        <server name="CLINICAL1_TRANSPORT_MILESTONES_ENABLED" value="false"/>
+        <server name="CLINICAL1_CANCELLATION_ENABLED" value="false"/>
+        <server name="CLINICAL1_LIFECYCLE_DELIVERY_APPROVED" value="false"/>
+        <server name="CLINICAL1_BOARDING_DELIVERY_APPROVED" value="false"/>
+        <server name="CLINICAL1_STATUS_OUTBOX_ENABLED" value="false"/>
+        <server name="CLINICAL1_STATUS_WEBHOOK_ENABLED" value="false"/>
+        <server name="CLINICAL1_EXTERNAL_LOCATIONS" value="{}"/>
+        <server name="CLINICAL1_INBOUND_KEYS" value="{}"/>
+        <server name="CLINICAL1_INBOUND_TRUSTED_PROXIES" value=""/>
+        <server name="CLINICAL1_VERIFIED_ZONES" value="{}"/>
+        <server name="CLINICAL1_VERIFIED_VEHICLES" value="{}"/>
+        <server name="CLINICAL1_VERIFIED_ROUTES" value="{}"/>
+        <server name="CLINICAL1_API_BASE_URL" value=""/>
+        <server name="CLINICAL1_WEBHOOK_API_KEY" value=""/>
+        <server name="CLINICAL1_WEBHOOK_SIGNING_SECRET" value=""/>
+
+        <!-- Finance expense integration (config/finance_expenses.php). -->
+        <server name="FINANCE_EXPENSE_PREPARATION_ENABLED" value="false"/>
+        <server name="FINANCE_EXPENSE_STATUS_READ_ENABLED" value="false"/>
+        <server name="FINANCE_EXPENSE_READINESS_VERIFIED" value="false"/>
+        <server name="FINANCE_EXPENSE_EVIDENCE_DELIVERY_ENABLED" value="false"/>
+        <server name="FINANCE_EXPENSE_INLINE_RECEIPTS_ENABLED" value="false"/>
+        <server name="FINANCE_EXPENSE_AUTO_SYNC_ENABLED" value="false"/>
+        <server name="FINANCE_EXPENSE_CAPSTONE_DOCUMENT_POLICY" value="disabled"/>
+        <server name="FINANCE_EXPENSE_INSTANCE_NAMESPACE" value=""/>
+        <server name="FINANCE_EXPENSE_PILOT_PERMISSIONS" value="{}"/>
+        <server name="FINANCE_EXPENSE_API_BASE_URL" value=""/>
+        <server name="FINANCE_EXPENSE_OUTBOUND_API_KEY" value=""/>
+        <server name="FINANCE_EXPENSE_COST_CENTER_CODE" value="FLEET-01"/>
+        <server name="FINANCE_EXPENSE_API_TIMEOUT_SECONDS" value="30"/>
+        <server name="FINANCE_EXPENSE_API_CONNECT_TIMEOUT_SECONDS" value="5"/>
+        <!-- Fleet's own public origin, written into evidence links (not an outbound destination). -->
+        <server name="FINANCE_EXPENSE_EVIDENCE_BASE_URL" value="https://fleet.djnrmhs.com"/>
+        <server name="FINANCE_EXPENSE_EVIDENCE_URL_TTL_MINUTES" value="30"/>
+        <server name="FINANCE_EXPENSE_EVIDENCE_TRUSTED_PROXIES" value="[]"/>
+        <server name="FINANCE_EXPENSE_CLAMAV_SOCKET" value=""/>
+        <server name="FINANCE_EXPENSE_SCAN_TIMEOUT_SECONDS" value="8"/>
+        <server name="FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER" value="local"/>
+        <server name="FINANCE_EXPENSE_RECEIPT_KEY_VERSION" value=""/>
+        <server name="FINANCE_EXPENSE_RECEIPT_KEYS" value="{}"/>
     </php>
 </phpunit>

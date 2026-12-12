@@ -1,5 +1,6 @@
 
-FROM php:8.3-apache
+# Debian release pinned so the qpdf used for AES-256 protected PDFs is a known version.
+FROM php:8.3-apache-trixie
 
 RUN apt-get update && apt-get install -y \
     git \
@@ -15,6 +16,8 @@ RUN apt-get update && apt-get install -y \
     libzip-dev \
     nodejs \
     npm \
+    qpdf \
+    && qpdf --version \
     && docker-php-ext-install \
         pdo_mysql \
         intl \

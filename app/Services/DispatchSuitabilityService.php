@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Driver;
 use App\Models\Reservation;
 use App\Models\Vehicle;
+use App\Models\VehicleMaintenancePlan;
 use App\Services\Clinical1\VehicleRequirements;
 use Illuminate\Support\Collection;
 
@@ -20,6 +21,8 @@ class DispatchSuitabilityService
     public function __construct(
         private VehicleOperationalHealthService $operationalHealth,
         private DriverLicenseCompatibilityService $driverLicenseCompatibility,
+        private ReservationAssignmentEligibilityService $eligibility,
+        private MaintenancePlanDueCalculator $maintenancePlanDueCalculator,
     ) {}
 
     /** @return array<string, mixed> */
@@ -77,6 +80,9 @@ class DispatchSuitabilityService
             ->with(['qualifications', 'licenseCodes'])
             ->orderBy('id')
             ->get();
+        $requireAssignedPair = $reservation->clinical1Receipt() !== null;
+        $defaultDurationHours = $this->eligibility->defaultDurationHours();
+        $conflictCandidates = $this->eligibility->conflictCandidatesForReservation($reservation, $defaultDurationHours);
 
         $candidates = Vehicle::query()
             ->whereNull('archived_at')
@@ -86,20 +92,14 @@ class DispatchSuitabilityService
                 'latestPreTripChecklist',
                 'latestPostTripChecklist',
                 'activeSanitationLog',
+                'activeMaintenancePlans',
             ])
             ->orderBy('id')
             ->get()
-            ->flatMap(function (Vehicle $vehicle) use ($drivers, $reservation): Collection {
-                return $drivers->map(function (Driver $driver) use ($reservation, $vehicle): array {
-                    $candidate = $this->evaluate($reservation, $vehicle, $driver);
-
+            ->flatMap(function (Vehicle $vehicle) use ($drivers, $reservation, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): Collection {
+                return $drivers->map(function (Driver $driver) use ($reservation, $vehicle, $requireAssignedPair, $defaultDurationHours, $conflictCandidates): array {
                     return [
-                        ...$candidate,
-                        'driver_id' => $driver->id,
-                        'driver_name' => trim("{$driver->first_name} {$driver->last_name}"),
-                        'driver_status' => $driver->status,
-                        'pair_selectable' => $driver->status === 'Available'
-                            && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true),
+                        ...$this->assessPair($reservation, $vehicle, $driver, $requireAssignedPair, $conflictCandidates, $defaultDurationHours),
                         'selected' => (int) $reservation->vehicle_id === (int) $vehicle->id
                             && (int) $reservation->driver_id === (int) $driver->id,
                     ];
@@ -119,6 +119,9 @@ class DispatchSuitabilityService
             'priority' => $reservation->priority_label,
             'planned_distance_km' => $this->plannedDistance($reservation),
             'candidates' => $candidates->all(),
+            'no_eligible_pair_message' => $candidates->contains(fn (array $candidate): bool => $candidate['pair_selectable'])
+                ? null
+                : 'No vehicle and driver pair currently meets the mandatory dispatch requirements. Review the reasons listed for each pair, update the driver, vehicle or conflicting reservation records, then refresh this list.',
             'ordering' => [
                 'Suitable',
                 'Suitable with Advisory',
@@ -126,6 +129,43 @@ class DispatchSuitabilityService
                 'Not Recommended',
             ],
             'decision_notice' => 'Advisory only. The authorized dispatcher retains final control.',
+        ];
+    }
+
+    /**
+     * The suitability and mandatory eligibility of one pair, as dispatch creation and
+     * reassignment approval apply them. A pair is selectable only when both pass.
+     *
+     * @param  Collection<int, Reservation>|null  $conflictCandidates  Preloaded when assessing many pairs.
+     * @return array<string, mixed>
+     */
+    public function assessPair(
+        Reservation $reservation,
+        Vehicle $vehicle,
+        Driver $driver,
+        bool $requireAssignedPair,
+        ?Collection $conflictCandidates = null,
+        ?int $defaultDurationHours = null,
+    ): array {
+        $candidate = $this->evaluate($reservation, $vehicle, $driver);
+        $eligibility = $this->eligibility->assessForDispatch(
+            $reservation,
+            $vehicle,
+            $driver,
+            $requireAssignedPair,
+            conflictCandidates: $conflictCandidates,
+            defaultDurationHours: $defaultDurationHours,
+        );
+
+        return [
+            ...$candidate,
+            'driver_id' => $driver->id,
+            'driver_name' => trim("{$driver->first_name} {$driver->last_name}"),
+            'driver_status' => $driver->status,
+            'eligibility' => $eligibility->toArray(),
+            'pair_selectable' => $driver->status === 'Available'
+                && in_array($candidate['status'], ['suitable', 'suitable_with_advisory'], true)
+                && $eligibility->isEligible(),
         ];
     }
 
@@ -139,6 +179,7 @@ class DispatchSuitabilityService
             'latestPreTripChecklist',
             'latestPostTripChecklist',
             'activeSanitationLog',
+            'activeMaintenancePlans',
         ]);
         $driver?->loadMissing(['qualifications', 'licenseCodes']);
 
@@ -188,8 +229,9 @@ class DispatchSuitabilityService
         $maintenance = $this->maintenanceCheck($operationalHealth['maintenance']);
         $battery = $this->batteryCheck($operationalHealth['battery_health']);
         $checklists = $this->checklistAndSanitationCheck($vehicle);
+        $maintenancePlan = $this->maintenancePlanCheck($vehicle);
 
-        foreach ([$registration, $insurance, $maintenance, $battery, $checklists] as $check) {
+        foreach ([$registration, $insurance, $maintenance, $maintenancePlan, $battery, $checklists] as $check) {
             $this->collectCheck($check, $reasons, $warnings, $blockingConcerns, $informationGaps);
         }
 
@@ -229,6 +271,7 @@ class DispatchSuitabilityService
             'registration' => $registration,
             'insurance' => $insurance,
             'maintenance' => $maintenance,
+            'maintenance_plan' => $maintenancePlan,
             'battery_health' => $battery,
             'checklists_and_sanitation' => $checklists,
             'operational_health' => $operationalHealth,
@@ -355,9 +398,14 @@ class DispatchSuitabilityService
     /** @param array<string, mixed> $advisory */
     private function registrationCheck(Vehicle $vehicle, array $advisory): array
     {
+        /*
+         * A non-motorcycle without a recorded expiry stays dispatchable as before (no new
+         * restriction), but it is reported honestly as an unconfirmed information gap instead
+         * of "not applicable". A recorded expiry is assessed the same way for every vehicle type.
+         */
         if (! $vehicle->isMotorcycle() && $vehicle->registration_expiry === null) {
-            return $this->check('neutral', 'Not Applicable', 'Registration expiry is not structurally required for this legacy non-motorcycle vehicle.')
-                + ['state' => 'not_applicable', 'days_remaining' => null, 'date' => null];
+            return $this->check('gap', 'Not Recorded', 'Registration expiry is not recorded; registration validity is unconfirmed.')
+                + ['state' => 'not_recorded', 'days_remaining' => null, 'date' => null];
         }
 
         return $this->complianceCheck('Registration', $advisory);
@@ -387,6 +435,36 @@ class DispatchSuitabilityService
         };
 
         return $check + $advisory;
+    }
+
+    /**
+     * Configured preventive plans (calendar and mileage) are advisory only: an upcoming, due or
+     * overdue plan threshold is a warning and never blocks dispatch on its own. The existing
+     * date-based maintenanceCheck() policy is unchanged. Vehicles without a plan are neutral.
+     *
+     * @return array<string, mixed>
+     */
+    private function maintenancePlanCheck(Vehicle $vehicle): array
+    {
+        $evaluations = $vehicle->activeMaintenancePlans
+            ->map(fn (VehicleMaintenancePlan $plan): array => $this->maintenancePlanDueCalculator->evaluate($plan, $vehicle))
+            ->values()
+            ->all();
+
+        if ($evaluations === []) {
+            return $this->check('neutral', 'Not Configured', 'No preventive maintenance plan is configured.') + ['state' => 'not_configured', 'plans' => []];
+        }
+
+        $state = $this->maintenancePlanDueCalculator->combinedState(array_map(fn (array $evaluation): array => ['state' => $evaluation['state']], $evaluations));
+        $label = MaintenancePlanDueCalculator::STATE_LABELS[$state];
+
+        $check = match ($state) {
+            'overdue', 'due', 'upcoming' => $this->check('warning', $label, "Preventive maintenance plan is {$label} (advisory; dispatch is not blocked by plan thresholds)."),
+            'unconfirmed' => $this->check('gap', $label, 'Preventive maintenance plan status is unconfirmed because odometer or service anchor information is missing.'),
+            default => $this->check('suitable', $label, 'Preventive maintenance plan is not yet due.'),
+        };
+
+        return $check + ['state' => $state, 'plans' => $evaluations];
     }
 
     /** @param array<string, mixed> $advisory */

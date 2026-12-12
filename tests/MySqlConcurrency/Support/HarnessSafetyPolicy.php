@@ -282,6 +282,22 @@ final class HarnessSafetyPolicy
         }
     }
 
+    /**
+     * Business-mode workers decrypt and sign data, so they need an encryption key. It must come
+     * from this process's environment as a throwaway key (base64:, 32 random bytes) generated for
+     * the run. The harness never reads an .env file for it and never prints it.
+     */
+    public static function assertEphemeralApplicationKey(?string $key): void
+    {
+        $decoded = is_string($key) && str_starts_with($key, 'base64:')
+            ? base64_decode(substr($key, 7), true)
+            : false;
+
+        if ($decoded === false || strlen($decoded) !== 32) {
+            throw new RuntimeException('Business concurrency mode needs a throwaway APP_KEY in this process environment (base64: followed by 32 random bytes), generated for this run. Never use an application or production key.');
+        }
+    }
+
     public static function assertSuccessfulBusinessTestExitCode(int $exitCode): void
     {
         if ($exitCode !== 0) {

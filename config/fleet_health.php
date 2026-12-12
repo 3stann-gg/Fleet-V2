@@ -14,5 +14,12 @@ return [
 
     'maintenance' => [
         'due_soon_days' => 30,
+
+        // Optional early warning before a configured mileage threshold. 0 disables the
+        // mileage "upcoming" state; due and overdue are always reported.
+        'upcoming_km' => (int) env('FLEET_MAINTENANCE_UPCOMING_KM', 0),
+
+        // Local time (app timezone) at which fleet:maintenance-reminders runs each day.
+        'reminder_time' => env('FLEET_MAINTENANCE_REMINDER_TIME', '06:00'),
     ],
 ];

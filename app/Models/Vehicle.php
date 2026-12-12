@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\DriverLicenseCompatibilityService;
+use App\Services\VehicleOdometerService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -43,6 +44,55 @@ class Vehicle extends Model
     public const CONDITION_LABELS = [
         'brand_new' => 'Brand-new',
         'second_hand' => 'Second-hand',
+    ];
+
+    /**
+     * Internal state of the registration record entered by Fleet staff. None of these states
+     * means the record was verified with the LTO.
+     */
+    public const REGISTRATION_RECORD_STATUSES = [
+        'pending' => 'Pending documentation',
+        'recorded' => 'Recorded from documents',
+        'reviewed' => 'Internally reviewed',
+    ];
+
+    /** Internal tracking of a second-hand vehicle's ownership transfer to the hospital. */
+    public const OWNERSHIP_TRANSFER_STATUSES = [
+        'pending' => 'Transfer pending',
+        'in_progress' => 'Transfer in progress',
+        'completed' => 'Transfer completed',
+    ];
+
+    /**
+     * Registration identifiers are hidden from default serialization so they never leak
+     * through dispatch, reservation, report or integration payloads. VehicleRegistrationService
+     * presents them explicitly, masked for users without vehicle update permission.
+     */
+    public const REGISTRATION_IDENTIFIER_FIELDS = [
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'insurance_policy_number',
+    ];
+
+    protected $hidden = [
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'insurance_policy_number',
+    ];
+
+    /** Availability of a second-hand vehicle's previous maintenance history, as recorded at intake. */
+    public const MAINTENANCE_HISTORY_STATUSES = [
+        'verified' => 'Verified service records',
+        'partial' => 'Partial or unverified records',
+        'unavailable' => 'No previous history available',
     ];
 
     public const MOTORCYCLE_POWERTRAIN_TYPES = [
@@ -134,6 +184,10 @@ class Vehicle extends Model
 
     protected $fillable = [
         'plate_number',
+        'conduction_sticker_number',
+        'mv_file_number',
+        'engine_number',
+        'chassis_number',
         'vehicle_type',
         'vehicle_condition',
         'lto_vehicle_category',
@@ -142,6 +196,11 @@ class Vehicle extends Model
         'model',
         'purchase_date',
         'acquisition_date',
+        'acquisition_odometer',
+        'maintenance_history_status',
+        'last_verified_service_date',
+        'last_verified_service_odometer',
+        'known_maintenance_issues',
         'insurance_expiry',
         'capacity',
         'fuel_type',
@@ -149,6 +208,9 @@ class Vehicle extends Model
         'tank_capacity',
         'current_fuel',
         'current_odometer',
+        'odometer_status',
+        'odometer_source',
+        'odometer_recorded_at',
         'battery_capacity_kwh',
         'battery_level_percent',
         'estimated_range_km',
@@ -162,6 +224,15 @@ class Vehicle extends Model
         'cargo_box_available',
         'cargo_capacity_kg',
         'registration_expiry',
+        'registration_record_status',
+        'registration_date',
+        'certificate_of_registration_number',
+        'official_receipt_number',
+        'registration_reviewed_at',
+        'registration_reviewed_by',
+        'insurance_policy_number',
+        'ownership_transfer_status',
+        'ownership_transfer_completed_at',
         'status',
         'readiness_status',
         'notes',
@@ -173,7 +244,10 @@ class Vehicle extends Model
     protected $casts = [
         'purchase_date' => 'date',
         'acquisition_date' => 'date:Y-m-d',
-        'insurance_expiry' => 'date',
+        'acquisition_odometer' => 'decimal:2',
+        'last_verified_service_date' => 'date:Y-m-d',
+        'last_verified_service_odometer' => 'decimal:2',
+        'insurance_expiry' => 'date:Y-m-d',
         'tank_capacity' => 'decimal:2',
         'current_fuel' => 'decimal:2',
         'current_odometer' => 'decimal:2',
@@ -188,12 +262,26 @@ class Vehicle extends Model
         'cargo_box_available' => 'boolean',
         'cargo_capacity_kg' => 'decimal:2',
         'registration_expiry' => 'date:Y-m-d',
+        'registration_date' => 'date:Y-m-d',
+        'registration_reviewed_at' => 'datetime',
+        'ownership_transfer_completed_at' => 'date:Y-m-d',
+        'odometer_recorded_at' => 'datetime',
         'archived_at' => 'datetime',
     ];
 
     public function isMotorcycle(): bool
     {
         return $this->vehicle_type === 'Motorcycle';
+    }
+
+    /**
+     * The current odometer only when it is a usable reading. A vehicle marked unknown, or a
+     * legacy zero stored before odometer provenance existed, has no reliable reading: zero km
+     * must never be assumed for mileage-based calculations.
+     */
+    public function reliableOdometer(): ?float
+    {
+        return app(VehicleOdometerService::class)->reliableReading($this);
     }
 
     public function getVehicleConditionLabelAttribute(): string
@@ -519,6 +607,18 @@ class Vehicle extends Model
             ['plug_in_hybrid', 'electric'],
             true
         );
+    }
+
+    public function maintenancePlans(): HasMany
+    {
+        return $this->hasMany(VehicleMaintenancePlan::class);
+    }
+
+    public function activeMaintenancePlans(): HasMany
+    {
+        return $this->hasMany(VehicleMaintenancePlan::class)
+            ->where('status', VehicleMaintenancePlan::STATUS_ACTIVE)
+            ->orderBy('id');
     }
 
     public function lastCompletedMaintenance(): HasOne

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FleetSetting;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\MaintenanceCatalogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -147,7 +148,7 @@ class SettingsController extends Controller
         }
 
         $record = DB::transaction(function () use ($patch, $request): FleetSetting {
-            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $record = FleetSetting::lockCurrentForUpdate();
             $settings = $record->settings ?? [];
             $general = $settings['general'] ?? [];
             abort_unless(is_array($general), 422, 'The stored General Fleet settings are invalid.');
@@ -195,7 +196,7 @@ class SettingsController extends Controller
         $station = ['id' => $input['id'], 'name' => $input['name'], 'contractType' => 'Contractual', 'active' => (bool) $input['active']];
 
         $record = DB::transaction(function () use ($request, $station): FleetSetting {
-            $record = FleetSetting::query()->latest('id')->lockForUpdate()->first() ?? new FleetSetting;
+            $record = FleetSetting::lockCurrentForUpdate();
             $settings = $record->settings ?? [];
             $fuel = $settings['fuel'] ?? [];
             abort_unless(is_array($fuel), 422, 'The stored Fuel settings are invalid.');
@@ -236,6 +237,45 @@ class SettingsController extends Controller
             'message' => 'Fuel station saved successfully.',
             'settings' => ['fuel' => ['fuelStations' => $record->settings['fuel']['fuelStations']]],
             'updated_at' => $record->updated_at,
+        ]);
+    }
+
+    /**
+     * Save one maintenance service type or one technician/workshop. Accepts no
+     * other setting, never removes an entry, and leaves the rest of the
+     * settings document untouched.
+     */
+    public function updateMaintenanceCatalog(Request $request, MaintenanceCatalogService $catalog): JsonResponse
+    {
+        Gate::authorize('settings.maintenance_catalog.update');
+
+        abort_if(array_diff(array_keys($request->all()), ['settings', '_token', '_method']) !== [], 403);
+        $noControlCharacters = 'not_regex:/[\x00-\x1F\x7F]/';
+        $request->validate([
+            'settings' => ['required', 'array:maintenance'],
+            'settings.maintenance' => ['required', 'array:serviceTypes,providers', 'size:1'],
+            'settings.maintenance.serviceTypes' => ['sometimes', 'array', 'list', 'size:1'],
+            'settings.maintenance.serviceTypes.0' => ['required_with:settings.maintenance.serviceTypes', 'array:id,name,defaultCost,active'],
+            'settings.maintenance.serviceTypes.0.id' => ['required_with:settings.maintenance.serviceTypes', 'string', 'max:160', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'settings.maintenance.serviceTypes.0.name' => ['required_with:settings.maintenance.serviceTypes', 'string', 'max:100', $noControlCharacters],
+            'settings.maintenance.serviceTypes.0.defaultCost' => ['required_with:settings.maintenance.serviceTypes', 'numeric', 'min:0', 'max:1000000'],
+            'settings.maintenance.serviceTypes.0.active' => ['required_with:settings.maintenance.serviceTypes', 'boolean'],
+            'settings.maintenance.providers' => ['sometimes', 'array', 'list', 'size:1'],
+            'settings.maintenance.providers.0' => ['required_with:settings.maintenance.providers', 'array:id,name,type,contractType,active'],
+            'settings.maintenance.providers.0.id' => ['required_with:settings.maintenance.providers', 'string', 'max:160', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'settings.maintenance.providers.0.name' => ['required_with:settings.maintenance.providers', 'string', 'max:120', $noControlCharacters],
+            'settings.maintenance.providers.0.type' => ['required_with:settings.maintenance.providers', Rule::in(['Technician', 'Workshop'])],
+            'settings.maintenance.providers.0.contractType' => ['required_with:settings.maintenance.providers', Rule::in(['Contractual', 'In-house'])],
+            'settings.maintenance.providers.0.active' => ['required_with:settings.maintenance.providers', 'boolean'],
+        ]);
+
+        $list = $request->has('settings.maintenance.serviceTypes') ? 'serviceTypes' : 'providers';
+        $saved = $catalog->save($list, $request->input("settings.maintenance.{$list}.0"), $request->user()->id);
+
+        return response()->json([
+            'message' => $list === 'serviceTypes' ? 'Service type saved successfully.' : 'Technician / workshop saved successfully.',
+            'settings' => ['maintenance' => $saved['catalog']],
+            'updated_at' => $saved['record']->updated_at,
         ]);
     }
 

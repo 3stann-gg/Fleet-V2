@@ -18,6 +18,11 @@ require $projectRoot.'/vendor/autoload.php';
 
 try {
     $mode = HarnessSafetyPolicy::runnerMode($argv);
+
+    if ($mode === '--business-only') {
+        HarnessSafetyPolicy::assertEphemeralApplicationKey(HarnessEnvironment::inheritedValue('APP_KEY'));
+    }
+
     HarnessEnvironment::load($projectRoot);
     HarnessSafetyPolicy::assertConfiguration(HarnessEnvironment::values());
 

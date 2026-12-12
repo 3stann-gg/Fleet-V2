@@ -17,6 +17,15 @@
                 </p>
               </div>
 
+              <button
+                  type="button"
+                  id="maintenancePlanningBtn"
+                  class="btn-outline"
+              >
+                  <i class="ph ph-calendar-check" aria-hidden="true"></i>
+                  Maintenance Planning
+              </button>
+
               @if($maintenancePermissions['canCreate'] ?? false)
                   <button
                       type="button"
@@ -353,6 +362,8 @@
 
     @include('components.maintenance.view-maintenance-modal')
 
+    @include('components.maintenance.maintenance-planning-modal')
+
     @if($maintenancePermissions['canUpdate'] ?? false)
         @include('components.maintenance.edit-maintenance-modal')
     @endif
@@ -375,9 +386,9 @@
   <script src="{{ asset('assets/js/helpers/rbac.js') }}"></script>
 
     <!-- Export dependencies -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js" integrity="sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js" integrity="sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3" crossorigin="anonymous"></script>
 
     <!-- Components -->
 
@@ -398,7 +409,8 @@
     <script src="{{ asset('assets/js/maintenance/maintenance-bulk.js') }}"></script>
     <script src="{{ asset('assets/js/maintenance/maintenance-export.js') }}"></script>
     <script src="{{ asset('assets/js/maintenance/maintenance-print.js') }}"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ asset('assets/js/maintenance/maintenance-planning.js') }}"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js" integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q" crossorigin="anonymous"></script>
 
     @endpush
 

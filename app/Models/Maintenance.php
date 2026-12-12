@@ -27,6 +27,7 @@ class Maintenance extends Model
     protected $fillable = [
         'maintenance_number',
         'vehicle_id',
+        'vehicle_maintenance_plan_id',
         'request_type',
         'maintenance_type',
         'description',
@@ -62,6 +63,11 @@ class Maintenance extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    public function maintenancePlan(): BelongsTo
+    {
+        return $this->belongsTo(VehicleMaintenancePlan::class, 'vehicle_maintenance_plan_id');
     }
 
     public function archivedBy()

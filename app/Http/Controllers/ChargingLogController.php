@@ -5,11 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\ChargingLog;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\VehicleOdometerService;
+use App\Support\ClientSafeError;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -53,7 +57,7 @@ class ChargingLogController extends Controller
                 ? ['nullable', 'exists:vehicles,id']
                 : ['required', 'exists:vehicles,id'],
             'driver_id' => ['nullable', 'exists:drivers,id'],
-            'charging_date' => ['required', 'date'],
+            'charging_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.CarbonImmutable::now((string) config('app.timezone'))->toDateString()],
             'charging_time' => ['nullable', 'date_format:H:i'],
             'battery_before_percent' => ['required', 'numeric', 'between:0,100'],
             'battery_after_percent' => [
@@ -62,10 +66,10 @@ class ChargingLogController extends Controller
                 'between:0,100',
                 'gte:battery_before_percent',
             ],
-            'energy_added_kwh' => ['required', 'numeric', 'min:0'],
+            'energy_added_kwh' => ['required', 'numeric', 'min:0.01', 'max:9999.99', 'decimal:0,2'],
             'charging_location' => ['required', 'string', 'max:255'],
-            'charging_cost' => ['required', 'numeric', 'min:0'],
-            'odometer' => ['nullable', 'numeric', 'min:0'],
+            'charging_cost' => ['required', 'numeric', 'min:0', 'max:9999999.99', 'decimal:0,2'],
+            'odometer' => VehicleOdometerService::rules(),
             'notes' => ['nullable', 'string'],
         ]);
 
@@ -102,27 +106,27 @@ class ChargingLogController extends Controller
                     );
                 }
 
-                if (
-                    isset($validated['odometer'])
-                    && $validated['odometer'] !== null
-                    && (float) $validated['odometer'] < (float) $vehicle->current_odometer
-                ) {
-                    throw new RuntimeException(
-                        'Odometer reading cannot be lower than the vehicle\'s current mileage.'
-                    );
-                }
-
                 $chargingLog = ChargingLog::create($validated);
                 $vehicleUpdate = [
                     'battery_level_percent' => $validated['battery_after_percent'],
                 ];
 
                 if (isset($validated['odometer']) && $validated['odometer'] !== null) {
-                    $vehicleUpdate['current_odometer'] = $validated['odometer'];
+                    $hasTime = filled($validated['charging_time'] ?? null);
+                    app(VehicleOdometerService::class)->record(
+                        $vehicle,
+                        $validated['odometer'],
+                        CarbonImmutable::parse(
+                            $validated['charging_date'].' '.($hasTime ? $validated['charging_time'] : '00:00'),
+                            (string) config('app.timezone'),
+                        ),
+                        'charging_log',
+                        dateOnly: ! $hasTime,
+                    );
                 }
 
                 $vehicle->update($vehicleUpdate);
-                $chargingLog->load(['vehicle', 'driver']);
+                $chargingLog->load(['vehicle', 'driver:id,first_name,last_name,driver_number']);
 
                 AuditLogService::log(
                     module: 'Fuel Management',
@@ -151,11 +155,19 @@ class ChargingLogController extends Controller
                 'message' => 'Charging transaction recorded successfully.',
                 'chargingLog' => $chargingLog,
             ], 201);
-        } catch (RuntimeException $exception) {
+        } catch (ValidationException $exception) {
             return response()->json([
                 'success' => false,
                 'message' => $exception->getMessage(),
+                'errors' => $exception->errors(),
             ], 422);
+        } catch (RuntimeException $exception) {
+            $error = ClientSafeError::from($exception, 422);
+
+            return response()->json([
+                'success' => false,
+                'message' => $error->message,
+            ], $error->status);
         } catch (Throwable $exception) {
             report($exception);
 
@@ -171,7 +183,7 @@ class ChargingLogController extends Controller
         $this->authorize('view', $chargingLog);
 
         return response()->json([
-            'chargingLog' => $chargingLog->load(['vehicle', 'driver']),
+            'chargingLog' => $chargingLog->load(['vehicle', 'driver:id,first_name,last_name,driver_number']),
         ]);
     }
 }

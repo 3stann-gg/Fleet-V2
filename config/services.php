@@ -43,6 +43,11 @@ return [
         'planned_save_enabled' => env('FLEET_ROUTE_PLANNED_SAVE_ENABLED', false) === true,
     ],
 
+    'dispatch_recommendations' => [
+        'enabled' => env('FLEET_DISPATCH_RECOMMENDATIONS_ENABLED', false) === true,
+        'traffic_eta_enabled' => env('FLEET_DISPATCH_RECOMMENDATION_TRAFFIC_ENABLED', false) === true,
+    ],
+
     'route_estimates' => [
         'provenance_recording_enabled' => env('FLEET_ROUTE_PROVENANCE_RECORDING_ENABLED', false) === true,
     ],

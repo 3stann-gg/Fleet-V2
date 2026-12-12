@@ -20,6 +20,7 @@ use App\Services\RouteEstimateProvenanceService;
 use App\Services\RouteSaveDiagnosticService;
 use App\Services\SupplierPickupBooking;
 use App\Services\TomTomRoutingService;
+use App\Support\ClientSafeError;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -623,10 +624,12 @@ class RoutePlanController extends Controller
         } catch (\Exception $e) {
             RouteSaveDiagnosticService::failed('create', $e);
 
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1021,10 +1024,12 @@ class RoutePlanController extends Controller
         } catch (\Exception $e) {
             RouteSaveDiagnosticService::failed($isLifecycleTransition ? 'transition' : 'update', $e);
 
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1089,7 +1094,9 @@ class RoutePlanController extends Controller
         } catch (\Exception $exception) {
             RouteSaveDiagnosticService::failed($event, $exception);
 
-            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
+            $error = ClientSafeError::from($exception, 422);
+
+            return response()->json(['success' => false, 'message' => $error->message], $error->status);
         }
     }
 
@@ -1294,10 +1301,12 @@ class RoutePlanController extends Controller
         } catch (\Exception $e) {
             RouteSaveDiagnosticService::failed('duplicate', $e);
 
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1405,11 +1414,13 @@ class RoutePlanController extends Controller
                         $reservation->getRawOriginal('schedule_time'),
                     );
                 } catch (\InvalidArgumentException $exception) {
+                    $error = ClientSafeError::from($exception, 422);
+
                     return response()->json([
                         'success' => false,
                         'code' => 'ROUTE_DEPARTURE_CONTEXT_INVALID',
-                        'message' => $exception->getMessage(),
-                    ], 422);
+                        'message' => $error->message,
+                    ], $error->status);
                 }
             }
         }
@@ -2076,7 +2087,7 @@ class RoutePlanController extends Controller
                 $reservation->getRawOriginal('schedule_time'),
             );
         } catch (\InvalidArgumentException $exception) {
-            $this->plannedProofFailure('ROUTE_DEPARTURE_CONTEXT_INVALID', $exception->getMessage());
+            $this->plannedProofFailure('ROUTE_DEPARTURE_CONTEXT_INVALID', ClientSafeError::from($exception)->message);
         }
 
         $fingerprint = hash('sha256', json_encode([

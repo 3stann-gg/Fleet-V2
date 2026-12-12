@@ -321,10 +321,7 @@
             <input type="number" id="editVehicleCargoCapacity" min="0" step="0.01" />
           </div>
 
-          <div class="form-group" data-motorcycle-field>
-            <label for="editVehicleRegistrationExpiry">Registration Expiry</label>
-            <input type="date" id="editVehicleRegistrationExpiry" />
-          </div>
+          <x-vehicle.registration-fields prefix="editVehicle" :editing="true" />
 
           <div class="vehicle-form-section-title full-width">
             <span>Capabilities</span>

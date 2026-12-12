@@ -6,6 +6,19 @@ use App\Models\FuelLog;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
+/**
+ * Fuel efficiency from refuelling records.
+ *
+ * Two clearly separated metrics:
+ *  - Estimated (legacy): distance since the previous fill divided by the litres bought at this fill.
+ *    It assumes every fill tops the tank up, so it is an estimate, not measured consumption.
+ *  - Measured full-to-full: between two consecutive fills confirmed as full tanks, distance is the
+ *    odometer difference and fuel consumed is every litre added after the first full fill up to and
+ *    including the second (intervening partial fills included). Any intervening fill with an
+ *    unrecorded fill state, a missing chronology or out-of-order odometer voids the interval.
+ *
+ * Units: kilometres (km), litres (L), km/L, and L/100 km = litres / km x 100.
+ */
 class FuelEfficiencyService
 {
     private const DECLINING_ADVISORY = 'Fuel efficiency has decreased compared with recent valid records. Review vehicle, route, load, traffic, and maintenance conditions.';
@@ -55,6 +68,7 @@ class FuelEfficiencyService
                 'vehicle_id',
                 'driver_id',
                 'fuel_amount',
+                'fill_type',
                 'odometer',
                 'date',
                 'refuel_time',
@@ -62,9 +76,11 @@ class FuelEfficiencyService
             ]);
 
         [$metrics, $comparisonDistances] = $this->buildMetrics($history, $driverId);
+        $measured = $this->buildMeasuredMetrics($history, $driverId);
+        $metrics = $metrics->map(fn (array $values, int $id): array => [...$values, ...$measured->get($id, $this->measuredUnavailable('Fill-state data is unavailable.'))]);
 
         $fuelLogs->each(function (FuelLog $fuelLog) use ($metrics): void {
-            $this->applyMetrics($fuelLog, $metrics->get($fuelLog->id, $this->unavailableMetrics()));
+            $this->applyMetrics($fuelLog, $metrics->get($fuelLog->id, [...$this->unavailableMetrics(), ...$this->measuredUnavailable('Fill-state data is unavailable.')]));
         });
 
         return [
@@ -104,6 +120,11 @@ class FuelEfficiencyService
         $validLiters = (float) $validLogs->sum(
             fn (FuelLog $fuelLog): float => (float) $fuelLog->fuel_amount
         );
+        $measuredLogs = $fuelLogs->filter(
+            fn (FuelLog $fuelLog): bool => $fuelLog->getAttribute('measured_full_to_full_km_per_liter') !== null
+        );
+        $measuredDistance = (float) $measuredLogs->sum(fn (FuelLog $fuelLog): float => (float) $fuelLog->getAttribute('measured_interval_distance_km'));
+        $measuredLiters = (float) $measuredLogs->sum(fn (FuelLog $fuelLog): float => (float) $fuelLog->getAttribute('measured_interval_liters'));
         $latestValid = $validLogs
             ->pipe(fn (Collection $logs): Collection => $this->chronologically($logs))
             ->last();
@@ -120,6 +141,118 @@ class FuelEfficiencyService
             'valid_efficiency_interval_count' => $validLogs->count(),
             'total_valid_interval_distance_km' => round($validDistance, 2),
             'liters_in_valid_intervals' => round($validLiters, 2),
+            'aggregate_estimated_consumption_l_per_100km' => $validDistance > 0 ? round($validLiters / $validDistance * 100, 2) : null,
+            'measured_full_to_full_interval_count' => $measuredLogs->count(),
+            'measured_full_to_full_distance_km' => round($measuredDistance, 2),
+            'measured_full_to_full_liters' => round($measuredLiters, 2),
+            'aggregate_measured_km_per_liter' => $measuredLiters > 0 ? round($measuredDistance / $measuredLiters, 2) : null,
+            'aggregate_measured_l_per_100km' => $measuredDistance > 0 ? round($measuredLiters / $measuredDistance * 100, 2) : null,
+        ];
+    }
+
+    /**
+     * Measured full-to-full intervals, keyed by the closing full-tank fuel log.
+     *
+     * @param  Collection<int, FuelLog>  $history
+     * @return Collection<int, array<string, float|int|string|null>>
+     */
+    private function buildMeasuredMetrics(Collection $history, ?int $driverId): Collection
+    {
+        $metrics = collect();
+
+        foreach ($history->groupBy('vehicle_id') as $vehicleLogs) {
+            $anchorOdometer = null;
+            $litersCentis = 0;
+            $fillCount = 0;
+            $problem = null;
+            $previousOdometer = null;
+
+            foreach ($this->chronologically($vehicleLogs) as $fuelLog) {
+                if (! $fuelLog->vehicle || ! $fuelLog->vehicle->supportsLiquidFuel()) {
+                    $metrics->put($fuelLog->id, $this->measuredUnavailable('Liquid-fuel efficiency is not applicable to this vehicle.', 'Not Applicable'));
+
+                    continue;
+                }
+
+                $odometer = $fuelLog->odometer === null ? null : (float) $fuelLog->odometer;
+                $owned = $driverId === null || (int) $fuelLog->driver_id === $driverId;
+
+                if ($anchorOdometer === null) {
+                    $metrics->put($fuelLog->id, $this->measuredUnavailable(match (true) {
+                        $fuelLog->fill_type === null => 'Fill state was not recorded for this transaction.',
+                        $fuelLog->fill_type === 'partial' => 'Partial fill without an earlier confirmed full-tank fill.',
+                        $odometer === null => 'Missing odometer reading.',
+                        default => 'First confirmed full-tank fill: it starts the next measured interval.',
+                    }));
+
+                    if ($fuelLog->fill_type === 'full' && $odometer !== null && $owned) {
+                        [$anchorOdometer, $litersCentis, $fillCount, $problem, $previousOdometer] = [$odometer, 0, 0, null, $odometer];
+                    }
+
+                    continue;
+                }
+
+                $litersCentis += (int) round((float) $fuelLog->fuel_amount * 100);
+                $fillCount++;
+
+                $problem ??= match (true) {
+                    ! $owned => 'The interval includes another driver\'s fill.',
+                    $fuelLog->fill_type === null => 'An intervening fill has no recorded fill state.',
+                    $odometer !== null && $previousOdometer !== null && $odometer < $previousOdometer => 'Odometer readings in this interval are out of order.',
+                    default => null,
+                };
+                $previousOdometer = $odometer ?? $previousOdometer;
+
+                if ($fuelLog->fill_type !== 'full') {
+                    $metrics->put($fuelLog->id, $this->measuredUnavailable(
+                        $fuelLog->fill_type === 'partial'
+                            ? 'Partial fill: its litres count toward the next full-to-full interval.'
+                            : 'Fill state was not recorded for this transaction.'
+                    ));
+
+                    continue;
+                }
+
+                $distance = $odometer === null ? null : $odometer - $anchorOdometer;
+                $reason = $problem ?? match (true) {
+                    $odometer === null => 'Missing odometer reading at the closing full-tank fill.',
+                    $distance <= 0 => 'No positive distance between the full-tank fills.',
+                    $litersCentis <= 0 => 'No fuel recorded in the interval.',
+                    default => null,
+                };
+
+                $metrics->put($fuelLog->id, $reason !== null
+                    ? $this->measuredUnavailable($reason)
+                    : [
+                        'measured_full_to_full_km_per_liter' => round($distance / ($litersCentis / 100), 2),
+                        'measured_full_to_full_l_per_100km' => round(($litersCentis / 100) / $distance * 100, 2),
+                        'measured_interval_distance_km' => round($distance, 2),
+                        'measured_interval_liters' => $litersCentis / 100,
+                        'measured_interval_fill_count' => $fillCount,
+                        'measured_efficiency_status' => 'Measured',
+                        'measured_efficiency_reason' => null,
+                    ]);
+
+                [$anchorOdometer, $litersCentis, $fillCount, $problem, $previousOdometer] = $odometer !== null && $owned
+                    ? [$odometer, 0, 0, null, $odometer]
+                    : [null, 0, 0, null, null];
+            }
+        }
+
+        return $metrics;
+    }
+
+    /** @return array<string, float|int|string|null> */
+    private function measuredUnavailable(string $reason, string $status = 'Unavailable'): array
+    {
+        return [
+            'measured_full_to_full_km_per_liter' => null,
+            'measured_full_to_full_l_per_100km' => null,
+            'measured_interval_distance_km' => null,
+            'measured_interval_liters' => null,
+            'measured_interval_fill_count' => null,
+            'measured_efficiency_status' => $status,
+            'measured_efficiency_reason' => $reason,
         ];
     }
 
@@ -181,6 +314,12 @@ class FuelEfficiencyService
                 $authorizedInterval = $owned && $authorizedContext;
                 $authorizedContext = $owned;
 
+                if ($fuelLog->fill_type === 'partial') {
+                    $metrics->put($fuelLog->id, $this->unavailableMetrics('Partial fill: the litres added do not represent fuel used since the previous fill.'));
+
+                    continue;
+                }
+
                 if ($distance <= 0) {
                     $metrics->put($fuelLog->id, $this->unavailableMetrics('No positive distance since the previous valid same-vehicle fuel log.'));
 
@@ -196,6 +335,7 @@ class FuelEfficiencyService
                 $metrics->put($fuelLog->id, [
                     'distance_since_previous_fuel_log_km' => round($distance, 2),
                     'estimated_fuel_efficiency_km_per_liter' => round($efficiency, 2),
+                    'estimated_fuel_consumption_l_per_100km' => round($liters / $distance * 100, 2),
                     'fuel_efficiency_status' => 'Available',
                     'fuel_efficiency_reason' => null,
                     'fuel_efficiency_trend' => $trend,
@@ -275,6 +415,7 @@ class FuelEfficiencyService
         return [
             'distance_since_previous_fuel_log_km' => null,
             'estimated_fuel_efficiency_km_per_liter' => null,
+            'estimated_fuel_consumption_l_per_100km' => null,
             'fuel_efficiency_status' => 'Insufficient Data',
             'fuel_efficiency_reason' => $reason,
             'fuel_efficiency_trend' => 'Insufficient Data',
@@ -302,6 +443,12 @@ class FuelEfficiencyService
             'valid_efficiency_interval_count' => 0,
             'total_valid_interval_distance_km' => 0.0,
             'liters_in_valid_intervals' => 0.0,
+            'aggregate_estimated_consumption_l_per_100km' => null,
+            'measured_full_to_full_interval_count' => 0,
+            'measured_full_to_full_distance_km' => 0.0,
+            'measured_full_to_full_liters' => 0.0,
+            'aggregate_measured_km_per_liter' => null,
+            'aggregate_measured_l_per_100km' => null,
         ];
     }
 }

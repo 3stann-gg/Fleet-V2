@@ -18,7 +18,17 @@
             <p id="{{ $prefix }}CandidateComparisonDescription">Current operational advisory. The dispatcher retains final control.</p>
         </div>
         <span id="{{ $prefix }}CandidatePriority" class="status-chip status-chip--info"></span>
+        <button
+            type="button"
+            id="{{ $prefix }}CandidateRefresh"
+            class="btn-outline"
+            data-candidate-refresh="{{ $prefix }}"
+        >
+            Refresh Candidates
+        </button>
     </div>
+
+    <div id="{{ $prefix }}CandidateNoEligible" class="dispatch-candidate-empty" role="status" aria-live="polite" hidden></div>
 
     <input type="hidden" id="{{ $prefix }}SelectedVehicleId" />
     <input type="hidden" id="{{ $prefix }}SelectedDriverId" />

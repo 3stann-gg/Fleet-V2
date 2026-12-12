@@ -17,11 +17,13 @@ use App\Services\ReservationAssignmentEligibilityService;
 use App\Services\ReservationCreationValidator;
 use App\Services\ReservationNumberAllocator;
 use App\Services\ReservationSettings;
+use App\Support\ClientSafeError;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -485,8 +487,26 @@ class ReservationController extends Controller
                 $validated['pickup_hospital_id'] = null;
                 $validated['destination_hospital_id'] = null;
 
+                /*
+                | No Fleet migration creates the legacy shipments table; LOG1 deliveries are booked
+                | through LOG1 Deliveries. The legacy numeric path is kept where the table exists.
+                */
+                $shipmentId = $validated['shipment_id'] ?? null;
+
+                if ($shipmentId === null) {
+                    throw new \Exception(
+                        'Select a Logistics shipment, or book the delivery from LOG1 Deliveries.'
+                    );
+                }
+
+                if (! Schema::hasTable((new Shipment)->getTable())) {
+                    throw new \Exception(
+                        'Logistics shipment records are not available in this installation. Book the delivery from LOG1 Deliveries.'
+                    );
+                }
+
                 $shipment = Shipment::find(
-                    $validated['shipment_id']
+                    $shipmentId
                 );
 
                 if (! $shipment) {
@@ -764,10 +784,12 @@ class ReservationController extends Controller
             ], 201);
 
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
     }
 
@@ -1076,10 +1098,12 @@ class ReservationController extends Controller
                     'reservation' => $reservation,
                 ]);
             } catch (\Exception $e) {
+                $error = ClientSafeError::from($e, 422);
+
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage(),
-                ], 422);
+                    'message' => $error->message,
+                ], $error->status);
             }
         }
         /*
@@ -1273,10 +1297,12 @@ class ReservationController extends Controller
                     syncCapabilities: $request->has('required_capabilities'),
                 );
             } catch (\Exception $e) {
+                $error = ClientSafeError::from($e, 422);
+
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage(),
-                ], 422);
+                    'message' => $error->message,
+                ], $error->status);
             }
 
             $reservation = $result['reservation'];
@@ -1358,10 +1384,12 @@ class ReservationController extends Controller
                 true,
             );
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
 
         $reservation = $result['reservation'];
@@ -1420,10 +1448,12 @@ class ReservationController extends Controller
                 false,
             );
         } catch (\Exception $e) {
+            $error = ClientSafeError::from($e, 422);
+
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
+                'message' => $error->message,
+            ], $error->status);
         }
 
         $reservation = $result['reservation'];
@@ -1464,235 +1494,6 @@ class ReservationController extends Controller
                 'requester',
             ]),
         ]);
-    }
-
-    /**
-     * Apply AI Dispatch Recommendation to a reservation.
-     */
-    public function applyDispatchRecommendation(
-        Request $request,
-        Reservation $reservation
-    ) {
-        $this->authorize('update', $reservation);
-
-        $reservation->load([
-            'routePlan',
-            'dispatch',
-            'vehicle',
-            'driver',
-        ]);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Reservation must still be eligible for dispatch assignment
-        |--------------------------------------------------------------------------
-        */
-        if ($reservation->dispatch) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This reservation can no longer accept an AI recommendation because a dispatch already exists.',
-            ], 422);
-        }
-
-        if (! $reservation->routePlan) {
-            return response()->json([
-                'success' => false,
-                'message' => 'A route plan is required before applying an AI dispatch recommendation.',
-            ], 422);
-        }
-
-        if ($reservation->status !== 'Approved') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Only approved reservations can accept an AI dispatch recommendation.',
-            ], 422);
-        }
-
-        if ($reservation->routePlan->status !== 'Ready For Dispatch') {
-            return response()->json([
-                'success' => false,
-                'message' => 'The route plan must be Ready For Dispatch before applying an AI recommendation.',
-            ], 422);
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Validate Request
-        |--------------------------------------------------------------------------
-        */
-        $validator = Validator::make(
-            $request->all(),
-            [
-                'vehicle_id' => [
-                    'required',
-                    'integer',
-                    'exists:vehicles,id',
-                ],
-                'driver_id' => [
-                    'required',
-                    'integer',
-                    'exists:drivers,id',
-                ],
-            ]
-        );
-
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid AI recommendation assignment.',
-                'errors' => $validator->errors(),
-            ], 422);
-        }
-
-        try {
-            $validated = $validator->validated();
-
-            if (Reservation::isSupplyDeliveryType($validated['request_type'] ?? null)) {
-                $validated['shipment_id'] = $reservation->shipment_id;
-            } else {
-                $validated['shipment_id'] = null;
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | Validate Vehicle + Driver
-            |--------------------------------------------------------------------------
-            */
-            $vehicle = Vehicle::find(
-                $validated['vehicle_id']
-            );
-
-            $driver = Driver::find(
-                $validated['driver_id']
-            );
-
-            if (! $vehicle || ! $driver) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'The recommended vehicle or driver no longer exists.',
-                ], 422);
-            }
-
-            if ($vehicle->status !== 'Available') {
-                return response()->json([
-                    'success' => false,
-                    'message' => "Vehicle {$vehicle->brand} {$vehicle->model} is currently {$vehicle->status} and cannot be assigned.",
-                ], 422);
-            }
-
-            if ($driver->status !== 'Available') {
-                $driverName = trim(
-                    ($driver->first_name ?? '').' '.
-                    ($driver->last_name ?? '')
-                );
-
-                return response()->json([
-                    'success' => false,
-                    'message' => "Driver {$driverName} is currently {$driver->status} and cannot be assigned.",
-                ], 422);
-            }
-
-            if (
-                (int) $driver->assigned_vehicle_id !==
-                (int) $vehicle->id
-            ) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'The recommended driver is not assigned to the recommended vehicle.',
-                ], 422);
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | Capture Audit State
-            |--------------------------------------------------------------------------
-            */
-            $oldAuditValues =
-                $this->getReservationAuditValues(
-                    $reservation
-                );
-
-            /*
-            |--------------------------------------------------------------------------
-            | Apply Recommendation Atomically
-            |--------------------------------------------------------------------------
-            */
-            DB::transaction(function () use (
-                $reservation,
-                $vehicle,
-                $driver
-            ) {
-                $reservation = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
-                if ($reservation->clinical1Receipt() !== null) {
-                    throw new \RuntimeException('Use manual Clinic 1 assignment for the linked reservation.');
-                }
-                $reservation->update([
-                    'vehicle_id' => $vehicle->id,
-                    'driver_id' => $driver->id,
-                ]);
-            });
-
-            $reservation->refresh();
-
-            $newAuditValues =
-                $this->getReservationAuditValues(
-                    $reservation
-                );
-
-            /*
-            |--------------------------------------------------------------------------
-            | Audit
-            |--------------------------------------------------------------------------
-            */
-            $changedOldValues = [];
-            $changedNewValues = [];
-
-            foreach ($newAuditValues as $field => $newValue) {
-                $oldValue =
-                    $oldAuditValues[$field] ?? null;
-
-                if ((string) $oldValue !== (string) $newValue) {
-                    $changedOldValues[$field] =
-                        $oldValue;
-
-                    $changedNewValues[$field] =
-                        $newValue;
-                }
-            }
-
-            AuditLogService::log(
-                module: 'Dispatch Management',
-                action: 'AI Recommendation Applied',
-                description: "Applied AI dispatch recommendation to reservation {$reservation->reservation_number}.",
-                record: $reservation,
-                oldValues: $changedOldValues,
-                newValues: $changedNewValues
-            );
-
-            /*
-            |--------------------------------------------------------------------------
-            | Return Updated Reservation
-            |--------------------------------------------------------------------------
-            */
-            $reservation->load([
-                'vehicle',
-                'driver',
-                'requester',
-                'routePlan',
-            ]);
-
-            return response()->json([
-                'success' => true,
-                'message' => 'AI dispatch recommendation applied successfully.',
-                'reservation' => $reservation,
-            ]);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
-        }
     }
 
     /**
@@ -2386,7 +2187,9 @@ class ReservationController extends Controller
 
             return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
         } catch (\RuntimeException $exception) {
-            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
+            $error = ClientSafeError::from($exception, 422);
+
+            return response()->json(['success' => false, 'message' => $error->message], $error->status);
         } catch (\Exception $exception) {
             return response()->json(['success' => false, 'message' => 'The linked reservation could not be updated.'], 422);
         }

@@ -2,13 +2,24 @@
 
 namespace Tests\MySqlConcurrency;
 
+use Illuminate\Foundation\Application;
 use Tests\MySqlConcurrency\Support\HarnessEnvironment;
 use Tests\MySqlConcurrency\Support\HarnessSafetyPolicy;
 use Tests\MySqlConcurrency\Support\IsolatedMySqlEnvironment;
 use Tests\TestCase as BaseTestCase;
+use Tests\TestEnvironmentGuard;
 
 abstract class TestCase extends BaseTestCase
 {
+    /**
+     * The in-memory SQLite rule cannot apply to this suite. Database isolation is enforced in
+     * setUp() by IsolatedMySqlEnvironment; every other safeguard still applies.
+     */
+    protected function protectTestEnvironment(Application $app): void
+    {
+        TestEnvironmentGuard::protectDisposableMySql($app);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

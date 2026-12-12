@@ -143,9 +143,8 @@ async function getAllReportsSourceData() {
                     : "",
             vehicleName: getReportVehicleLabel(vehicle),
             requester:
+                reservation.requester?.name ||
                 reservation.requester_name ||
-                reservation.patient_name ||
-                reservation.requested_by ||
                 "—",
             department:
                 reservation.department ||

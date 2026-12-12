@@ -124,7 +124,8 @@ it('permits only the final approved non-view permissions for privileged roles', 
     ['it_admin', ['users.create', 'users.update', 'users.activate', 'users.deactivate', 'users.assign_role', 'settings.general.update']],
     ['fleet_manager', ['vehicles.create', 'vehicles.update', 'vehicles.archive', 'battery_health.update',
         'drivers.create', 'drivers.update', 'drivers.archive', 'driver_qualifications.update', 'reservations.approve', 'reservations.reject',
-        'traffic_violations.review', 'traffic_violations.archive', 'traffic_violations.settlement', 'settings.fuel_stations.update']],
+        'traffic_violations.review', 'traffic_violations.archive', 'traffic_violations.settlement', 'settings.fuel_stations.update',
+        'settings.maintenance_catalog.update']],
 ]);
 
 dataset('final rbac operational writes', [

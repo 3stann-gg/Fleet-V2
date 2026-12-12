@@ -341,8 +341,13 @@ async function initVehicleAdd() {
                 null,
             capacity: document.getElementById("vehicleCapacity")?.value || "",
             powertrain_type: powertrainType,
-            current_odometer:
-                document.getElementById("vehicleMileage")?.value || "",
+            odometer_unknown: Boolean(
+                document.getElementById("vehicleOdometerUnknown")?.checked,
+            ),
+            current_odometer: document.getElementById("vehicleOdometerUnknown")
+                ?.checked
+                ? null
+                : document.getElementById("vehicleMileage")?.value || "",
             status: document.getElementById("vehicleStatus")?.value || "",
             readiness_status:
                 document.getElementById("vehicleReadiness")?.value || "ready",
@@ -365,9 +370,12 @@ async function initVehicleAdd() {
                 document.getElementById("vehicleCargoBoxAvailable")?.value || null;
             formData.cargo_capacity_kg =
                 document.getElementById("vehicleCargoCapacity")?.value || null;
-            formData.registration_expiry =
-                document.getElementById("vehicleRegistrationExpiry")?.value || null;
         }
+
+        Object.assign(
+            formData,
+            window.VehicleRegistrationFields?.collect("vehicle") || {},
+        );
 
         if (window.VehicleEnergyFields?.supportsFuel(powertrainType)) {
             formData.fuel_type =
@@ -438,6 +446,7 @@ async function initVehicleAdd() {
             );
 
             applyVehicleAddSettings(vehicleSettings);
+            window.VehicleRegistrationFields?.apply("vehicle");
 
             if (typeof resetVehicleImagePreview === "function") {
                 resetVehicleImagePreview();

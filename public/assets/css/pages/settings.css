@@ -466,3 +466,11 @@
     width: 100%;
   }
 }
+
+/* Maintenance catalog: a locked control (rule-bound service type) looks unavailable,
+   matching the disabled action buttons in user management. */
+#maintenanceServiceTypesTableBody .action-btn:disabled,
+#maintenanceProvidersTableBody .action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

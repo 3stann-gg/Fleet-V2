@@ -32,6 +32,7 @@ use App\Http\Controllers\TripLogController;
 use App\Http\Controllers\UserAccountController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleMaintenancePlanController;
 use App\Http\Controllers\VehicleTrackingController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -124,6 +125,11 @@ Route::middleware([
         [SecureReportExportController::class, 'downloadCsv']
     )->name('reports.export.csv');
 
+    Route::post(
+        '/reports/secure-export/protected-pdf',
+        [SecureReportExportController::class, 'downloadProtectedPdf']
+    )->middleware('throttle:10,1')->name('reports.export.protected-pdf');
+
     Route::get(
         '/settings/data',
         [SettingsController::class, 'show']
@@ -145,6 +151,11 @@ Route::middleware([
             '/dashboard/data',
             [DashboardController::class, 'data']
         )->name('dashboard.data');
+
+        Route::get(
+            '/dashboard/analytics',
+            [DashboardController::class, 'analytics']
+        )->middleware('throttle:60,1')->name('dashboard.analytics');
 
     });
 
@@ -409,6 +420,13 @@ Route::middleware([
         )->name('dispatch.candidate-vehicles');
 
         Route::get(
+            '/dispatch/recommendation/{reservation}',
+            [DispatchController::class, 'recommendation']
+        )->whereNumber('reservation')
+            ->middleware('throttle:dispatch-recommendations')
+            ->name('dispatch.recommendation');
+
+        Route::get(
             '/dispatch/next-number',
             [DispatchController::class, 'nextNumber']
         )->name('dispatch.next-number');
@@ -640,6 +658,13 @@ Route::middleware([
             [MaintenanceController::class, 'index']
         )->name('maintenance');
 
+        Route::get('/maintenance/planning/vehicles', [VehicleMaintenancePlanController::class, 'index'])->name('maintenance.planning.index');
+        Route::get('/maintenance/planning/vehicles/{vehicle}', [VehicleMaintenancePlanController::class, 'show'])->name('maintenance.planning.show');
+        Route::post('/maintenance/planning/vehicles/{vehicle}/plans', [VehicleMaintenancePlanController::class, 'store'])->name('maintenance.planning.store');
+        Route::put('/maintenance/planning/vehicles/{vehicle}/intake', [VehicleMaintenancePlanController::class, 'intake'])->name('maintenance.planning.intake');
+        Route::put('/maintenance/planning/plans/{plan}', [VehicleMaintenancePlanController::class, 'update'])->name('maintenance.planning.update');
+        Route::post('/maintenance/planning/plans/{plan}/retire', [VehicleMaintenancePlanController::class, 'retire'])->name('maintenance.planning.retire');
+
         Route::get(
             '/maintenance/available-vehicles',
             [MaintenanceController::class, 'availableVehicles']
@@ -867,6 +892,16 @@ Route::middleware([
         )->name('cost-analysis.energy-analytics');
 
         Route::get(
+            '/cost-analysis/fuel-prices',
+            [CostAnalysisController::class, 'fuelPrices']
+        )->name('cost-analysis.fuel-prices');
+
+        Route::get(
+            '/cost-analysis/fuel-projection',
+            [CostAnalysisController::class, 'fuelProjection']
+        )->name('cost-analysis.fuel-projection');
+
+        Route::get(
             '/cost-analysis/budget',
             [CostBudgetController::class, 'show']
         )->name('cost-analysis.budget.show');
@@ -985,6 +1020,9 @@ Route::middleware([
 
         Route::put('/settings/fuel-stations', [SettingsController::class, 'updateFuelStation'])
             ->name('settings.fuel-stations.update');
+
+        Route::put('/settings/maintenance-catalog', [SettingsController::class, 'updateMaintenanceCatalog'])
+            ->name('settings.maintenance-catalog.update');
 
         Route::post(
             '/settings/reset',

@@ -75,6 +75,10 @@
           <p id="viewFuelQuantity"></p>
         </div>
         <div class="view-fuel-detail-item">
+          <label>Fill type</label>
+          <p id="viewFuelFillType"></p>
+        </div>
+        <div class="view-fuel-detail-item">
           <label>Cost per Liter</label>
           <p id="viewFuelCostPerLiter"></p>
         </div>

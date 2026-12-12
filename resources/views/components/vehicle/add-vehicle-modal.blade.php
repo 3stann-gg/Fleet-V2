@@ -210,6 +210,10 @@
               step="0.01"
               placeholder="58240"
             />
+            <label class="form-check-label" for="vehicleOdometerUnknown">
+              <input type="checkbox" id="vehicleOdometerUnknown" name="odometer_unknown" value="1" />
+              Odometer reading is unknown (do not record 0 km)
+            </label>
           </div>
 
           <div class="form-group" data-powertrain-field="fuel">
@@ -354,10 +358,7 @@
             <input type="number" id="vehicleCargoCapacity" min="0" step="0.01" />
           </div>
 
-          <div class="form-group" data-motorcycle-field>
-            <label for="vehicleRegistrationExpiry">Registration Expiry</label>
-            <input type="date" id="vehicleRegistrationExpiry" />
-          </div>
+          <x-vehicle.registration-fields prefix="vehicle" />
 
           <div class="vehicle-form-section-title full-width">
             <span>Capabilities</span>

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\FleetNotificationCheckService;
 use App\Services\MaintenanceScheduleResolver;
+use App\Support\ClientSafeError;
 use Carbon\Carbon;
 
 function r2c3Vehicle(array $attributes = []): Vehicle
@@ -370,8 +371,9 @@ it('documents that notification failure happens after the completion transaction
         $throwOnNotificationCreate = false;
     }
 
-    $response->assertUnprocessable()
-        ->assertJsonPath('message', 'Synthetic R2C-3 notification failure.');
+    $response->assertServerError()
+        ->assertJsonPath('message', fn (string $message): bool => str_starts_with($message, ClientSafeError::GENERIC_MESSAGE))
+        ->assertDontSee('Synthetic R2C-3 notification failure.');
 
     $maintenance->refresh();
     $vehicle->refresh();

@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Dispatch;
 use App\Models\PostTripChecklist;
+use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\VehicleOdometerService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,7 +23,7 @@ class PostTripChecklistController extends Controller
         $this->authorize('posttrip.complete');
         $validator = Validator::make($request->all(), [
             'dispatch_id' => ['required', 'integer', Rule::exists((new Dispatch)->getTable(), 'id')],
-            'final_odometer' => ['nullable', 'numeric', 'min:0'],
+            'final_odometer' => VehicleOdometerService::rules(),
             'fuel_level_remaining' => ['nullable', 'numeric', 'between:0,100'],
             'battery_level_remaining' => ['nullable', 'numeric', 'between:0,100'],
             'visible_damage' => ['nullable', 'boolean'],
@@ -90,10 +92,13 @@ class PostTripChecklistController extends Controller
         $finalOdometer = $authoritativeOdometer ?? $submittedOdometer;
         $vehicle = $dispatch->reservation->vehicle;
 
+        $odometerService = app(VehicleOdometerService::class);
+
         if (
-            $finalOdometer !== null
-            && $vehicle->current_odometer !== null
-            && (float) $finalOdometer < (float) $vehicle->current_odometer
+            $authoritativeOdometer === null
+            && $finalOdometer !== null
+            && $odometerService->reliableReading($vehicle) !== null
+            && (float) $finalOdometer < $odometerService->reliableReading($vehicle)
         ) {
             return response()->json([
                 'success' => false,
@@ -118,7 +123,7 @@ class PostTripChecklistController extends Controller
             }
 
             $reservation = $lockedDispatch->reservation;
-            $vehicle = $reservation->vehicle;
+            $vehicle = Vehicle::query()->lockForUpdate()->findOrFail($reservation->vehicle_id);
 
             $checklist = PostTripChecklist::create([
                 'dispatch_id' => $lockedDispatch->id,
@@ -139,8 +144,21 @@ class PostTripChecklistController extends Controller
                 'submitted_at' => now(),
             ]);
 
-            if ($finalOdometer !== null && (float) $finalOdometer > (float) ($vehicle->current_odometer ?? 0)) {
-                $vehicle->current_odometer = $finalOdometer;
+            /*
+            | The trip log end odometer (when present) is the authoritative completed-trip reading and is
+            | applied as a trip-log reading at the dispatch completion time; it is a no-op when the trip
+            | log already advanced the vehicle. Otherwise the checklist reading goes through the same
+            | shared forward-only rule on the locked vehicle.
+            */
+            if ($finalOdometer !== null) {
+                $fromTripLog = $lockedDispatch->tripLog !== null;
+                app(VehicleOdometerService::class)->record(
+                    $vehicle,
+                    $finalOdometer,
+                    $fromTripLog ? ($lockedDispatch->completed_at ?? now()) : now(),
+                    $fromTripLog ? 'trip_log' : 'post_trip_checklist',
+                    'final_odometer',
+                );
             }
 
             if ($checklist->fuel_level_remaining !== null && $vehicle->supportsLiquidFuel() && (float) $vehicle->tank_capacity > 0) {

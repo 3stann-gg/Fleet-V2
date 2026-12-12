@@ -498,3 +498,34 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Fuel price monitoring and scenario projection (Phase 5) */
+.fuel-price-monitoring,
+.fuel-projection {
+  margin-top: 1rem;
+}
+
+.fuel-projection-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+
+.fuel-projection-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.fuel-projection-unavailable,
+.fuel-budget-unavailable {
+  color: #92400e;
+}
+
+.fuel-projection-limitations {
+  font-size: 0.8rem;
+  color: #6b7280;
+}

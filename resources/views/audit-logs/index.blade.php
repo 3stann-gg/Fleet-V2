@@ -135,6 +135,7 @@
                         'Login',
                         'Logout',
                         'Failed Login',
+                        'Export Authorized',
                         'Exported',
                         'Printed',
                         'Cleared',

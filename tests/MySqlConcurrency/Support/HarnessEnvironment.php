@@ -108,6 +108,7 @@ final class HarnessEnvironment
         );
 
         $command[] = $projectRoot.'/tests/MySqlConcurrency/PreventiveMaintenanceCompletionConcurrencyTest.php';
+        $command[] = $projectRoot.'/tests/MySqlConcurrency/Phase8BusinessConcurrencyTest.php';
 
         return $command;
     }

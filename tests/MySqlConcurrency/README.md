@@ -61,6 +61,20 @@ The process runner tracks only workers it starts. On Windows it creates a new pr
 
 `MySqlEnvironmentTest.php` contains the live environment smoke tests. `MaintenanceNotificationConcurrencyTest.php` contains the ten baseline business scenarios. Run either suite only through its explicit guarded mode.
 
+## Business mode needs a throwaway encryption key
+
+`--business-only` workers make real controller requests, which encrypt and sign data, so they need `APP_KEY`. The launcher refuses to start business mode unless `APP_KEY` is in the process environment as `base64:` followed by 32 random bytes. Without that check, the five worker-based tests failed with "No application encryption key has been specified".
+
+Generate a new key for each run in the same shell session, and remove it afterwards:
+
+```powershell
+$env:APP_KEY = 'base64:' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+php tests/MySqlConcurrency/bin/run.php --business-only
+Remove-Item Env:APP_KEY
+```
+
+Never copy a key from an application `.env` file or any shared environment. The harness never reads an `.env` file for this key and never prints it. The other modes do not need it: route provenance runs generate their own process-only key.
+
 ## Future occurrence index-transition tests
 
 The occurrence suite models the future schema in which
