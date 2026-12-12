@@ -8,6 +8,7 @@ use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
 use App\Services\MaintenanceAuthorityChangedException;
+use App\Services\MaintenanceCatalogService;
 use App\Services\MaintenanceClassificationService;
 use App\Services\MySqlDeadlockRetryService;
 use App\Services\PreventiveMaintenanceRecurrenceCalculator;
@@ -559,70 +560,13 @@ class MaintenanceController extends Controller
             $settings['maintenance'] ?? [];
         /*
         |--------------------------------------------------------------------------
-        | Default service types
-        |--------------------------------------------------------------------------
-        | Used only when serviceTypes is not yet configured
-        |--------------------------------------------------------------------------
-        */
-        $defaultServiceTypes = [
-            [
-                'id' => 'preventive_maintenance',
-                'name' => 'Preventive Maintenance',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'corrective_repair',
-                'name' => 'Corrective Repair',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'inspection',
-                'name' => 'Inspection',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'oil_change',
-                'name' => 'Oil Change',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'tire_service',
-                'name' => 'Tire Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'brake_service',
-                'name' => 'Brake Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'engine_service',
-                'name' => 'Engine Service',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-            [
-                'id' => 'other',
-                'name' => 'Other',
-                'defaultCost' => 0,
-                'active' => true,
-            ],
-        ];
-        /*
-        |--------------------------------------------------------------------------
         | Service Types
         |--------------------------------------------------------------------------
         */
         $serviceTypes =
             is_array($maintenanceSettings['serviceTypes'] ?? null)
                 ? $maintenanceSettings['serviceTypes']
-                : $defaultServiceTypes;
+                : MaintenanceCatalogService::BUILT_IN_SERVICE_TYPES;
         $activeServiceTypes = collect($serviceTypes)
             ->filter(function ($service) {
                 return is_array($service)

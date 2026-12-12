@@ -122,11 +122,16 @@
             <select
               id="maintenanceTechnician"
               required
+              aria-describedby="maintenanceCatalogNotice"
             >
               <option value="">
                 Select Technician / Workshop
               </option>
             </select>
+            <p class="form-hint" id="maintenanceCatalogNotice" role="status" hidden>
+              No technician or workshop is configured yet, so a work order cannot be created.
+              Ask the Fleet Manager to add one in Settings &rarr; Maintenance &rarr; Technicians / Workshops.
+            </p>
           </div>
 
           <div class="form-section-heading">

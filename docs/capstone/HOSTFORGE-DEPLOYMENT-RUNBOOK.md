@@ -51,6 +51,11 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
     - **npm:** `package-lock.json` is unchanged, and `npm audit` reports 0.
     - Do not run a blanket `composer update` or `npm audit fix --force`.
 15. **Local image verification is not production evidence.** Phase 8B.2 built the tracked Dockerfile and ran it offline on a local machine (R-36). Record the digest of the image that HostForge builds, not the local one.
+16. **Maintenance catalog permission (R-42).**
+    - The release adds one permission, `settings.maintenance_catalog.update`, held only by Fleet Manager. No role holds `settings.update`.
+    - Permissions are read from `config/fleet_rbac.php`. There is no permission table, seeder or data migration, so existing users, roles and settings are not touched.
+    - The only synchronization step is rebuilding the configuration cache on **every** serving container (Stage 2, step 3). A container that keeps an old `config:cache` keeps the old permission set and refuses the new endpoint with 403.
+    - Do not run `db:seed` or any other seeder in production for this change.
 
 ## Stage 2: Deployment (manual, owner-executed)
 
@@ -82,6 +87,7 @@ If auto-deploy turns out to be enabled for the branch HostForge tracks, merging 
 5. Confirm `qpdf --version` inside the running container. If an authorized user exports a protected PDF, confirm it asks for the password when opened. A "Protected PDF encryption failed" log entry means qpdf is missing or failing.
 6. Watch the application logs for errors during the first hours. A 500 response shows the user only an incident reference; search the log for that reference (`Unexpected request failure.`). The log never contains the exception message, SQL or bound values.
 7. Confirm the integrations are unchanged: LOG1/LOG2 status endpoints, Clinical 1 flags and Finance flags are exactly as before.
+8. **Maintenance catalog (R-42).** Before Maintenance can create work orders, a Fleet Manager must have at least one active technician or workshop. Signed in as Fleet Manager, open Settings, then Maintenance, and check the service types and technicians or workshops. Existing entries stay as they were: the release never adds, renames or removes one. On an installation with no technician or workshop, add the real ones the hospital uses. Never add a placeholder. Then confirm that the Maintenance add form lists them. Each change is recorded in the audit log under Settings.
 
 ## Rollback
 
