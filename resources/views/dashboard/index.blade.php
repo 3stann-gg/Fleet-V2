@@ -871,7 +871,7 @@
     @push('scripts')
     
     <script src="{{ asset('assets/js/core/pending-action.js') }}"></script>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
     <script src="{{ asset('assets/js/dashboard/dashboard.js') }}"></script>
     <script src="{{ asset('assets/js/dashboard/dashboard-analytics.js') }}"></script>
 
