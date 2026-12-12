@@ -165,6 +165,8 @@ class VehicleController extends Controller
                 | Include assigned drivers for Fuel Management
                 |--------------------------------------------------------------------------
                 */
+                // Lets fuel-recording roles without drivers.view pick a vehicle; carries no driver details.
+                'has_assigned_driver' => $vehicle->drivers->isNotEmpty(),
                 'drivers' => $showDriverDetails
                     ? $vehicle->drivers->map(function ($driver) {
                         return [

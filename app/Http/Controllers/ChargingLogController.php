@@ -126,7 +126,7 @@ class ChargingLogController extends Controller
                 }
 
                 $vehicle->update($vehicleUpdate);
-                $chargingLog->load(['vehicle', 'driver']);
+                $chargingLog->load(['vehicle', 'driver:id,first_name,last_name,driver_number']);
 
                 AuditLogService::log(
                     module: 'Fuel Management',
@@ -183,7 +183,7 @@ class ChargingLogController extends Controller
         $this->authorize('view', $chargingLog);
 
         return response()->json([
-            'chargingLog' => $chargingLog->load(['vehicle', 'driver']),
+            'chargingLog' => $chargingLog->load(['vehicle', 'driver:id,first_name,last_name,driver_number']),
         ]);
     }
 }

@@ -248,7 +248,11 @@ function validateFuelForm(form) {
         if (!fields.driver || !fields.driver.value.trim()) {
             fail(fields.driver, "Assigned driver is required.");
         }
-        if (!fields.driverId || !fields.driverId.value) {
+        // Roles without driver access see no driver ID; the server records the vehicle's assigned driver.
+        const recordedByServer =
+            !isEdit &&
+            fields.driverId?.dataset.assignedDriverRecordedByServer === "true";
+        if (!fields.driverId || (!fields.driverId.value && !recordedByServer)) {
             fail(
                 fields.driver,
                 "The selected vehicle must have an assigned driver.",
@@ -382,6 +386,7 @@ async function openAddFuelModal() {
 
     if (fuelDriverId) {
         fuelDriverId.value = "";
+        delete fuelDriverId.dataset.assignedDriverRecordedByServer;
     }
 
     if (fuelPlate) {

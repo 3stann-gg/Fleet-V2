@@ -294,8 +294,7 @@ async function loadFuelVehicles() {
                 ].includes(vehicle.powertrain_type) ||
                     (!vehicle.powertrain_type &&
                         vehicle.fuel_type !== "Electric")) &&
-                Array.isArray(vehicle.drivers) &&
-                vehicle.drivers.length > 0,
+                fuelVehicleHasAssignedDriver(vehicle),
         );
 
         vehicleSelect.innerHTML = '<option value="">Select Vehicle</option>';
@@ -321,6 +320,17 @@ async function loadFuelVehicles() {
     }
 }
 
+/*
+ * Roles without driver access receive no driver details, only whether the vehicle has an
+ * assigned driver; the server then records that driver on the fuel log.
+ */
+function fuelVehicleHasAssignedDriver(vehicle) {
+    return (
+        (Array.isArray(vehicle?.drivers) && vehicle.drivers.length > 0) ||
+        vehicle?.has_assigned_driver === true
+    );
+}
+
 function populateFuelVehicleDetails(vehicle) {
     const plateInput = document.getElementById("fuelPlate");
     const driverInput = document.getElementById("fuelDriver");
@@ -339,6 +349,7 @@ function populateFuelVehicleDetails(vehicle) {
         }
         if (driverIdInput) {
             driverIdInput.value = "";
+            delete driverIdInput.dataset.assignedDriverRecordedByServer;
         }
 
         if (fuelTypeSelect) {
@@ -367,10 +378,17 @@ function populateFuelVehicleDetails(vehicle) {
             .join(" ");
 
         driverIdInput.value = driver.id;
+        delete driverIdInput.dataset.assignedDriverRecordedByServer;
+    } else if (vehicle.has_assigned_driver === true) {
+        driverInput.value = "Assigned driver (recorded automatically)";
+
+        driverIdInput.value = "";
+        driverIdInput.dataset.assignedDriverRecordedByServer = "true";
     } else {
         driverInput.value = "No assigned driver";
 
         driverIdInput.value = "";
+        delete driverIdInput.dataset.assignedDriverRecordedByServer;
     }
 
     fuelTypeSelect.value = vehicle.fuel_type || "";
@@ -496,7 +514,10 @@ async function initFuelAdd() {
                 showToast?.("Please select a vehicle.", "error");
                 return;
             }
-            if (!driverId) {
+            const selectedVehicle = availableFuelVehicles.find(
+                (vehicle) => String(vehicle.id) === String(vehicleId),
+            );
+            if (!driverId && !fuelVehicleHasAssignedDriver(selectedVehicle)) {
                 showToast?.(
                     "The selected vehicle has no assigned driver.",
                     "error",

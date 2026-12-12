@@ -134,7 +134,7 @@ class FuelLogController extends Controller
 
         $query = FuelLog::with([
             'vehicle',
-            'driver',
+            'driver:id,first_name,last_name',
         ]);
         /*
         |--------------------------------------------------------------------------
@@ -221,9 +221,9 @@ class FuelLogController extends Controller
                         ? ['nullable', 'exists:vehicles,id']
                         : ['required', 'exists:vehicles,id'],
 
-                'driver_id' => $isDriver
-                        ? ['nullable', 'exists:drivers,id']
-                        : ['required', 'exists:drivers,id'],
+                // Other roles may leave it out: the server then records the vehicle's assigned
+                // driver, so roles without drivers.view never need driver details.
+                'driver_id' => ['nullable', 'exists:drivers,id'],
                 'fuel_amount' => [
                     'required',
                     'numeric',
@@ -405,6 +405,10 @@ class FuelLogController extends Controller
                     ->findOrFail(
                         $validated['vehicle_id']
                     );
+
+                if (! $user->hasRole('driver') && empty($validated['driver_id'])) {
+                    $validated['driver_id'] = $this->assignedFuelDriverId($vehicle);
+                }
                 /*
                 |--------------------------------------------------------------------------
                 | Validate Vehicle Fuel Type
@@ -544,7 +548,7 @@ class FuelLogController extends Controller
                 */
                 $fuelLog->load([
                     'vehicle',
-                    'driver',
+                    'driver:id,first_name,last_name',
                 ]);
 
                 AuditLogService::log(
@@ -621,6 +625,24 @@ class FuelLogController extends Controller
     }
 
     /**
+     * The vehicle's first assigned driver (by ID), recorded when the submitter sends no driver:
+     * roles without drivers.view see only that the vehicle has one, never who it is.
+     */
+    private function assignedFuelDriverId(Vehicle $vehicle): int
+    {
+        $driverId = Driver::query()
+            ->where('assigned_vehicle_id', $vehicle->id)
+            ->orderBy('id')
+            ->value('id');
+
+        if ($driverId === null) {
+            throw new \Exception('The selected vehicle has no assigned driver.');
+        }
+
+        return (int) $driverId;
+    }
+
+    /**
      * Display the specified fuel record.
      */
     public function show(FuelLog $fuelLog)
@@ -629,7 +651,7 @@ class FuelLogController extends Controller
 
         $fuelLog->load([
             'vehicle',
-            'driver',
+            'driver:id,first_name,last_name',
         ]);
         $fuelLog = $this->fuelEfficiencyService->enrich($fuelLog);
 
@@ -895,7 +917,7 @@ class FuelLogController extends Controller
 
                 $fuelLog->load([
                     'vehicle',
-                    'driver',
+                    'driver:id,first_name,last_name',
                 ]);
 
                 return [
