@@ -79,8 +79,7 @@ class SecureReportCsvExportService
     /** @param Collection<int, array<string, mixed>> $vehicles */
     private function filterVehicles(Collection $vehicles, array $filters): Collection
     {
-        return $vehicles->filter(fn (array $vehicle): bool =>
-            $this->matches($filters['vehicle_id'] ?? null, data_get($vehicle, 'id'))
+        return $vehicles->filter(fn (array $vehicle): bool => $this->matches($filters['vehicle_id'] ?? null, data_get($vehicle, 'id'))
             && $this->matches($filters['vehicle_type'] ?? null, data_get($vehicle, 'vehicle_type'))
             && $this->matches($filters['powertrain'] ?? null, data_get($vehicle, 'powertrain'))
             && $this->matches($filters['department'] ?? null, data_get($vehicle, 'department'))
@@ -170,7 +169,7 @@ class SecureReportCsvExportService
             'rows' => $records->map(fn (array $record): array => [
                 $record['reservation_number'] ?? $record['id'],
                 $record['schedule_date'] ?? '',
-                $record['requester_name'] ?? $record['patient_name'] ?? $record['requested_by'] ?? '',
+                data_get($record, 'requester.name') ?? $record['requester_name'] ?? '',
                 $record['department'] ?? data_get($record, 'route_plan.department', ''),
                 $this->vehicleName($record['vehicle'] ?? []),
                 $record['purpose'] ?? data_get($record, 'route_plan.purpose', ''),
@@ -215,8 +214,7 @@ class SecureReportCsvExportService
 
     private function drivers(Collection $drivers, Collection $dispatches, array $filters): array
     {
-        $drivers = $drivers->filter(fn (array $driver): bool =>
-            $this->matches($filters['vehicle_id'] ?? null, $driver['assigned_vehicle_id'] ?? null)
+        $drivers = $drivers->filter(fn (array $driver): bool => $this->matches($filters['vehicle_id'] ?? null, $driver['assigned_vehicle_id'] ?? null)
             && $this->matches($filters['department'] ?? null, data_get($driver, 'vehicle.department'))
         );
 

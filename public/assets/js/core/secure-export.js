@@ -31,6 +31,17 @@
     exportReportsExcel: { context: "reports", format: "csv" },
   };
 
+  // These pages hold patient or driver personal details, and the browser can only build
+  // unprotected files, so their exports are refused here and by the server.
+  const CONFIDENTIAL_EXPORT_MESSAGES = {
+    reservations:
+      "Reservation exports are unavailable because they contain patient names and contact numbers. No file was created. Use Reports & Analytics > Reservations for a password-protected report without patient details.",
+    dispatch:
+      "Dispatch exports are unavailable because they contain patient names and contact numbers. No file was created. Use Reports & Analytics > Trips for a password-protected report without patient details.",
+    drivers:
+      "Driver exports are unavailable because they contain employee IDs, licence numbers and contact details. No file was created. Use Reports & Analytics > Driver Performance for a password-protected report without these details.",
+  };
+
   const modal = document.getElementById("secureExportModal");
   const form = document.getElementById("secureExportForm");
   const formatInput = document.getElementById("secureExportFormat");
@@ -375,6 +386,12 @@
 
       event.preventDefault();
       event.stopImmediatePropagation();
+
+      const confidentialMessage = CONFIDENTIAL_EXPORT_MESSAGES[exportDefinition.context];
+      if (confidentialMessage) {
+        showMessage(confidentialMessage, "error");
+        return;
+      }
 
       if (requestInFlight) return;
 

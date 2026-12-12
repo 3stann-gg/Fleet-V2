@@ -31,6 +31,19 @@ class SecureReportExportController extends Controller
 
     private const PROTECTED_PDF_USE_DOWNLOAD = 'Password-protected report PDFs are created by the protected PDF download. No file was created.';
 
+    /**
+     * Module pages whose print, PDF and Excel files would carry confidential details (patient
+     * names, contact numbers, employee IDs, licence numbers). The browser builds those files
+     * without encryption, so they are not offered at all. Records stay viewable on screen.
+     *
+     * @var array<string, string>
+     */
+    public const CONFIDENTIAL_MODULE_EXPORTS = [
+        'reservations' => 'Reservation exports are unavailable because they contain patient names and contact numbers, and this page can only create unprotected files. No file was created. Reports & Analytics offers a password-protected Reservations report that does not include patient details.',
+        'dispatch' => 'Dispatch exports are unavailable because they contain patient names and contact numbers, and this page can only create unprotected files. No file was created. Reports & Analytics offers a password-protected Trips report that does not include patient details.',
+        'drivers' => 'Driver exports are unavailable because they contain employee IDs, licence numbers and contact details, and this page can only create unprotected files. No file was created. Reports & Analytics offers a password-protected Driver Performance report that does not include these details.',
+    ];
+
     public function __construct(
         public SecureReportCsvExportService $csvExporter,
         public SecureReportPdfRenderer $pdfRenderer,
@@ -49,6 +62,12 @@ class SecureReportExportController extends Controller
             $validated['report_type'] ?? null,
             $user
         );
+
+        if (array_key_exists($validated['context'], self::CONFIDENTIAL_MODULE_EXPORTS)) {
+            throw ValidationException::withMessages([
+                'format' => self::CONFIDENTIAL_MODULE_EXPORTS[$validated['context']],
+            ]);
+        }
 
         /*
         | The browser never encrypts files: jsPDF protection is RC4 40-bit and opens without

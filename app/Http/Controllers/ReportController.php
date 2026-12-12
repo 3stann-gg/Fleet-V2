@@ -16,14 +16,14 @@ class ReportController extends Controller
 {
     /**
      * Fields that no report view, browser export or server CSV uses. They are removed from every
-     * serialized record, including nested relations, so a report role never receives contact,
-     * licence, receipt or payment details its reports do not need.
+     * serialized record, including nested relations, so a report role never receives patient names,
+     * contact, licence, receipt or payment details its reports do not need.
      *
      * @var array<class-string<Model>, list<string>>
      */
     private const UNREPORTED_FIELDS = [
         Driver::class => ['license_number', 'contact_number', 'email', 'address', 'emergency_contact', 'notes', 'photo', 'user_id'],
-        Reservation::class => ['contact_number', 'notes'],
+        Reservation::class => ['patient_name', 'contact_number', 'notes'],
         FuelLog::class => ['receipt_number', 'payment_method', 'notes'],
     ];
 
@@ -117,6 +117,7 @@ class ReportController extends Controller
                     'vehicle',
                     'driver',
                     'routePlan',
+                    'requester:id,name',
                 ])
                 ->get();
 
@@ -164,6 +165,7 @@ class ReportController extends Controller
                     'vehicle',
                     'driver',
                     'routePlan',
+                    'requester:id,name',
                 ])
                 ->get();
 
@@ -272,6 +274,7 @@ class ReportController extends Controller
                     'vehicle',
                     'driver',
                     'routePlan',
+                    'requester:id,name',
                 ])
                 ->get()
                 ->filter(function ($reservation) use ($department) {

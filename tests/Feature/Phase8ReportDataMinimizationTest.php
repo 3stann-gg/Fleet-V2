@@ -55,6 +55,7 @@ function p8rSeed(): void
         'vehicle_id' => $vehicle->id, 'driver_id' => $driver->id, 'pickup_location' => 'Ward A', 'destination' => 'Ward B',
         'schedule_date' => '2026-12-10', 'schedule_time' => '09:00:00', 'priority' => 'normal', 'status' => 'Completed',
         'contact_number' => $secrets['reservation_contact'], 'notes' => $secrets['reservation_notes'], 'department' => 'Operations',
+        'requested_by' => User::factory()->create(['role' => 'department_head', 'name' => 'Requesting Head'])->id,
     ]);
     Dispatch::query()->forceCreate([
         'dispatch_number' => 'P8R-DSP-1', 'reservation_id' => $reservation->id, 'dispatch_date' => '2026-12-10',
@@ -82,7 +83,8 @@ it('never serializes driver, reservation or fuel personal and payment details in
     foreach (p8rSecrets() as $label => $secret) {
         expect(str_contains($content, $secret))->toBeFalse("{$label} leaked to {$role}");
     }
-    foreach (['license_number', 'contact_number', 'emergency_contact', 'receipt_number', 'payment_method', 'user_id'] as $field) {
+    expect(str_contains($content, 'Reportable Patient'))->toBeFalse("patient name leaked to {$role}");
+    foreach (['license_number', 'contact_number', 'emergency_contact', 'receipt_number', 'payment_method', 'user_id', 'patient_name'] as $field) {
         expect(str_contains($content, '"'.$field.'"'))->toBeFalse("{$field} key serialized for {$role}");
     }
 })->with(['fleet_manager', 'it_admin', 'dispatcher', 'maintenance']);
@@ -98,8 +100,10 @@ it('keeps the fields the report views, browser exports and server CSV use', func
     expect($data['drivers'][0])->toHaveKeys(['id', 'first_name', 'last_name', 'status', 'assigned_vehicle_id', 'vehicle'])
         ->and($data['vehicles'][0])->toHaveKeys(['id', 'plate_number', 'brand', 'model', 'vehicle_type', 'department', 'status', 'drivers'])
         ->and($data['vehicles'][0]['drivers'][0])->toHaveKeys(['first_name', 'last_name'])
-        ->and($data['reservations'][0])->toHaveKeys(['reservation_number', 'patient_name', 'pickup_location', 'destination', 'schedule_date', 'status', 'driver'])
-        ->and($data['reservations'][0]['patient_name'])->toBe('Reportable Patient')
+        ->and($data['reservations'][0])->toHaveKeys(['reservation_number', 'requester', 'pickup_location', 'destination', 'schedule_date', 'status', 'driver'])
+        // The Requester column shows who requested the trip; patient names never reach report roles.
+        ->and($data['reservations'][0])->not->toHaveKey('patient_name')
+        ->and($data['reservations'][0]['requester'])->toBe(['id' => $data['reservations'][0]['requested_by'], 'name' => 'Requesting Head'])
         ->and($data['dispatches'][0])->toHaveKeys(['dispatch_number', 'dispatch_date', 'trip_status', 'reservation'])
         ->and($data['maintenance'][0])->toHaveKeys(['maintenance_number', 'maintenance_type', 'maintenance_date', 'status', 'cost'])
         ->and($data['fuel'][0])->toHaveKeys(['fuel_number', 'fuel_amount', 'cost_per_liter', 'cost', 'odometer', 'date', 'fuel_type', 'fuel_station', 'driver'])

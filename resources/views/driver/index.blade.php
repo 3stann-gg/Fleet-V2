@@ -200,11 +200,18 @@
                       hidden
                       aria-label="Export driver list"
                     >
+                      <p class="export-menu-note" id="driverExportUnavailable" role="note">
+                        Exports are unavailable here because driver records contain employee IDs, licence numbers and contact details, and this page can only create unprotected files. For a password-protected file, use Reports &amp; Analytics &rarr; Driver Performance, which does not include these details.
+                      </p>
+
                       <button
                         type="button"
                         class="export-menu-item"
                         role="menuitem"
                         id="printDrivers"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="driverExportUnavailable"
                       >
                         <i class="ph ph-printer" aria-hidden="true"></i>
                         Print
@@ -215,6 +222,9 @@
                         class="export-menu-item"
                         role="menuitem"
                         id="exportDriverPDF"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="driverExportUnavailable"
                       >
                         <i class="ph ph-file-pdf" aria-hidden="true"></i>
                         Export PDF
@@ -225,6 +235,9 @@
                         class="export-menu-item"
                         role="menuitem"
                         id="exportDrivers"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="driverExportUnavailable"
                       >
                         <i class="ph ph-file-xls" aria-hidden="true"></i>
                         Export Excel
@@ -344,11 +357,6 @@
 
     <script src="{{ asset('assets/js/helpers/rbac.js') }}"></script>
 
-    <!-- Export dependencies -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
-
     <!-- Main JS -->
     @push('scripts')
 
@@ -363,8 +371,6 @@
     <script src="{{ asset('assets/js/driver/driver-filter.js') }}"></script>
     <script src="{{ asset('assets/js/driver/driver-pagination.js') }}"></script>
     <script src="{{ asset('assets/js/driver/driver-sort.js') }}"></script>
-    <script src="{{ asset('assets/js/driver/driver-export.js') }}"></script>
-    <script src="{{ asset('assets/js/driver/driver-print.js') }}"></script>
     <script src="{{ asset('assets/js/driver/driver-bulk.js') }}"></script>
     <script src="{{ asset('assets/js/driver/driver-stats.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>

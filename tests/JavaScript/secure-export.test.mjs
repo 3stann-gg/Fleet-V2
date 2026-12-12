@@ -169,7 +169,15 @@ function loadExportScripts(responses) {
 
     const pdfButton = button("exportReportsPDF", () => vm.runInContext("exportReportsToPdf()", context));
     const printButton = button("printReports", () => {});
-    const dispatchPdfButton = button("exportDispatchPDF", () => {});
+    const routePdfButton = button("exportRoutesPDF", () => {});
+    const generated = [];
+    const confidentialButtons = Object.fromEntries(
+        [
+            "printReservations", "exportReservationPDF", "exportReservations",
+            "printDispatches", "exportDispatchPDF", "exportDispatches",
+            "printDrivers", "exportDriverPDF", "exportDrivers",
+        ].map((id) => [id, button(id, () => generated.push(id))]),
+    );
     const csvButton = button("exportReportsExcel", () => {});
 
     async function settle() {
@@ -183,7 +191,7 @@ function loadExportScripts(responses) {
         await settle();
     }
 
-    return { window, elements, requests, toasts, downloads, pdfOptions, pdfButton, printButton, dispatchPdfButton, csvButton, submitModal, settle };
+    return { window, elements, requests, toasts, downloads, pdfOptions, pdfButton, printButton, routePdfButton, confidentialButtons, generated, csvButton, submitModal, settle };
 }
 
 const PROTECTED_PDF_RESPONSE = {
@@ -232,7 +240,7 @@ test("a protected Reports PDF is created by the server and never by the browser"
 test("a module page PDF cannot be protected and a tampered submit sends nothing", async () => {
     const page = loadExportScripts([]);
 
-    page.dispatchPdfButton.click();
+    page.routePdfButton.click();
     assert.equal(page.elements.secureExportProtectedFile.disabled, true);
     assert.match(page.elements.secureExportProtectionHint.textContent, /Reports & Analytics/);
 
@@ -245,6 +253,27 @@ test("a module page PDF cannot be protected and a tampered submit sends nothing"
     assert.match(page.elements.secureExportError.textContent, /Reports & Analytics/);
     assert.equal(page.elements.secureExportCurrentPassword.value, "");
     assert.equal(page.elements.secureExportFilePassword.value, "");
+});
+
+test("reservation, dispatch and driver exports are refused before any request or file", async () => {
+    const page = loadExportScripts([]);
+
+    for (const [id, confidentialButton] of Object.entries(page.confidentialButtons)) {
+        confidentialButton.click();
+        await page.settle();
+
+        assert.ok(!page.elements.secureExportModal.classList.contains("show"), `${id} opened the dialog`);
+    }
+
+    assert.equal(page.requests.length, 0);
+    assert.equal(page.downloads.length, 0);
+    assert.equal(page.pdfOptions.length, 0);
+    assert.deepEqual(page.generated, []);
+    assert.equal(page.toasts.length, 9);
+    for (const toast of page.toasts) {
+        assert.equal(toast.type, "error");
+        assert.match(toast.message, /unavailable because .* No file was created\. Use Reports & Analytics > (Reservations|Trips|Driver Performance) for a password-protected report/);
+    }
 });
 
 test("a failed or non-PDF protected response downloads nothing and falls back to nothing", async (t) => {

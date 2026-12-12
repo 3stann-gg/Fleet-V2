@@ -235,11 +235,18 @@
                       hidden
                       aria-label="Export reservation list"
                     >
+                      <p class="export-menu-note" id="reservationExportUnavailable" role="note">
+                        Exports are unavailable here because reservations contain patient names and contact numbers, and this page can only create unprotected files. For a password-protected file, use Reports &amp; Analytics &rarr; Reservations, which does not include patient details.
+                      </p>
+
                       <button
                         type="button"
                         class="export-menu-item"
                         role="menuitem"
                         id="printReservations"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="reservationExportUnavailable"
                       >
                         <i class="ph ph-printer" aria-hidden="true"></i>
                         Print
@@ -250,6 +257,9 @@
                         class="export-menu-item"
                         role="menuitem"
                         id="exportReservationPDF"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="reservationExportUnavailable"
                       >
                         <i class="ph ph-file-pdf" aria-hidden="true"></i>
                         Export PDF
@@ -260,6 +270,9 @@
                         class="export-menu-item"
                         role="menuitem"
                         id="exportReservations"
+                        disabled
+                        aria-disabled="true"
+                        aria-describedby="reservationExportUnavailable"
                       >
                         <i class="ph ph-file-xls" aria-hidden="true"></i>
                         Export Excel
@@ -398,11 +411,6 @@
 
   <script src="{{ asset('assets/js/helpers/rbac.js') }}"></script>
 
-    <!-- Export dependencies -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
-
     <!-- Main JS -->
     @push('scripts')
 
@@ -424,8 +432,6 @@
     <script src="{{ asset('assets/js/reservation/reservation-pagination.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-sort.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-bulk.js') }}"></script>
-    <script src="{{ asset('assets/js/reservation/reservation-export.js') }}"></script>
-    <script src="{{ asset('assets/js/reservation/reservation-print.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
 
     @endpush
