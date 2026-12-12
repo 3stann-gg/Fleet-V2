@@ -20,3 +20,8 @@ Schedule::command('fleet:maintenance-reminders')
     ->timezone((string) config('app.timezone'))
     ->withoutOverlapping()
     ->onOneServer();
+
+// Work folders are local to each server, so every server prunes its own; a lock file in the
+// work path keeps two runs on one server apart.
+Schedule::command('fleet:secure-pdf:prune-orphans')
+    ->hourlyAt(17);

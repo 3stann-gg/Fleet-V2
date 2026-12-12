@@ -16,6 +16,11 @@ use Throwable;
  * input as an "@-" argument file, never the command line, and the plaintext copy
  * lives only in a private per-request folder that is removed before returning.
  * Any failure throws; there is no unencrypted or weaker fallback.
+ *
+ * The folder's lock file stays locked while the export runs, so the orphan cleanup
+ * (ProtectedPdfWorkFolderCleaner) never removes a running export's files. A shutdown
+ * callback removes the folder when a fatal error, such as the PHP time limit, skips
+ * the finally block.
  */
 class ProtectedPdfEncryptionService
 {
@@ -30,6 +35,19 @@ class ProtectedPdfEncryptionService
         }
 
         $workDirectory = $this->createWorkDirectory();
+        $lock = $this->lockWorkDirectory($workDirectory);
+        $removed = false;
+        $remove = function () use (&$removed, $lock, $workDirectory): void {
+            if ($removed) {
+                return;
+            }
+
+            $removed = true;
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            File::deleteDirectory($workDirectory);
+        };
+        register_shutdown_function($remove);
 
         try {
             $source = $workDirectory.DIRECTORY_SEPARATOR.'source.pdf';
@@ -50,6 +68,7 @@ class ProtectedPdfEncryptionService
                 $source,
                 $protected,
             ]);
+            @chmod($protected, 0600);
 
             $this->assertProtected($protected, $userPassword);
 
@@ -61,7 +80,7 @@ class ProtectedPdfEncryptionService
 
             return $encrypted;
         } finally {
-            File::deleteDirectory($workDirectory);
+            $remove();
         }
     }
 
@@ -138,6 +157,29 @@ class ProtectedPdfEncryptionService
         }
 
         return $directory;
+    }
+
+    /**
+     * Holds an exclusive lock for the whole export. The operating system releases it if the
+     * worker dies, which is how the cleanup tells an abandoned folder from a running one.
+     *
+     * @return resource
+     */
+    private function lockWorkDirectory(string $directory)
+    {
+        $path = $directory.DIRECTORY_SEPARATOR.ProtectedPdfWorkFolderCleaner::LOCK_FILE;
+        // "e" (close-on-exec): qpdf must not inherit the lock, or an orphaned qpdf would keep
+        // the folder locked after its worker died and cleanup could never remove the source.
+        $lock = @fopen($path, 'xe');
+
+        if ($lock === false || ! flock($lock, LOCK_EX | LOCK_NB)) {
+            File::deleteDirectory($directory);
+            $this->fail('work_directory_lock');
+        }
+
+        @chmod($path, 0600);
+
+        return $lock;
     }
 
     /**
