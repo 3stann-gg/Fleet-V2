@@ -88,7 +88,7 @@ The proposed acknowledgement is HTTP 200 for the initial event and identical ret
 {"success":true,"data":{"event_type":"PATIENT_BOARDED","event_id":"f26a568d-691a-4945-876e-123456789002"},"request_id":"synthetic-provider-request"}
 ```
 
-Fleet enforces the boarding restriction immediately. Delivery requires `CLINICAL1_BOARDING_DELIVERY_APPROVED=true` alongside the existing delivery gates. If capture is enabled, a queued boarding event holds `COMPLETED` until acknowledged or reconciled with verified provider evidence. The existing status endpoint has no boarding schema. Agree and test the proposed endpoint before enabling any operational delivery.
+Fleet enforces the boarding restriction immediately. `CLINICAL1_LIFECYCLE_DELIVERY_APPROVED` and `CLINICAL1_BOARDING_DELIVERY_APPROVED` must be enabled together. If only one is true, Fleet sends no status event and blocks new Clinic 1 assignments, dispatches and trip starts, while active trips, safe stops and cancellation stay available. A captured boarding event holds `COMPLETED` until it is acknowledged, or until a failed delivery attempt is reconciled with verified provider evidence. An untried boarding event cannot be reconciled. The existing status endpoint has no boarding schema. Agree and test the proposed endpoint before enabling any operational delivery.
 
 ## 6. When is the reason required?
 
@@ -148,7 +148,7 @@ The three keys are required for every status Fleet queues. Substitute `ACCEPTED`
 
 Send to `https://patientaccess.djnrmhs.com/api/v1/integrations/vrds/webhooks/dispatch-status` with `X-Partner-Code: vrds`, `X-Integration-Key`, `X-Webhook-Timestamp` (Unix seconds), `X-Webhook-Signature`, `Content-Type: application/json`, and `Accept: application/json`. The signature is lowercase hexadecimal HMAC-SHA256 over the timestamp, a literal `.`, and the exact stored JSON bytes, using the signing secret. Send no `Authorization` header. Fleet requires HTTPS and rejects redirects. Verify the signature before parsing and deduplicate by event UUID. Preserve the payload and event UUID on retry and sign again with a fresh timestamp.
 
-Fleet retries connection errors, 408, 429, and 5xx at 30, 120, 600, and 1800 seconds, up to five attempts. Permanent failures and exhausted attempts hold later events for the receipt. Use `php artisan clinical1:deliver-status --inspect --no-interaction` to inspect failed events. Reconcile only with evidence of the exact provider acknowledgement using `--reconcile-acknowledged=<event-uuid> --confirmed-status=<status-or-BOARDING> --evidence-ref=<opaque-change-reference>`. Pending or cancelled receipts remain protected. There is no scheduled delivery in this release.
+Fleet retries connection errors, 408, 429, and 5xx at 30, 120, 600, and 1800 seconds, up to five attempts. Permanent failures and exhausted attempts hold later events for the receipt. Use `php artisan clinical1:deliver-status --inspect --no-interaction` to inspect failed events and `php artisan clinical1:deliver-status --diagnose --no-interaction` to list flag conflicts and the reason each undelivered event is held. The command exits non-zero when the approvals conflict. Reconcile only with evidence of the exact provider acknowledgement using `--reconcile-acknowledged=<event-uuid> --confirmed-status=<status-or-BOARDING> --evidence-ref=<opaque-change-reference>`. Pending or cancelled receipts remain protected. There is no scheduled delivery in this release.
 
 ## Copy-paste handoff for the Clinic 1 developer
 

@@ -81,9 +81,12 @@ Enable outbox capture before the first approved operational transition. Enable r
 Verify that the existing `CLINICAL1_API_BASE_URL` is `https://patientaccess.djnrmhs.com` in production. Keep the existing key and signing secret outside Git and shell arguments. With active capture and separately authorized webhook delivery, use the bounded command below through the approved runner. Each invocation processes up to 20 attempts. The first four retry delays are 30, 120, 600, and 1,800 seconds. The fifth unsuccessful attempt needs operator review. A later event for the same receipt waits for acknowledgement of its predecessor.
 
 ```sh
+php artisan clinical1:deliver-status --diagnose --no-interaction
 php artisan clinical1:deliver-status --no-interaction
 php artisan clinical1:deliver-status --inspect --no-interaction
 ```
+
+Run the diagnosis first. It prints only on/off switches and credential presence, never values. It exits non-zero and delivery stays blocked unless lifecycle and boarding delivery approvals are enabled together. Enabling the approval switches does not prove the provider supports the boarding receiver; that requires joint test evidence.
 
 Use the inspection command while delivery is paused. For unresolved failure, have the provider verify the event UUID and status against their records. Record the confirmation and operator identity in the approved change record. If Clinic 1 confirms it acknowledged that exact event, an authorized Fleet operator can record it locally while capture is enabled. This command sends no webhook.
 

@@ -146,7 +146,7 @@ it('serializes duplicate manual creation and provider cancellation against reser
     }
 })->with(['create', 'cancel']);
 
-it('serializes Clinic 1 milestones, approval, assignment, and retries against cancellation on MySQL', function (string $operation): void {
+it('serializes Clinic 1 milestones, approval, assignment, and retries against cancellation on MySQL', function (string $operation, bool $mismatchedApprovals = false): void {
     $completedPickup = in_array($operation, ['destination-departure', 'safe-delivery', 'generic-completion'], true);
     $atDestination = in_array($operation, ['safe-delivery', 'generic-completion'], true);
     $active = in_array($operation, ['pickup-arrival', 'boarding', 'destination-departure', 'safe-delivery', 'generic-completion', 'retry', 'claim'], true);
@@ -227,8 +227,9 @@ it('serializes Clinic 1 milestones, approval, assignment, and retries against ca
             'configuration' => [
                 'clinical1.enabled' => true, 'clinical1.cancellation_enabled' => true, 'clinical1.transport_milestones_enabled' => true,
                 'clinical1.reservation_creation_enabled' => true,
-                'clinical1.status_outbox_enabled' => true, 'clinical1.status_webhook_enabled' => $operation === 'claim',
-                'clinical1.lifecycle_delivery_approved' => $operation === 'claim',
+                'clinical1.status_outbox_enabled' => true, 'clinical1.status_webhook_enabled' => $operation === 'claim' || $mismatchedApprovals,
+                'clinical1.lifecycle_delivery_approved' => $operation === 'claim' || $mismatchedApprovals,
+                'clinical1.boarding_delivery_approved' => $operation === 'claim',
                 'clinical1.api_base_url' => 'https://clinic.example.invalid', 'clinical1.webhook_api_key' => 'synthetic-test-key',
                 'clinical1.webhook_signing_secret' => 'synthetic-test-secret',
                 'clinical1.external_locations' => [
@@ -286,4 +287,11 @@ it('serializes Clinic 1 milestones, approval, assignment, and retries against ca
         expect($results->pluck('code')->last())->toBe('WEBHOOK_DELIVERY_UNCERTAIN')
             ->and(DB::table('clinical1_status_outbox')->where('receipt_id', $receipt->id)->value('delivered_at'))->not->toBeNull();
     }
-})->with(['assign', 'approve', 'pickup-departure', 'pickup-arrival', 'boarding', 'destination-departure', 'safe-delivery', 'generic-completion', 'retry', 'claim']);
+    if ($mismatchedApprovals) {
+        expect(DB::table('clinical1_status_outbox')->where('receipt_id', $receipt->id)->whereNotNull('delivered_at')->exists())->toBeFalse();
+    }
+})->with(['assign', 'approve', 'pickup-departure', 'pickup-arrival', 'boarding', 'destination-departure', 'safe-delivery', 'generic-completion', 'retry', 'claim',
+    'pickup-arrival with mismatched approvals' => ['pickup-arrival', true], 'boarding with mismatched approvals' => ['boarding', true],
+    'destination-departure with mismatched approvals' => ['destination-departure', true], 'safe-delivery with mismatched approvals' => ['safe-delivery', true],
+    'retry with mismatched approvals' => ['retry', true],
+]);

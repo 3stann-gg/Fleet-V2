@@ -135,10 +135,54 @@ final class StatusOutbox
         ];
     }
 
+    /**
+     * Outbound delivery fails closed unless lifecycle and boarding delivery are approved together,
+     * so the provider is never told a transport progressed past ARRIVED without the boarding event.
+     */
     public function deliveryEnabled(): bool
     {
         return config('clinical1.enabled') === true && config('clinical1.status_outbox_enabled') === true
-            && config('clinical1.status_webhook_enabled') === true && config('clinical1.lifecycle_delivery_approved') === true;
+            && config('clinical1.status_webhook_enabled') === true && config('clinical1.lifecycle_delivery_approved') === true
+            && ActivationConfiguration::isCompatible();
+    }
+
+    /**
+     * Read-only diagnostics for events that are neither delivered nor dead-lettered, with the reason each one waits.
+     *
+     * @return list<array{event_id: string, receipt_id: int, status: string, attempts: int, reason: string}>
+     */
+    public function heldEvents(int $limit = 50): array
+    {
+        $events = $this->events()->whereNull('delivered_at')->whereNull('failed_at')->orderBy('id')->limit($limit)
+            ->get(['id', 'event_id', 'receipt_id', 'status', 'attempts', 'available_at', 'leased_until']);
+        $receipts = DispatchReceipt::query()->whereKey($events->pluck('receipt_id')->unique()->all())
+            ->get(['id', 'cancelled_at', 'cancellation_requested_at'])->keyBy('id');
+        $deliveryEnabled = $this->deliveryEnabled();
+        $now = now();
+
+        return $events->map(function (stdClass $event) use ($receipts, $deliveryEnabled, $now): array {
+            $receipt = $receipts->get($event->receipt_id);
+            $predecessor = $this->events()->where('receipt_id', $event->receipt_id)->where('id', '<', $event->id)
+                ->whereNull('delivered_at')->orderBy('id')->first(['status', 'failed_at']);
+
+            $reason = match (true) {
+                $receipt === null || $receipt->cancelled_at !== null || $receipt->awaitingSafeStop() => 'cancellation_disposition',
+                $predecessor !== null => ($predecessor->failed_at !== null ? 'predecessor_failed:' : 'predecessor_pending:').$predecessor->status,
+                $event->status === self::BOARDING && config('clinical1.boarding_delivery_approved') !== true => 'boarding_delivery_disabled',
+                ! $deliveryEnabled => ActivationConfiguration::isCompatible() ? 'delivery_disabled' : 'incompatible_configuration',
+                $event->leased_until !== null && $now->lessThan($event->leased_until) => 'in_flight',
+                $now->lessThan($event->available_at) => 'retry_scheduled',
+                default => 'ready',
+            };
+
+            return [
+                'event_id' => $event->event_id,
+                'receipt_id' => (int) $event->receipt_id,
+                'status' => $event->status,
+                'attempts' => (int) $event->attempts,
+                'reason' => $reason,
+            ];
+        })->values()->all();
     }
 
     public function deliverNext(StatusWebhookClient $client): bool
@@ -214,7 +258,8 @@ final class StatusOutbox
                 return false;
             }
 
-            $updated = $this->events()->where('event_id', $eventId)->where('status', $status)
+            // Only an attempted, dead-lettered delivery can be reconciled; an untried event stays held.
+            $updated = $this->events()->where('event_id', $eventId)->where('status', $status)->where('attempts', '>', 0)
                 ->whereNotNull('failed_at')->whereNull('delivered_at')->whereNull('claim_token')
                 ->where('failure_code', '!=', 'superseded_by_cancellation')->update([
                     'delivered_at' => now(),

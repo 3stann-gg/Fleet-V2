@@ -22,7 +22,8 @@ beforeEach(function (): void {
         'reviewed_by' => User::factory()->create()->id,
     ]);
     config(['clinical1.enabled' => true, 'clinical1.status_outbox_enabled' => true,
-        'clinical1.status_webhook_enabled' => true, 'clinical1.lifecycle_delivery_approved' => true, 'clinical1.api_base_url' => 'https://clinic.example.invalid',
+        'clinical1.status_webhook_enabled' => true, 'clinical1.lifecycle_delivery_approved' => true,
+        'clinical1.boarding_delivery_approved' => true, 'clinical1.api_base_url' => 'https://clinic.example.invalid',
         'clinical1.webhook_api_key' => 'synthetic-key', 'clinical1.webhook_signing_secret' => 'synthetic-signing-secret']);
     Http::preventStrayRequests();
     $this->outbox = app(StatusOutbox::class);
@@ -115,11 +116,13 @@ it('captures a single signed boarding event and holds completion until the board
         ->pushStatus(503)
         ->push(['success' => true, 'data' => ['event_type' => 'PATIENT_BOARDED', 'event_id' => $events[3]->event_id], 'request_id' => 'synthetic-4'])
         ->push(['success' => true, 'data' => ['status' => 'COMPLETED'], 'request_id' => 'synthetic-5']);
+    config(['clinical1.boarding_delivery_approved' => false]);
+    expect($this->outbox->deliverNext($this->client))->toBeFalse();
+    Http::assertNothingSent();
+    config(['clinical1.boarding_delivery_approved' => true]);
     for ($index = 0; $index < 3; $index++) {
         expect($this->outbox->deliverNext($this->client))->toBeTrue();
     }
-    expect($this->outbox->deliverNext($this->client))->toBeFalse();
-    config(['clinical1.boarding_delivery_approved' => true]);
     expect($this->outbox->deliverNext($this->client))->toBeTrue()
         ->and($this->outbox->deliverNext($this->client))->toBeFalse();
     $this->travel(31)->seconds();

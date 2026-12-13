@@ -83,6 +83,9 @@ final class ReservationMapping
         if (config('clinical1.reservation_creation_enabled') !== true) {
             $blockers['privacy_approval'] = 'Reference-based reservation creation requires operational and privacy approval.';
         }
+        if (! ActivationConfiguration::isCompatible()) {
+            $blockers['activation_configuration'] = 'Clinic 1 operations are blocked until lifecycle and boarding delivery approvals match.';
+        }
         if (config('clinical1.reservation_creation_enabled') === true && $receipt->priority === 'EMERGENCY') {
             $blockers['emergency'] = 'Use the approved manual clinical escalation procedure for emergency requests.';
         }
@@ -149,6 +152,9 @@ final class ReservationMapping
         if ($receipt !== null
             && (config('clinical1.enabled') !== true || config('clinical1.reservation_creation_enabled') !== true)) {
             throw new RuntimeException('Clinic 1 reservation operations are disabled.');
+        }
+        if ($receipt !== null && ! ActivationConfiguration::isCompatible()) {
+            throw new RuntimeException('Clinic 1 reservation operations are blocked until lifecycle and boarding delivery approvals match.');
         }
     }
 
