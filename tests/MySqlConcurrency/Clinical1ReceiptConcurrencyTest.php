@@ -229,6 +229,7 @@ it('serializes Clinic 1 milestones, approval, assignment, and retries against ca
                 'clinical1.reservation_creation_enabled' => true,
                 'clinical1.status_outbox_enabled' => true, 'clinical1.status_webhook_enabled' => $operation === 'claim',
                 'clinical1.lifecycle_delivery_approved' => $operation === 'claim',
+                'clinical1.boarding_delivery_approved' => $operation === 'claim',
                 'clinical1.api_base_url' => 'https://clinic.example.invalid', 'clinical1.webhook_api_key' => 'synthetic-test-key',
                 'clinical1.webhook_signing_secret' => 'synthetic-test-secret',
                 'clinical1.external_locations' => [
