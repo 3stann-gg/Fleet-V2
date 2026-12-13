@@ -166,7 +166,7 @@ document.addEventListener("DOMContentLoaded", () => {
         recordForm.reset();
         document.getElementById("trafficViolationId").value = "";
         document.getElementById("trafficViolationFormTitle").textContent = "Add Traffic Violation";
-        document.getElementById("violation_date").value = new Date().toISOString().slice(0, 10);
+        document.getElementById("violation_date").value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
         clearError("trafficViolationFormError");
         matchContainer?.replaceChildren();
         toggleNcapFields();
