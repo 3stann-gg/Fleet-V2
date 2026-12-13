@@ -135,7 +135,6 @@ function applyEditReservationEmergencyBehavior(settings) {
         }
         if (form) {
             delete form.dataset.emergencyActive;
-    form.dataset.clinical1ReferenceBased = getRowData(row, "clinical1ReferenceBased");
         }
         applyReservationEditRbac();
     }
@@ -445,6 +444,7 @@ async function initEditReservationModal() {
     const form = document.getElementById("editReservationForm");
     if (!form) return;
     delete form.dataset.emergencyActive;
+    form.dataset.clinical1ReferenceBased = getRowData(row, "clinical1ReferenceBased");
 
     const setValue = (id, value) => {
       const field = form.querySelector("#" + id);

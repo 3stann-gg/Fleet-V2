@@ -423,7 +423,7 @@
     <script src="{{ asset('assets/js/reservation/reservation-capabilities.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-add.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-view.js') }}?v={{ hash_file('sha256', public_path('assets/js/reservation/reservation-view.js')) }}"></script>
-    <script src="{{ asset('assets/js/reservation/reservation-edit.js') }}"></script>
+    <script src="{{ asset('assets/js/reservation/reservation-edit.js') }}?v={{ hash_file('sha256', public_path('assets/js/reservation/reservation-edit.js')) }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-approval.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-delete.js') }}"></script>
     <script src="{{ asset('assets/js/reservation/reservation-filter.js') }}"></script>
