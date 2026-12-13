@@ -11,6 +11,8 @@ use App\Models\Driver;
 use App\Models\TrafficViolation;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
+use App\Services\NcapNoticeService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -22,6 +24,8 @@ use Illuminate\View\View;
 class TrafficViolationController extends Controller
 {
     use AuthorizesRequests;
+
+    public function __construct(private NcapNoticeService $ncap) {}
 
     public function index(Request $request): View
     {
@@ -38,6 +42,14 @@ class TrafficViolationController extends Controller
             'for_settlement' => (clone $overviewQuery)->where('status', 'for_settlement')->count(),
             'unpaid' => (clone $overviewQuery)->whereIn('payment_status', ['unpaid', 'partially_paid'])->count(),
             'closed_settled' => (clone $overviewQuery)->whereIn('status', ['closed', 'settled'])->count(),
+            'ncap_contest_due' => (clone $overviewQuery)
+                ->where('apprehension_method', TrafficViolation::METHOD_NCAP)
+                ->whereNull('contest_filed_date')
+                ->whereIn('status', NcapNoticeService::OPEN_FOR_CONTEST_STATUSES)
+                ->whereNotNull('contest_deadline')
+                ->whereDate('contest_deadline', '>=', today()->toDateString())
+                ->whereDate('contest_deadline', '<=', today()->addDays((int) config('fleet_ncap.reminder_days'))->toDateString())
+                ->count(),
         ];
 
         $canMutateOperationalDetails = $request->user()->hasPermission('traffic_violations.create')
@@ -67,6 +79,12 @@ class TrafficViolationController extends Controller
             'responsibilityLabels' => TrafficViolation::RESPONSIBILITY_LABELS,
             'statusLabels' => TrafficViolation::STATUS_LABELS,
             'paymentStatusLabels' => TrafficViolation::PAYMENT_STATUS_LABELS,
+            'apprehensionMethodLabels' => TrafficViolation::APPREHENSION_METHOD_LABELS,
+            'ncapDeadlines' => $trafficViolations->getCollection()
+                ->filter(fn (TrafficViolation $violation): bool => $violation->isNcap())
+                ->mapWithKeys(fn (TrafficViolation $violation): array => [$violation->id => $this->ncap->deadlineState($violation)]),
+            'ncapReminderDays' => (int) config('fleet_ncap.reminder_days'),
+            'ncapDefaultContestDays' => (int) config('fleet_ncap.default_contest_days'),
         ]);
     }
 
@@ -84,7 +102,7 @@ class TrafficViolationController extends Controller
             ]);
         }
 
-        $payload = ['traffic_violation' => $trafficViolation];
+        $payload = ['traffic_violation' => $trafficViolation, 'ncap' => $this->ncap->present($trafficViolation)];
         if ($trafficViolation->archived_at === null && $request->user()->can('review', $trafficViolation)) {
             $payload['review_statuses'] = array_values(array_filter(
                 array_keys(TrafficViolation::STATUS_LABELS),
@@ -97,7 +115,7 @@ class TrafficViolationController extends Controller
 
     public function store(StoreTrafficViolationRequest $request): JsonResponse
     {
-        $validated = $request->validated();
+        $validated = $this->ncap->prepare($request->validated());
 
         $trafficViolation = DB::transaction(function () use ($request, $validated): TrafficViolation {
             $trafficViolation = TrafficViolation::create([
@@ -111,9 +129,11 @@ class TrafficViolationController extends Controller
             AuditLogService::log(
                 module: 'Traffic Violation Management',
                 action: 'Violation Created',
-                description: "Traffic violation #{$trafficViolation->id} was recorded.",
+                description: $trafficViolation->isNcap()
+                    ? "NCAP notice {$trafficViolation->notice_number} was recorded as traffic violation #{$trafficViolation->id}."
+                    : "Traffic violation #{$trafficViolation->id} was recorded.",
                 record: $trafficViolation,
-                newValues: $this->auditValues($trafficViolation)
+                newValues: [...$this->auditValues($trafficViolation), ...($this->ncap->auditSummary($trafficViolation) ?? [])]
             );
 
             return $trafficViolation;
@@ -135,6 +155,14 @@ class TrafficViolationController extends Controller
                 ->findOrFail($trafficViolation->id);
 
             abort_if($trafficViolation->archived_at !== null, 422, 'Archived traffic violations cannot be edited.');
+            $validated = $this->ncap->prepare($validated, $trafficViolation);
+
+            if ($trafficViolation->contest_filed_date !== null && $validated['apprehension_method'] !== TrafficViolation::METHOD_NCAP) {
+                throw ValidationException::withMessages([
+                    'apprehension_method' => 'A contest was already filed for this NCAP notice, so it cannot be changed to an on-site citation.',
+                ]);
+            }
+
             $oldValues = $this->auditValues($trafficViolation);
             $trafficViolation->update($validated);
 
@@ -144,7 +172,7 @@ class TrafficViolationController extends Controller
                 description: "Traffic violation #{$trafficViolation->id} was edited.",
                 record: $trafficViolation,
                 oldValues: $oldValues,
-                newValues: $this->auditValues($trafficViolation)
+                newValues: [...$this->auditValues($trafficViolation), ...($this->ncap->auditSummary($trafficViolation) ?? [])]
             );
 
             if ($oldValues['fine_amount'] !== $trafficViolation->fine_amount) {
@@ -175,6 +203,7 @@ class TrafficViolationController extends Controller
                 ]);
             }
 
+            $validated = $this->validatedContest($trafficViolation, $validated);
             $oldValues = $this->auditValues($trafficViolation);
             $trafficViolation->fill($validated);
             $trafficViolation->reviewed_by = $request->user()->id;
@@ -278,6 +307,72 @@ class TrafficViolationController extends Controller
         return response()->json(['message' => 'Traffic violation restored successfully.']);
     }
 
+    /**
+     * Trips that had the vehicle on the road at the capture time, for identifying the driver
+     * named in an NCAP notice. Available to users who record or edit violations.
+     */
+    public function driverMatch(Request $request): JsonResponse
+    {
+        abort_unless(
+            $request->user()->hasPermission('traffic_violations.create') || $request->user()->hasPermission('traffic_violations.update'),
+            403
+        );
+
+        $validated = $request->validate([
+            'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
+            'violation_date' => ['required', 'date'],
+            'violation_time' => ['nullable', 'date_format:H:i'],
+        ]);
+
+        return response()->json($this->ncap->driverMatches(
+            (int) $validated['vehicle_id'],
+            $validated['violation_date'],
+            $validated['violation_time'] ?? null,
+        ));
+    }
+
+    /**
+     * An NCAP notice can be marked Contested only with the date the contest was filed, on or
+     * before the contest deadline. On-site citations never keep a contest filing date.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function validatedContest(TrafficViolation $trafficViolation, array $validated): array
+    {
+        if (! $trafficViolation->isNcap()) {
+            unset($validated['contest_filed_date']);
+
+            return $validated;
+        }
+
+        $filed = $validated['contest_filed_date'] ?? null;
+
+        if ($validated['status'] === 'contested' && $trafficViolation->status !== 'contested') {
+            if (blank($filed)) {
+                throw ValidationException::withMessages(['contest_filed_date' => 'Enter the date the contest was filed with the issuing agency.']);
+            }
+
+            $filedDate = CarbonImmutable::parse($filed)->startOfDay();
+
+            if ($trafficViolation->notice_received_date !== null && $filedDate->lt($trafficViolation->notice_received_date->copy()->startOfDay())) {
+                throw ValidationException::withMessages(['contest_filed_date' => 'The contest cannot be filed before the notice was received ('.$trafficViolation->notice_received_date->toDateString().').']);
+            }
+
+            if ($trafficViolation->contest_deadline !== null && $filedDate->gt($trafficViolation->contest_deadline->copy()->startOfDay())) {
+                throw ValidationException::withMessages(['contest_filed_date' => 'The contest period on this notice ended on '.$trafficViolation->contest_deadline->toDateString().'. Record the outcome instead (for settlement, dismissed or closed).']);
+            }
+
+            $validated['contest_filed_date'] = $filedDate->toDateString();
+
+            return $validated;
+        }
+
+        unset($validated['contest_filed_date']);
+
+        return $validated;
+    }
+
     private function validateArchiveReason(Request $request): string
     {
         abort_if(array_diff(array_keys($request->all()), ['reason', '_method', '_token']) !== [], 403);
@@ -311,6 +406,7 @@ class TrafficViolationController extends Controller
             $search = trim((string) $request->input('search'));
             $query->where(function (Builder $builder) use ($search): void {
                 $builder->where('citation_number', 'like', "%{$search}%")
+                    ->orWhere('notice_number', 'like', "%{$search}%")
                     ->orWhere('location', 'like', "%{$search}%")
                     ->orWhere('issuing_agency', 'like', "%{$search}%")
                     ->orWhereHas('driver', fn (Builder $driver) => $driver
@@ -324,7 +420,7 @@ class TrafficViolationController extends Controller
                 $query->where($field, $request->integer($field));
             }
         }
-        foreach (['violation_type', 'responsibility', 'status', 'payment_status', 'issuing_agency'] as $field) {
+        foreach (['violation_type', 'responsibility', 'status', 'payment_status', 'issuing_agency', 'apprehension_method'] as $field) {
             if ($request->filled($field) && $request->input($field) !== 'all') {
                 $query->where($field, $request->input($field));
             }
@@ -355,6 +451,7 @@ class TrafficViolationController extends Controller
     {
         return $trafficViolation->only([
             'citation_number', 'violation_date', 'violation_time', 'location', 'issuing_agency', 'violation_type',
+            'apprehension_method', ...TrafficViolation::NCAP_FIELDS,
             'description', 'notes', 'driver_id', 'vehicle_id', 'dispatch_id', 'trip_log_id', 'reservation_id',
             'responsibility', 'responsibility_notes', 'status', 'fine_amount', 'due_date', 'payment_status',
             'payment_date', 'payment_reference', 'settlement_notes', 'reported_by', 'reviewed_by', 'reviewed_at',

@@ -15,6 +15,7 @@ class FleetNotificationCheckService
         private MaintenanceScheduleResolver $maintenanceScheduleResolver,
         private MaintenancePlanNotificationService $maintenancePlanNotifications,
         private VehicleComplianceNotificationService $vehicleComplianceNotifications,
+        private NcapContestNotificationService $ncapContestNotifications,
     ) {}
 
     /*
@@ -105,6 +106,16 @@ class FleetNotificationCheckService
         }
 
         $this->checkVehicleCompliance($user);
+        $this->checkNcapContestDeadlines($user);
+    }
+
+    /**
+     * NCAP contest-deadline reminders for one explicit recipient. Shared by the page check and
+     * the scheduled reminder command; only users who review traffic violations receive them.
+     */
+    public function checkNcapContestDeadlines(User $user): void
+    {
+        $this->ncapContestNotifications->notify($user);
     }
 
     /**

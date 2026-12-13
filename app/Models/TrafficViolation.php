@@ -36,23 +36,45 @@ class TrafficViolation extends Model
 
     public const RESOLVED_STATUSES = ['settled', 'dismissed', 'closed'];
 
+    public const METHOD_ON_SITE = 'on_site';
+
+    public const METHOD_NCAP = 'ncap';
+
+    public const APPREHENSION_METHOD_LABELS = [
+        self::METHOD_ON_SITE => 'On-site Citation',
+        self::METHOD_NCAP => 'NCAP Notice (No Contact Apprehension)',
+    ];
+
+    /** Notice fields that only an NCAP record may hold. */
+    public const NCAP_FIELDS = [
+        'notice_number', 'notice_date', 'notice_received_date', 'notice_plate_number',
+        'contest_deadline', 'contest_filed_date',
+    ];
+
     protected $fillable = [
         'citation_number', 'violation_date', 'violation_time', 'location', 'issuing_agency', 'violation_type',
+        'apprehension_method', 'notice_number', 'notice_date', 'notice_received_date', 'notice_plate_number',
+        'contest_deadline', 'contest_filed_date',
         'description', 'notes', 'driver_id', 'vehicle_id', 'dispatch_id', 'trip_log_id', 'reservation_id',
         'responsibility', 'responsibility_notes', 'status', 'fine_amount', 'due_date', 'payment_status',
         'payment_date', 'payment_reference', 'settlement_notes', 'reported_by', 'reviewed_by', 'reviewed_at',
         'resolved_at', 'archived_at', 'archived_by',
     ];
 
-    protected $attributes = ['responsibility' => 'under_review', 'status' => 'reported', 'payment_status' => 'not_applicable'];
+    protected $attributes = [
+        'responsibility' => 'under_review', 'status' => 'reported', 'payment_status' => 'not_applicable',
+        'apprehension_method' => self::METHOD_ON_SITE,
+    ];
 
-    protected $appends = ['violation_type_label', 'responsibility_label', 'status_label', 'payment_status_label'];
+    protected $appends = ['violation_type_label', 'responsibility_label', 'status_label', 'payment_status_label', 'apprehension_method_label'];
 
     protected function casts(): array
     {
         return [
             'violation_date' => 'date:Y-m-d', 'fine_amount' => 'decimal:2',
             'due_date' => 'date:Y-m-d', 'payment_date' => 'date:Y-m-d', 'reviewed_at' => 'datetime',
+            'notice_date' => 'date:Y-m-d', 'notice_received_date' => 'date:Y-m-d',
+            'contest_deadline' => 'date:Y-m-d', 'contest_filed_date' => 'date:Y-m-d',
             'resolved_at' => 'datetime', 'archived_at' => 'datetime',
         ];
     }
@@ -110,6 +132,16 @@ class TrafficViolation extends Model
     public function getStatusLabelAttribute(): string
     {
         return $this->resolveLabel('status', self::STATUS_LABELS, 'Not Specified');
+    }
+
+    public function getApprehensionMethodLabelAttribute(): string
+    {
+        return $this->resolveLabel('apprehension_method', self::APPREHENSION_METHOD_LABELS, self::APPREHENSION_METHOD_LABELS[self::METHOD_ON_SITE]);
+    }
+
+    public function isNcap(): bool
+    {
+        return $this->apprehension_method === self::METHOD_NCAP;
     }
 
     public function getPaymentStatusLabelAttribute(): string
