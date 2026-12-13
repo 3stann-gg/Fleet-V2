@@ -497,7 +497,7 @@ it('reports worker startup causes while redacting concurrency credentials', func
 it('builds a notification-specific enforced audit failure constraint', function () {
     $constraintName = AuditFailureConstraint::PREFIX.'abcdef123456';
     $addStatement = AuditFailureConstraint::addStatement($constraintName, 42);
-    $dropStatement = AuditFailureConstraint::dropStatement($constraintName);
+    $dropStatement = AuditFailureConstraint::dropStatement($constraintName, 'mysql');
 
     expect($addStatement)->toContain('ALTER TABLE `audit_logs` ADD CONSTRAINT')
         ->and($addStatement)->toContain("`action` = 'Notification Resolved'")
@@ -1455,5 +1455,156 @@ it('keeps normal SQLite configuration isolated and business concurrency executio
         ->and($businessSpecifications)->toContain('new AuditFailureConstraint')
         ->and($auditFailureConstraint)->toContain("->where('CONSTRAINT_SCHEMA', HarnessSafetyPolicy::DATABASE)")
         ->and($auditFailureConstraint)->toContain("->where('TABLE_NAME', 'audit_logs')")
-        ->and($auditFailureConstraint)->toContain('DROP CHECK');
+        ->and($auditFailureConstraint)->toContain('DROP CHECK')
+        ->and($auditFailureConstraint)->toContain('DROP CONSTRAINT');
 });
+
+/*
+|--------------------------------------------------------------------------
+| MariaDB mode (risk R-55)
+|--------------------------------------------------------------------------
+*/
+
+it('accepts only the mysql or mariadb engine', function (string $engine, bool $accepted) {
+    $check = fn () => HarnessSafetyPolicy::assertConfiguration(safeHarnessConfiguration(['engine' => $engine]));
+
+    $accepted ? $check() : expect($check)->toThrow(RuntimeException::class, 'MYSQL_CONCURRENCY_ENGINE');
+
+    expect(true)->toBeTrue();
+})->with([
+    'mysql' => ['mysql', true],
+    'mariadb' => ['mariadb', true],
+    'upper case' => ['MariaDB', false],
+    'postgres' => ['pgsql', false],
+    'empty' => ['', false],
+]);
+
+it('keeps the Laravel mysql driver for both engines, as production does', function (string $engine) {
+    expect(fn () => HarnessSafetyPolicy::assertConfiguration(safeHarnessConfiguration(['engine' => $engine, 'driver' => 'mariadb'])))
+        ->toThrow(RuntimeException::class, 'driver');
+})->with(['mysql', 'mariadb']);
+
+it('accepts only the configured server engine and version', function (string $engine, string $version, string $storage, mixed $snapshot, ?string $error) {
+    $check = fn () => HarnessSafetyPolicy::assertServerIdentity($engine, $version, $storage, $snapshot);
+
+    $error === null ? $check() : expect($check)->toThrow(RuntimeException::class, $error);
+
+    expect(true)->toBeTrue();
+})->with([
+    'mysql 8.4' => ['mysql', '8.4.13', 'InnoDB', null, null],
+    'mariadb 11.8 with snapshot isolation' => ['mariadb', '11.8.8-MariaDB-ubu2404', 'InnoDB', '1', null],
+    'mariadb answering a mysql run' => ['mysql', '11.8.8-MariaDB-ubu2404', 'InnoDB', '1', 'MySQL 8'],
+    'mariadb reporting a mysql-like version' => ['mysql', '8.0.0-MariaDB', 'InnoDB', null, 'MySQL 8'],
+    'mysql answering a mariadb run' => ['mariadb', '8.4.13', 'InnoDB', null, 'MariaDB 11.8'],
+    'other mariadb series' => ['mariadb', '10.11.9-MariaDB', 'InnoDB', '1', 'MariaDB 11.8'],
+    'mariadb without snapshot isolation' => ['mariadb', '11.8.8-MariaDB', 'InnoDB', '0', 'innodb_snapshot_isolation'],
+    'mariadb with unknown snapshot isolation' => ['mariadb', '11.8.8-MariaDB', 'InnoDB', null, 'innodb_snapshot_isolation'],
+    'non InnoDB default' => ['mariadb', '11.8.8-MariaDB', 'Aria', '1', 'InnoDB'],
+]);
+
+it('accepts the MariaDB grant listing for the disposable account', function () {
+    HarnessSafetyPolicy::assertPrivileges([
+        'GRANT USAGE ON *.* TO `fleet_concurrency`@`%` IDENTIFIED BY PASSWORD \'*0123456789ABCDEF0123456789ABCDEF01234567\'',
+        'GRANT ALL PRIVILEGES ON `fleet\_concurrency\_test`.* TO `fleet_concurrency`@`%`',
+        'GRANT SELECT ON `fleet_concurrency_guard_test`.`_concurrency_test_guard` TO `fleet_concurrency`@`%`',
+    ], '', '', false, 'mariadb');
+
+    expect(true)->toBeTrue();
+});
+
+it('refuses MariaDB roles, default roles and active roles', function (array $grants, ?string $role) {
+    expect(fn () => HarnessSafetyPolicy::assertPrivileges($grants, (string) $role, '', false, 'mariadb'))
+        ->toThrow(RuntimeException::class);
+})->with([
+    'granted role' => [['GRANT USAGE ON *.* TO `fleet_concurrency`@`%`', 'GRANT `fleet_admin` TO `fleet_concurrency`@`%`'], null],
+    'default role' => [['GRANT USAGE ON *.* TO `fleet_concurrency`@`%`', 'SET DEFAULT ROLE `fleet_admin` FOR `fleet_concurrency`@`%`'], null],
+    'active role' => [['GRANT USAGE ON *.* TO `fleet_concurrency`@`%`'], 'fleet_admin'],
+    'mysql NONE marker on mariadb' => [['GRANT USAGE ON *.* TO `fleet_concurrency`@`%`'], 'NONE'],
+]);
+
+it('still requires the MySQL NONE role marker on MySQL runs', function () {
+    expect(fn () => HarnessSafetyPolicy::assertPrivileges(['GRANT USAGE ON *.* TO `fleet_concurrency`@`%`'], '', '', false, 'mysql'))
+        ->toThrow(RuntimeException::class, 'active role');
+});
+
+it('uses the engine-specific NOWAIT lock error as row-lock evidence', function () {
+    expect(HarnessSafetyPolicy::nowaitLockErrorCode('mysql'))->toBe(3572)
+        ->and(HarnessSafetyPolicy::nowaitLockErrorCode('mariadb'))->toBe(1205)
+        ->and(fn () => HarnessSafetyPolicy::nowaitLockErrorCode('sqlite'))->toThrow(RuntimeException::class);
+});
+
+it('passes the engine to every child process environment', function () {
+    $original = getenv('MYSQL_CONCURRENCY_ENGINE');
+    putenv('MYSQL_CONCURRENCY_ENGINE=mariadb');
+
+    try {
+        expect(HarnessEnvironment::values()['engine'])->toBe('mariadb')
+            ->and(HarnessEnvironment::processEnvironment()['MYSQL_CONCURRENCY_ENGINE'])->toBe('mariadb');
+    } finally {
+        $original === false ? putenv('MYSQL_CONCURRENCY_ENGINE') : putenv("MYSQL_CONCURRENCY_ENGINE={$original}");
+    }
+});
+
+it('pins the disposable MariaDB service to the production series with tmpfs data and the guard initializer', function () {
+    $root = dirname(__DIR__, 2);
+    $compose = file_get_contents($root.'/docker-compose.mariadb-concurrency.yml');
+    $initializer = file_get_contents($root.'/tests/MySqlConcurrency/docker/init-mariadb.sh');
+
+    expect($compose)
+        ->toContain('image: mariadb:11.8.8')
+        ->toContain('"127.0.0.1:33087:3306"')
+        ->toContain("tmpfs:\n      - /var/lib/mysql")
+        ->toContain('--innodb-snapshot-isolation=ON')
+        ->toContain('./tests/MySqlConcurrency/docker/init-mariadb.sh:/docker-entrypoint-initdb.d/01-concurrency-guard.sh:ro')
+        ->and($initializer)
+        ->toContain('@@server_uid')
+        ->toContain("GRANT SELECT ON fleet_concurrency_guard_test._concurrency_test_guard TO 'fleet_concurrency'@'%';")
+        ->not->toContain('-p"');
+});
+
+it('accepts the MariaDB service command only in MariaDB mode', function () {
+    $container = [
+        'HostConfig' => ['Tmpfs' => ['/var/lib/mysql' => ''], 'Binds' => ['C:/fleet/tests/MySqlConcurrency/docker/init-mariadb.sh:/docker-entrypoint-initdb.d/01-concurrency-guard.sh:ro']],
+        'Mounts' => [['Type' => 'bind', 'Destination' => '/docker-entrypoint-initdb.d/01-concurrency-guard.sh', 'RW' => false]],
+        'Config' => ['Cmd' => ['--default-storage-engine=InnoDB', '--innodb-snapshot-isolation=ON'], 'Entrypoint' => ['docker-entrypoint.sh']],
+    ];
+
+    HarnessSafetyPolicy::assertDisposableMySqlStorage($container, 'mariadb');
+
+    expect(fn () => HarnessSafetyPolicy::assertDisposableMySqlStorage($container))->toThrow(RuntimeException::class, 'command');
+});
+
+it('drops the audit failure CHECK constraint with the engine-specific clause', function () {
+    $constraintName = AuditFailureConstraint::PREFIX.'0123456789ab';
+
+    expect(AuditFailureConstraint::dropStatement($constraintName, 'mysql'))->toBe("ALTER TABLE `audit_logs` DROP CHECK `{$constraintName}`")
+        ->and(AuditFailureConstraint::dropStatement($constraintName, 'mariadb'))->toBe("ALTER TABLE `audit_logs` DROP CONSTRAINT `{$constraintName}`")
+        ->and(fn () => AuditFailureConstraint::dropStatement($constraintName, 'sqlite'))->toThrow(RuntimeException::class);
+});
+
+it('accepts a MariaDB snapshot-conflict retry only when every attempt keeps the lock order', function (string $order, string $engine, bool $accepted) {
+    expect(HarnessSafetyPolicy::locksInOrder($order, 'vehicles', 'maintenances', $engine))->toBe($accepted);
+})->with([
+    'mysql direct order' => ['vehicles>maintenances', 'mysql', true],
+    'mysql does not accept a retry shape' => ['vehicles>vehicles>maintenances', 'mysql', false],
+    'mariadb direct order' => ['vehicles>maintenances', 'mariadb', true],
+    'mariadb retry after the vehicle lock' => ['vehicles>vehicles>maintenances', 'mariadb', true],
+    'mariadb retry after both locks' => ['vehicles>maintenances>vehicles>maintenances', 'mariadb', true],
+    'mariadb reversed order' => ['maintenances>vehicles', 'mariadb', false],
+    'mariadb maintenance lock never taken' => ['vehicles>vehicles', 'mariadb', false],
+    'mariadb lookalike table' => ['vehicles>maintenances_backup', 'mariadb', false],
+    'mariadb empty' => ['', 'mariadb', false],
+]);
+
+it('accepts repeated MariaDB authority attempts only for the same vehicle within the retry bound', function (array $actual, array $expected, string $engine, bool $accepted) {
+    expect(HarnessSafetyPolicy::matchesAuthorityHistory($actual, $expected, $engine))->toBe($accepted);
+})->with([
+    'mysql exact' => [[6], [6], 'mysql', true],
+    'mysql repeat refused' => [[6, 6], [6], 'mysql', false],
+    'mariadb exact' => [[6], [6], 'mariadb', true],
+    'mariadb snapshot retry' => [[6, 6], [6], 'mariadb', true],
+    'mariadb retry before reassignment' => [[6, 6, 7], [6, 7], 'mariadb', true],
+    'mariadb other vehicle' => [[6, 7], [6], 'mariadb', false],
+    'mariadb beyond the retry bound' => [[6, 6, 6, 6], [6], 'mariadb', false],
+    'mariadb no attempt' => [[], [6], 'mariadb', false],
+]);

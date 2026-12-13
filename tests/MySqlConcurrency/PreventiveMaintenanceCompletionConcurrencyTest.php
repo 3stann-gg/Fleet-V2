@@ -11,6 +11,7 @@ use Carbon\CarbonImmutable;
 use Tests\MySqlConcurrency\Support\ConcurrentProcessRunner;
 use Tests\MySqlConcurrency\Support\DatabaseBarrier;
 use Tests\MySqlConcurrency\Support\HarnessEnvironment;
+use Tests\MySqlConcurrency\Support\HarnessSafetyPolicy;
 
 $r2cCompletionSettingIds = [];
 
@@ -210,7 +211,7 @@ it('preserves final state when recurring completion requests overlap at the pre-
         ->and(collect($results)->pluck('route_action')->unique()->all())
         ->toBe([MaintenanceController::class.'@transition'])
         ->and(collect($results)->pluck('lock_order')->every(
-            fn (string $order): bool => str_starts_with($order, 'vehicles>maintenances')
+            fn (string $order): bool => HarnessSafetyPolicy::locksInOrder($order, 'vehicles', 'maintenances', HarnessSafetyPolicy::configuredEngine())
         ))->toBeTrue()
         ->and($maintenance->status)->toBe('Completed')
         ->and($maintenance->completion_date?->toDateString())->toBe('2026-11-07')
@@ -271,7 +272,7 @@ it('preserves completed recurrence as final-state safety coverage for a generic 
         )
         ->and($outcomes)->toHaveCount(2)
         ->and(collect($results)->pluck('lock_order')->every(
-            fn (string $order): bool => str_starts_with($order, 'vehicles>maintenances')
+            fn (string $order): bool => HarnessSafetyPolicy::locksInOrder($order, 'vehicles', 'maintenances', HarnessSafetyPolicy::configuredEngine())
         ))->toBeTrue()
         ->and($maintenance->status)->toBe('Completed')
         ->and($maintenance->completion_date?->toDateString())->toBe('2026-11-07')
@@ -324,7 +325,7 @@ it('rolls back simultaneous conflicting recurrence completions through the real 
         ->toBe(['recurrence_conflict_rejected', 'recurrence_conflict_rejected'])
         ->and(collect($results)->pluck('http_status')->unique()->all())->toBe([422])
         ->and(collect($results)->pluck('lock_order')->every(
-            fn (string $order): bool => str_starts_with($order, 'vehicles>maintenances')
+            fn (string $order): bool => HarnessSafetyPolicy::locksInOrder($order, 'vehicles', 'maintenances', HarnessSafetyPolicy::configuredEngine())
         ))->toBeTrue()
         ->and($maintenance->status)->toBe('In Progress')
         ->and($maintenance->completion_date)->toBeNull()

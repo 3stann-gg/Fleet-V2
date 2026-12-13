@@ -1,0 +1,40 @@
+name: fleet-mariadb-concurrency
+
+# Disposable MariaDB 11.8 for the guarded concurrency suite (risk R-55). Same endpoint, account,
+# sentinel and tmpfs rules as the MySQL 8 service; run only one of the two at a time.
+services:
+  mariadb-concurrency:
+    image: mariadb:11.8.8
+    container_name: fleet-mariadb-concurrency
+    restart: "no"
+    ports:
+      - "127.0.0.1:33087:3306"
+    environment:
+      MARIADB_DATABASE: ${MYSQL_CONCURRENCY_DATABASE:?Set MYSQL_CONCURRENCY_DATABASE in .env.mysql-concurrency}
+      MARIADB_USER: ${MYSQL_CONCURRENCY_USERNAME:?Set MYSQL_CONCURRENCY_USERNAME in .env.mysql-concurrency}
+      MARIADB_PASSWORD: ${MYSQL_CONCURRENCY_PASSWORD:?Set MYSQL_CONCURRENCY_PASSWORD in .env.mysql-concurrency}
+      MARIADB_ROOT_PASSWORD: ${MYSQL_CONCURRENCY_ROOT_PASSWORD:?Set MYSQL_CONCURRENCY_ROOT_PASSWORD in .env.mysql-concurrency}
+      MYSQL_CONCURRENCY_INSTANCE_ID: ${MYSQL_CONCURRENCY_INSTANCE_ID:?Set MYSQL_CONCURRENCY_INSTANCE_ID in .env.mysql-concurrency}
+    command:
+      - --default-storage-engine=InnoDB
+      - --innodb-snapshot-isolation=ON
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./tests/MySqlConcurrency/docker/init-mariadb.sh:/docker-entrypoint-initdb.d/01-concurrency-guard.sh:ro
+    healthcheck:
+      test:
+        - CMD
+        - healthcheck.sh
+        - --connect
+        - --innodb_initialized
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    networks:
+      - mariadb-concurrency
+
+networks:
+  mariadb-concurrency:
+    name: fleet-mariadb-concurrency

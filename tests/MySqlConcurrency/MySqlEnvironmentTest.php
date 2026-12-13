@@ -4,11 +4,12 @@ use Illuminate\Support\Facades\DB;
 use Tests\MySqlConcurrency\Support\DatabaseBarrier;
 use Tests\MySqlConcurrency\Support\IsolatedMySqlEnvironment;
 
-it('connects only to the guarded MySQL 8 InnoDB test schema', function () {
+it('connects only to the guarded InnoDB test schema on the configured engine', function () {
     $identity = IsolatedMySqlEnvironment::assertSafe();
 
     expect($identity['database'])->toBe('fleet_concurrency_test')
-        ->and($identity['version'])->toStartWith('8.')
+        ->and($identity['engine'])->toBe(config('mysql-concurrency.engine'))
+        ->and($identity['version'])->toStartWith($identity['engine'] === 'mariadb' ? '11.8.' : '8.')
         ->and($identity['storage_engine'])->toBe('InnoDB')
         ->and($identity['isolation_level'])->not->toBeEmpty();
 });

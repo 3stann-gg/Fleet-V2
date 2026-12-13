@@ -323,7 +323,7 @@ final class RouteProvenanceConcurrencyWorker
             'rolled_back_ids' => $rolledBackIds, 'diagnostic' => $diagnostic];
     }
 
-    /** A real MySQL NOWAIT failure proves an incompatible row lock is held; it does not inspect InnoDB wait metadata. */
+    /** A real NOWAIT failure (MySQL 3572, MariaDB 1205) proves an incompatible row lock is held; it does not inspect InnoDB wait metadata. */
     private function probe(array $payload): array
     {
         $this->wait($payload, 'locked', 'holder');
@@ -331,11 +331,12 @@ final class RouteProvenanceConcurrencyWorker
         $identity = IsolatedMySqlEnvironment::assertSafe(IsolatedMySqlEnvironment::PRIMARY_CONNECTION);
         $connection = DB::connection(IsolatedMySqlEnvironment::PRIMARY_CONNECTION);
         $blocked = false;
+        $nowaitError = HarnessSafetyPolicy::nowaitLockErrorCode($identity['engine']);
         $connection->beginTransaction();
         try {
             $connection->select('SELECT id FROM route_plans WHERE id = ? FOR UPDATE NOWAIT', [$payload['route_id']]);
         } catch (QueryException $exception) {
-            if ((int) ($exception->errorInfo[1] ?? 0) !== 3572) {
+            if ((int) ($exception->errorInfo[1] ?? 0) !== $nowaitError) {
                 throw $exception;
             }
             $blocked = true;
@@ -347,7 +348,7 @@ final class RouteProvenanceConcurrencyWorker
         }
         $this->signal($payload, 'probed', 'probe');
 
-        return ['outcome' => 'row_lock_confirmed', 'mysql_error' => 3572, 'probe_connection_id' => $identity['connection_id']];
+        return ['outcome' => 'row_lock_confirmed', 'mysql_error' => $nowaitError, 'probe_connection_id' => $identity['connection_id']];
     }
 
     private function signal(array $payload, string $phase, string $participant): void

@@ -54,11 +54,15 @@ final class AuditFailureConstraint
         return "ALTER TABLE `audit_logs` ADD CONSTRAINT `{$constraintName}` CHECK (NOT (`action` = 'Notification Resolved' AND `auditable_id` = {$notificationId}))";
     }
 
-    public static function dropStatement(string $constraintName): string
+    /** MySQL drops a CHECK constraint with DROP CHECK; MariaDB has no such clause and uses DROP CONSTRAINT. */
+    public static function dropStatement(string $constraintName, ?string $engine = null): string
     {
         self::assertConstraintName($constraintName);
+        $clause = HarnessSafetyPolicy::assertEngine($engine ?? HarnessSafetyPolicy::configuredEngine()) === HarnessSafetyPolicy::ENGINE_MARIADB
+            ? 'DROP CONSTRAINT'
+            : 'DROP CHECK';
 
-        return "ALTER TABLE `audit_logs` DROP CHECK `{$constraintName}`";
+        return "ALTER TABLE `audit_logs` {$clause} `{$constraintName}`";
     }
 
     private function existingConstraintNames(): Collection

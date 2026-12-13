@@ -111,7 +111,8 @@ function rpcRun(User $user, array $operations, bool $ordered = false): array
         ->and(array_unique(array_column($decoded, 'pid')))->toHaveCount(count($decoded))
         ->and(array_column($decoded, 'connection_id'))->not->toContain($parentId);
     if ($ordered) {
-        expect($decoded['probe']['outcome'])->toBe('row_lock_confirmed')->and($decoded['probe']['mysql_error'])->toBe(3572)
+        expect($decoded['probe']['outcome'])->toBe('row_lock_confirmed')
+            ->and($decoded['probe']['mysql_error'])->toBe(HarnessSafetyPolicy::nowaitLockErrorCode((string) config('mysql-concurrency.engine')))
             ->and($decoded['holder']['lock_acquired'])->toBeTrue()->and($decoded['contender']['lock_acquired'])->toBeTrue();
     }
 

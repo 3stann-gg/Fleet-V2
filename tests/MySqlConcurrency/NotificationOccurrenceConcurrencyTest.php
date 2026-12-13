@@ -480,7 +480,11 @@ it('serializes occurrence authority behind a committed Vehicle presentation upda
 
     expect($results['updater']['outcome'])->toBe('vehicle_update_committed')
         ->and($results['creator']['outcome'])->toBe('created_after_source_revalidation')
-        ->and($results['creator']['authority_attempt_history'])->toBe([$vehicle->id])
+        ->and(HarnessSafetyPolicy::matchesAuthorityHistory(
+            $results['creator']['authority_attempt_history'],
+            [$vehicle->id],
+            HarnessSafetyPolicy::configuredEngine()
+        ))->toBeTrue()
         ->and($results['creator']['presentation_classification'])->toBe('committed_source_presentation')
         ->and(collect($results)->pluck('connection_id')->unique())->toHaveCount(2)
         ->and($vehicle->fresh()->brand)->toBe('After Commit')

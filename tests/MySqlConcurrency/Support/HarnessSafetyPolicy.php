@@ -35,6 +35,30 @@ final class HarnessSafetyPolicy
 
     public const ROUTE_DUPLICATE_GROUP = 'mysql-route-provenance-duplicate-uuid';
 
+    public const ENGINE_MYSQL = 'mysql';
+
+    /** Production engine (risk R-55): MariaDB 11.8 with innodb_snapshot_isolation ON, Laravel driver mysql. */
+    public const ENGINE_MARIADB = 'mariadb';
+
+    /** @var list<string> */
+    public const ENGINES = [self::ENGINE_MYSQL, self::ENGINE_MARIADB];
+
+    public const MARIADB_SERIES = '11.8';
+
+    /** MySQL ER_LOCK_NOWAIT; MariaDB reports a NOWAIT conflict as ER_LOCK_WAIT_TIMEOUT. */
+    private const NOWAIT_LOCK_ERROR = [self::ENGINE_MYSQL => 3572, self::ENGINE_MARIADB => 1205];
+
+    /**
+     * Approved server commands. The disposable MySQL service runs without a binary log: with binlog on, MySQL refuses
+     * CREATE TRIGGER (error 1419) from the non-SUPER test account, which the LOG 1 identity migration needs.
+     *
+     * @var array<string, list<string>>
+     */
+    private const SERVER_COMMANDS = [
+        self::ENGINE_MYSQL => ['--default-storage-engine=InnoDB', '--disable-log-bin'],
+        self::ENGINE_MARIADB => ['--default-storage-engine=InnoDB', '--innodb-snapshot-isolation=ON'],
+    ];
+
     /** @var list<string> */
     public const RUNNER_MODES = [
         '--prepare-only',
@@ -94,6 +118,121 @@ final class HarnessSafetyPolicy
         if (! self::isUuidV4((string) ($configuration['instance_id'] ?? ''))) {
             throw new RuntimeException('MYSQL_CONCURRENCY_INSTANCE_ID must be a unique UUIDv4.');
         }
+
+        self::assertEngine((string) ($configuration['engine'] ?? self::ENGINE_MYSQL));
+    }
+
+    public static function assertEngine(string $engine): string
+    {
+        if (! in_array($engine, self::ENGINES, true)) {
+            throw new RuntimeException('MYSQL_CONCURRENCY_ENGINE must be exactly mysql or mariadb.');
+        }
+
+        return $engine;
+    }
+
+    /**
+     * The live server must be the engine the run was configured for: MySQL 8, or MariaDB 11.8 with
+     * snapshot isolation ON like production. Both must default to InnoDB. A MySQL run never
+     * accepts MariaDB and the reverse, so results are always attributed to the right engine.
+     */
+    public static function assertServerIdentity(string $engine, string $version, string $storageEngine, mixed $snapshotIsolation = null): void
+    {
+        self::assertEngine($engine);
+
+        if (strcasecmp($storageEngine, 'InnoDB') !== 0) {
+            throw new RuntimeException('The concurrency suite requires InnoDB as the default storage engine.');
+        }
+
+        $isMariaDb = stripos($version, 'mariadb') !== false;
+
+        if ($engine === self::ENGINE_MYSQL) {
+            if ($isMariaDb || ! str_starts_with($version, '8.')) {
+                throw new RuntimeException('The concurrency suite requires MySQL 8 with InnoDB.');
+            }
+
+            return;
+        }
+
+        if (! $isMariaDb || ! str_starts_with($version, self::MARIADB_SERIES.'.')) {
+            throw new RuntimeException('The MariaDB concurrency mode requires MariaDB '.self::MARIADB_SERIES.' with InnoDB.');
+        }
+
+        if ((string) $snapshotIsolation !== '1') {
+            throw new RuntimeException('The MariaDB concurrency mode requires innodb_snapshot_isolation=ON, as in production.');
+        }
+    }
+
+    /**
+     * MySQL reports no active role as NONE and has role-activation variables; MariaDB reports NULL
+     * and has neither variable (default roles appear in SHOW GRANTS and are refused there).
+     */
+    public static function assertNoActiveRole(string $engine, ?string $currentRole): void
+    {
+        $role = strtoupper(trim((string) $currentRole));
+        $inactive = self::assertEngine($engine) === self::ENGINE_MARIADB ? $role === '' : $role === 'NONE';
+
+        if (! $inactive) {
+            throw new RuntimeException('The concurrency test account must not have an active role.');
+        }
+    }
+
+    /** The engine of this run: Laravel config when the application is booted, otherwise the inherited environment. */
+    public static function configuredEngine(): string
+    {
+        $engine = function_exists('app') && app()->bound('config')
+            ? config('mysql-concurrency.engine', self::ENGINE_MYSQL)
+            : (getenv('MYSQL_CONCURRENCY_ENGINE') ?: self::ENGINE_MYSQL);
+
+        return self::assertEngine((string) $engine);
+    }
+
+    /**
+     * Whether a worker's recorded row-lock order starts with $first then $second. On MariaDB, snapshot isolation can
+     * abort an attempt with error 1020 at the first lock, and the application's bounded retry then reruns the whole
+     * transaction, so the order may repeat $first (optionally after $second) before the attempt that succeeds. Every
+     * attempt must still take $first before $second; MySQL runs keep the exact original expectation.
+     */
+    public static function locksInOrder(string $order, string $first, string $second, string $engine): bool
+    {
+        if (self::assertEngine($engine) === self::ENGINE_MYSQL) {
+            return str_starts_with($order, "{$first}>{$second}");
+        }
+
+        $first = preg_quote($first, '/');
+        $second = preg_quote($second, '/');
+
+        return preg_match("/^({$first}>({$second}>)?)*{$first}>{$second}(>|$)/", $order) === 1;
+    }
+
+    /**
+     * Whether a recorded authority-attempt history matches the expected one. MySQL runs must match exactly. On
+     * MariaDB, a snapshot conflict (error 1020) reruns the authority transaction, which records the same vehicle again,
+     * so consecutive repeats are accepted within the application's three-attempt retry bound.
+     *
+     * @param  list<int>  $actual
+     * @param  list<int>  $expected
+     */
+    public static function matchesAuthorityHistory(array $actual, array $expected, string $engine): bool
+    {
+        if (self::assertEngine($engine) === self::ENGINE_MYSQL || $actual === $expected) {
+            return $actual === $expected;
+        }
+
+        $collapsed = [];
+
+        foreach ($actual as $vehicleId) {
+            if ($collapsed === [] || end($collapsed) !== $vehicleId) {
+                $collapsed[] = $vehicleId;
+            }
+        }
+
+        return $collapsed === $expected && count($actual) <= 3 * count($expected);
+    }
+
+    public static function nowaitLockErrorCode(string $engine): int
+    {
+        return self::NOWAIT_LOCK_ERROR[self::assertEngine($engine)];
     }
 
     /** @param array<string, mixed> $sentinel */
@@ -116,15 +255,14 @@ final class HarnessSafetyPolicy
         array $grants,
         string $currentRole,
         string $mandatoryRoles,
-        bool $activateAllRolesOnLogin
+        bool $activateAllRolesOnLogin,
+        string $engine = self::ENGINE_MYSQL
     ): void {
         if ($grants === []) {
             throw new RuntimeException('MySQL grants could not be verified.');
         }
 
-        if (strtoupper(trim($currentRole)) !== 'NONE') {
-            throw new RuntimeException('The concurrency test account must not have an active role.');
-        }
+        self::assertNoActiveRole($engine, $currentRole);
 
         if (trim($mandatoryRoles) !== '' || $activateAllRolesOnLogin) {
             throw new RuntimeException('MySQL role activation is not permitted for the concurrency test account.');
@@ -629,7 +767,7 @@ final class HarnessSafetyPolicy
     }
 
     /** Docker's --tmpfs configuration is recorded in HostConfig.Tmpfs, not necessarily Mounts. */
-    public static function assertDisposableMySqlStorage(array $container): void
+    public static function assertDisposableMySqlStorage(array $container, string $engine = self::ENGINE_MYSQL): void
     {
         $host = $container['HostConfig'] ?? null;
         $tmpfs = is_array($host) ? ($host['Tmpfs'] ?? null) : null;
@@ -677,7 +815,7 @@ final class HarnessSafetyPolicy
                 throw new RuntimeException('An unapproved Docker host bind is configured.');
             }
         }
-        if (($container['Config']['Cmd'] ?? null) !== ['--default-storage-engine=InnoDB']
+        if (($container['Config']['Cmd'] ?? null) !== self::SERVER_COMMANDS[self::assertEngine($engine)]
             || ($container['Config']['Entrypoint'] ?? null) !== ['docker-entrypoint.sh']) {
             throw new RuntimeException('MySQL command or entrypoint could override the approved data directory.');
         }

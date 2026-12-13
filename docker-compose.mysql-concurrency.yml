@@ -15,6 +15,7 @@ services:
       MYSQL_CONCURRENCY_INSTANCE_ID: ${MYSQL_CONCURRENCY_INSTANCE_ID:?Set MYSQL_CONCURRENCY_INSTANCE_ID in .env.mysql-concurrency}
     command:
       - --default-storage-engine=InnoDB
+      - --disable-log-bin
     tmpfs:
       - /var/lib/mysql
     volumes:
