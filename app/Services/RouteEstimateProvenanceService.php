@@ -378,7 +378,8 @@ final class RouteEstimateProvenanceService
     /**
      * Internal foundation only; no HTTP controller invokes this method. Owns the top-level transaction
      * so locks are acquired RoutePlan -> Reservation -> provenance -> stops. Only clean top-level
-     * MySQL deadlock victims may replay the entire transaction, at most three attempts.
+     * MySQL/MariaDB deadlock victims (40001/1213) and MariaDB snapshot conflicts (HY000/1020, raised under
+     * innodb_snapshot_isolation) may replay the entire transaction, at most three attempts.
      * The future controller must validate its request and authorize the fresh locked resources through
      * the mandatory callback. This path never accepts proofs, changes lifecycle, or promotes readiness.
      *
@@ -589,7 +590,7 @@ final class RouteEstimateProvenanceService
                     $pdo->rollBack();
                 }
                 if ($entryLevel !== 0 || $attempt >= 3 || ! $exception instanceof QueryException
-                    || ($exception->errorInfo[0] ?? null) !== '40001' || (int) ($exception->errorInfo[1] ?? 0) !== 1213
+                    || ! app(MySqlDeadlockRetryService::class)->isRetryableConflict($exception)
                     || ! in_array($connection->getDriverName(), ['mysql', 'mariadb'], true) || $connection->transactionLevel() !== 0 || $pdo->inTransaction()) {
                     throw $exception;
                 }
