@@ -173,6 +173,15 @@ class FleetNotificationService
         if (
             str_starts_with(
                 $path,
+                '/traffic-violations'
+            )
+        ) {
+            return 'traffic_violations';
+        }
+
+        if (
+            str_starts_with(
+                $path,
                 '/profile'
             )
         ) {

@@ -34,6 +34,7 @@
                 ['for_settlement', 'For Settlement', 'ph-receipt', 'warning'],
                 ['unpaid', 'Unpaid', 'ph-currency-circle-dollar', 'warning'],
                 ['closed_settled', 'Closed / Settled', 'ph-check-circle', 'success'],
+                ['ncap_contest_due', 'NCAP Contest Due ('.$ncapReminderDays.' days)', 'ph-camera', 'warning'],
             ] as [$key, $label, $icon, $iconClass])
                 <div class="stat-card">
                     <div class="stat-icon {{ $iconClass }}"><i class="ph-fill {{ $icon }}" aria-hidden="true"></i></div>
@@ -58,6 +59,10 @@
                 <select name="violation_type" class="filter-select" aria-label="Filter traffic violations by type">
                     <option value="all">All Violation Types</option>
                     @foreach($typeLabels as $value => $label)<option value="{{ $value }}" @selected(request('violation_type') === $value)>{{ $label }}</option>@endforeach
+                </select>
+                <select name="apprehension_method" class="filter-select" aria-label="Filter traffic violations by apprehension method">
+                    <option value="all">All Apprehension Methods</option>
+                    @foreach($apprehensionMethodLabels as $value => $label)<option value="{{ $value }}" @selected(request('apprehension_method') === $value)>{{ $label }}</option>@endforeach
                 </select>
                 <select name="responsibility" class="filter-select" aria-label="Filter traffic violations by responsibility">
                     <option value="all">All Responsibility</option>
@@ -101,7 +106,15 @@
                     @forelse($trafficViolations as $violation)
                         <tr class="{{ $violation->archived_at ? 'traffic-row-archived' : '' }}">
                             <td class="traffic-citation-cell">
-                                <strong>{{ $violation->citation_number ?: 'Not provided' }}</strong>
+                                @if($violation->isNcap())
+                                    <strong>{{ $violation->notice_number ?: 'Notice number not provided' }}</strong>
+                                    <span class="status-chip status-chip--neutral traffic-ncap-chip">NCAP</span>
+                                    @isset($ncapDeadlines[$violation->id])
+                                        <span class="table-subtext traffic-ncap-deadline traffic-ncap-deadline--{{ $ncapDeadlines[$violation->id]['state'] }}">{{ $ncapDeadlines[$violation->id]['label'] }}</span>
+                                    @endisset
+                                @else
+                                    <strong>{{ $violation->citation_number ?: 'Not provided' }}</strong>
+                                @endif
                                 @if($violation->issuing_agency)<span class="table-subtext">{{ $violation->issuing_agency }}</span>@endif
                             </td>
                             <td class="traffic-date-cell">{{ $violation->violation_date?->format('M d, Y') }}</td>
@@ -151,14 +164,26 @@
             <p class="form-required-note"><span class="required" aria-hidden="true">*</span> Required field</p>
             <div class="traffic-form-grid">
                 <div class="form-section-heading"><h3>Citation Information</h3><p>Record the identifying details supplied with the citation.</p></div>
-                <div class="form-group"><label for="citation_number">Citation Number</label><input id="citation_number" name="citation_number" maxlength="100"></div>
+                <div class="form-group traffic-span-2"><label for="apprehension_method">Apprehension Method <span class="required" aria-hidden="true">*</span></label><select id="apprehension_method" name="apprehension_method" required>@foreach($apprehensionMethodLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select><small>NCAP notices are camera-captured and sent to the hospital as the registered owner, not handed to the driver.</small></div>
+                <div class="form-group" data-on-site-only><label for="citation_number">Citation Number</label><input id="citation_number" name="citation_number" maxlength="100"></div>
                 <div class="form-group"><label for="violation_date">Violation Date <span class="required" aria-hidden="true">*</span></label><input type="date" id="violation_date" name="violation_date" required></div>
-                <div class="form-group"><label for="violation_time">Violation Time</label><input type="time" id="violation_time" name="violation_time"></div>
+                <div class="form-group"><label for="violation_time">Violation Time <span class="required" aria-hidden="true" data-ncap-only>*</span></label><input type="time" id="violation_time" name="violation_time"><small data-ncap-only>The capture time printed on the notice; used to find the driver.</small></div>
+                <div class="traffic-ncap-fields traffic-span-2" id="ncapNoticeFields" data-ncap-only>
+                    <div class="form-section-heading"><h3>NCAP Notice</h3><p>{{ \App\Services\NcapNoticeService::DISCLAIMER }}</p></div>
+                    <div class="traffic-form-grid">
+                        <div class="form-group"><label for="notice_number">Notice Number <span class="required" aria-hidden="true">*</span></label><input id="notice_number" name="notice_number" maxlength="100"></div>
+                        <div class="form-group"><label for="notice_plate_number">Plate Number on Notice <span class="required" aria-hidden="true">*</span></label><input id="notice_plate_number" name="notice_plate_number" maxlength="20"><small id="ncapPlateCheck"></small></div>
+                        <div class="form-group"><label for="notice_date">Notice Date <span class="required" aria-hidden="true">*</span></label><input type="date" id="notice_date" name="notice_date"></div>
+                        <div class="form-group"><label for="notice_received_date">Date Received by the Hospital <span class="required" aria-hidden="true">*</span></label><input type="date" id="notice_received_date" name="notice_received_date"></div>
+                        <div class="form-group traffic-span-2"><label for="contest_deadline">Contest Deadline</label><input type="date" id="contest_deadline" name="contest_deadline"><small>Enter the deadline printed on the notice. If left blank, {{ $ncapDefaultContestDays }} days after receipt is used as an internal planning date only.</small></div>
+                    </div>
+                </div>
                 <div class="form-group"><label for="issuing_agency">Issuing Agency</label><input id="issuing_agency" name="issuing_agency" maxlength="150"></div>
                 <div class="form-group traffic-span-2"><label for="location">Location</label><input id="location" name="location" maxlength="255"></div>
                 <div class="form-section-heading"><h3>Driver &amp; Vehicle</h3><p>Link the citation to known fleet resources when available.</p></div>
-                <div class="form-group"><label for="vehicle_id">Vehicle</label><select id="vehicle_id" name="vehicle_id"><option value="">Not identified</option>@foreach($vehicles as $vehicle)<option value="{{ $vehicle->id }}" data-context="{{ $vehicle->vehicle_type }} · LTO {{ $vehicle->lto_vehicle_category ?: 'not recorded' }} · Registration {{ $vehicle->registration_expiry?->format('Y-m-d') ?: 'not recorded' }} · {{ $vehicle->transmission_type ?: 'transmission not recorded' }}">{{ $vehicle->plate_number }} — {{ $vehicle->vehicle_type }}</option>@endforeach</select><small id="vehicleContext"></small></div>
+                <div class="form-group"><label for="vehicle_id">Vehicle</label><select id="vehicle_id" name="vehicle_id"><option value="">Not identified</option>@foreach($vehicles as $vehicle)<option value="{{ $vehicle->id }}" data-plate="{{ $vehicle->plate_number }}" data-context="{{ $vehicle->vehicle_type }} · LTO {{ $vehicle->lto_vehicle_category ?: 'not recorded' }} · Registration {{ $vehicle->registration_expiry?->format('Y-m-d') ?: 'not recorded' }} · {{ $vehicle->transmission_type ?: 'transmission not recorded' }}">{{ $vehicle->plate_number }} — {{ $vehicle->vehicle_type }}</option>@endforeach</select><small id="vehicleContext"></small></div>
                 <div class="form-group"><label for="driver_id">Driver</label><select id="driver_id" name="driver_id"><option value="">Not identified</option>@foreach($drivers as $driver)<option value="{{ $driver->id }}" data-context="License {{ $driver->license_status }} · DL {{ implode(', ', $driver->dl_codes) ?: 'not recorded' }} · {{ $driver->clutch_authorization ?: 'clutch authorization not recorded' }} · Qualified: {{ $driver->qualifications->pluck('vehicle_type')->join(', ') ?: 'not recorded' }}">{{ $driver->last_name }}, {{ $driver->first_name }}</option>@endforeach</select><small id="driverContext"></small></div>
+                <div class="form-group traffic-span-2" data-ncap-only><button type="button" class="btn-outline" id="ncapFindDriver"><i class="ph ph-magnifying-glass" aria-hidden="true"></i> Find driver from trip records</button><div class="traffic-ncap-matches" id="ncapDriverMatches" aria-live="polite"></div></div>
                 <div class="form-section-heading"><h3>Related Dispatch / Trip</h3><p>Link operational context without overwriting the selected driver or vehicle.</p></div>
                 <div class="form-group"><label for="dispatch_id">Related Dispatch</label><select id="dispatch_id" name="dispatch_id"><option value="">Not linked</option>@foreach($dispatches as $dispatch)<option value="{{ $dispatch->id }}" data-driver="{{ $dispatch->reservation?->driver_id }}" data-vehicle="{{ $dispatch->reservation?->vehicle_id }}" data-trip="{{ $dispatch->tripLog?->id }}" data-reservation="{{ $dispatch->reservation_id }}">{{ $dispatch->dispatch_number }} — {{ $dispatch->dispatch_date }}</option>@endforeach</select></div>
                 <div class="form-section-heading"><h3>Violation Details</h3></div>
@@ -190,6 +215,7 @@
                 <div class="form-section-heading"><h3>Responsibility &amp; Status</h3><p>Responsibility must be selected by an authorized human reviewer.</p></div>
                 <div class="form-group"><label for="reviewResponsibility">Responsibility <span class="required" aria-hidden="true">*</span></label><select id="reviewResponsibility" name="responsibility" required>@foreach($responsibilityLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
                 <div class="form-group"><label for="reviewStatus">Status <span class="required" aria-hidden="true">*</span></label><select id="reviewStatus" name="status" required>@foreach($statusLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
+                <div class="form-group traffic-span-2" id="reviewContestFiledGroup" hidden><label for="reviewContestFiledDate">Date the Contest Was Filed <span class="required" aria-hidden="true">*</span></label><input type="date" id="reviewContestFiledDate" name="contest_filed_date"><small id="reviewContestDeadlineHint"></small></div>
                 <div class="form-section-heading"><h3>Review Notes</h3></div>
                 <div class="form-group traffic-span-2"><label for="reviewResponsibilityNotes">Reason for review <span class="required" aria-hidden="true">*</span></label><textarea id="reviewResponsibilityNotes" name="responsibility_notes" rows="3" maxlength="5000" required></textarea></div>
             </div><div class="form-error" id="reviewTrafficViolationError" hidden></div>
@@ -241,7 +267,7 @@
 @endif
 
 @push('scripts')
-<script>window.TRAFFIC_VIOLATION_ROUTES = @json(['base' => url('/traffic-violations')]);</script>
+<script>window.TRAFFIC_VIOLATION_ROUTES = @json(['base' => url('/traffic-violations'), 'driverMatch' => route('traffic-violations.driver-match')]);</script>
 <script src="{{ asset('assets/js/traffic-violations/traffic-violations.js') }}"></script>
 @endpush
 @endsection

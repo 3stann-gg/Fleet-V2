@@ -263,3 +263,46 @@
     .traffic-detail-grid { grid-template-columns: 1fr; }
     .traffic-span-2 { grid-column: auto; }
 }
+
+/* NCAP notices (panel correction #8) */
+.traffic-violations-page [hidden],
+#trafficViolationFormModal [hidden],
+#reviewTrafficViolationModal [hidden] {
+    display: none !important;
+}
+
+.traffic-ncap-fields {
+    border: 1px solid #d0d7e2;
+    border-radius: 10px;
+    padding: 12px;
+}
+
+.traffic-ncap-chip {
+    margin-left: 6px;
+}
+
+.traffic-ncap-deadline--due_soon,
+.traffic-ncap-deadline--due_today,
+.traffic-ncap-deadline--passed {
+    color: #b45309;
+    font-weight: 600;
+}
+
+.traffic-ncap-matches {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.traffic-ncap-matches p {
+    margin: 0;
+}
+
+.traffic-ncap-match {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-wrap: anywhere;
+}

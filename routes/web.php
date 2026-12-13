@@ -631,6 +631,11 @@ Route::middleware([
         )->name('traffic-violations.store');
 
         Route::get(
+            '/traffic-violations/driver-match',
+            [TrafficViolationController::class, 'driverMatch']
+        )->name('traffic-violations.driver-match');
+
+        Route::get(
             '/traffic-violations/{trafficViolation}',
             [TrafficViolationController::class, 'show']
         )->name('traffic-violations.show');

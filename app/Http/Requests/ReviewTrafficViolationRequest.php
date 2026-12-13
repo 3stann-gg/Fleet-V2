@@ -9,7 +9,7 @@ use Illuminate\Validation\Rule;
 
 class ReviewTrafficViolationRequest extends FormRequest
 {
-    private const REVIEW_FIELDS = ['responsibility', 'responsibility_notes', 'status'];
+    private const REVIEW_FIELDS = ['responsibility', 'responsibility_notes', 'status', 'contest_filed_date'];
 
     /**
      * Determine if the user is authorized to make this request.
@@ -34,6 +34,7 @@ class ReviewTrafficViolationRequest extends FormRequest
             'responsibility' => ['required', Rule::in(array_keys(TrafficViolation::RESPONSIBILITY_LABELS))],
             'responsibility_notes' => ['required', 'string', 'max:5000'],
             'status' => ['required', Rule::in(array_keys(TrafficViolation::STATUS_LABELS))],
+            'contest_filed_date' => ['nullable', 'date', 'before_or_equal:today'],
         ];
     }
 }
