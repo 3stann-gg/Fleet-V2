@@ -70,6 +70,33 @@ it('keeps MariaDB readiness fail closed for weakened schema and enforcement', fu
 })->with(['checks_off', 'foreign_keys_off', 'missing_json_check', 'missing_mode_check', 'json_collation', 'json_type',
     'marker_semantics', 'wrong_literal_case', 'unsupported_version', 'future_series', 'non_transactional', 'missing_unique', 'wrong_foreign_key']);
 
+/** The mariadb driver's schema grammar lists a LONGTEXT column guarded by json_valid() as type json. */
+function rprMariaDriverFixture(): array
+{
+    $fixture = rprMariaFixture();
+    foreach (['route_snapshot', 'routing_options'] as $name) {
+        $fixture['columns'][$name][0] = 'json';
+        $fixture['columns'][$name][1] = 'json';
+    }
+
+    return $fixture;
+}
+
+it('accepts the json alias the mariadb driver reports for MariaDB JSON columns', function (): void {
+    expect((new RouteEstimateProvenanceReadinessService)->installed(rprMysqlConnection(rprMariaDriverFixture(), 'mariadb')))->toBeTrue();
+});
+
+it('keeps the MariaDB json alias fail closed for weakened JSON columns', function (string $change): void {
+    $fixture = rprMariaDriverFixture();
+    match ($change) {
+        'json_collation' => $fixture['collations']['route_snapshot'] = 'utf8mb4_general_ci',
+        'missing_json_check' => $fixture['checks'] = array_diff_key($fixture['checks'], ['rep_options_json_ck' => true]),
+        'mixed_metadata' => $fixture['columns']['routing_options'][1] = 'longtext',
+    };
+    expect(fn () => (new RouteEstimateProvenanceReadinessService)->installed(rprMysqlConnection($fixture, 'mariadb')))
+        ->toThrow(HttpResponseException::class);
+})->with(['json_collation', 'missing_json_check', 'mixed_metadata']);
+
 /** Captured MySQL 8.4.13 schema metadata, reduced to readiness fields; no record data. */
 function rprMysqlFixture(): array
 {

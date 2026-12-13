@@ -71,7 +71,7 @@ final class RouteEstimateProvenanceReadinessService
             $this->require($driver === 'sqlite'
                 ? in_array($columns[$name]['type_name'], ['text', 'json'], true)
                 : ($mariaDb
-                    ? $columns[$name]['type_name'] === 'longtext' && $columns[$name]['collation'] === 'utf8mb4_bin'
+                    ? $this->isMariaDbJsonColumn($columns[$name])
                     : $columns[$name]['type_name'] === 'json'));
         }
         foreach (['calculation_mode' => 'varchar(16)', 'calculation_uuid' => 'char(36)', 'hospital_timezone' => 'varchar(64)',
@@ -103,6 +103,19 @@ final class RouteEstimateProvenanceReadinessService
         }
 
         return true;
+    }
+
+    /**
+     * MariaDB stores JSON as utf8mb4_bin LONGTEXT. The mysql driver lists it as longtext; the mariadb driver's schema
+     * grammar lists the same column as json once its json_valid CHECK exists. The CHECK itself is verified separately.
+     *
+     * @param  array{type_name: string, type: string, collation: ?string}  $column
+     */
+    private function isMariaDbJsonColumn(array $column): bool
+    {
+        $reported = in_array([$column['type_name'], strtolower($column['type'])], [['longtext', 'longtext'], ['json', 'json']], true);
+
+        return $reported && $column['collation'] === 'utf8mb4_bin';
     }
 
     /** @return array<string, string> */
