@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -44,9 +45,11 @@ class Driver extends Model
         'license_class',
         'clutch_authorization',
         'license_expiry',
+        'medical_certificate_expiry',
         'contact_number',
         'email',
         'experience',
+        'driving_since',
         'address',
         'emergency_contact',
         'notes',
@@ -59,8 +62,23 @@ class Driver extends Model
 
     protected $casts = [
         'license_expiry' => 'date:Y-m-d',
+        'medical_certificate_expiry' => 'date:Y-m-d',
+        'driving_since' => 'date:Y-m-d',
         'archived_at' => 'datetime',
     ];
+
+    /**
+     * Whole years of driving experience at the given moment, derived from the recorded
+     * driving start date so it cannot go stale. Null when no start date is recorded.
+     */
+    public function experienceYearsAt(CarbonInterface $moment): ?int
+    {
+        if ($this->driving_since === null) {
+            return null;
+        }
+
+        return max(0, (int) $this->driving_since->copy()->startOfDay()->diffInYears($moment->copy()->startOfDay(), false));
+    }
 
     public function vehicle()
     {

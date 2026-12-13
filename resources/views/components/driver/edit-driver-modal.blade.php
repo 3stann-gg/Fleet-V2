@@ -131,6 +131,12 @@
             
           </div>
 
+          <div class="form-group">
+            <label for="editDriverMedicalCertificateExpiry">Medical Certificate Expiry</label>
+            <input type="date" id="editDriverMedicalCertificateExpiry" name="medical_certificate_expiry" />
+            <small class="form-hint">Required before the driver can be assigned. It must stay valid through the end of each trip.</small>
+          </div>
+
           <div class="form-group full-width">
             <label>Driver's License Codes</label>
             <div class="checklist-options" id="editDriverDlCodeOptions">
@@ -194,8 +200,9 @@
           </div>
 
           <div class="form-group">
-            <label for="editDriverExperience">Experience (Years)</label>
-            <input type="number" id="editDriverExperience" name="experience" min="0" />
+            <label for="editDriverDrivingSince">Driving Since</label>
+            <input type="date" id="editDriverDrivingSince" name="driving_since" max="{{ now()->toDateString() }}" />
+            <small class="form-hint">Experience is counted from this date. Ambulance assignments require at least {{ (int) config('fleet_driver_criteria.minimum_experience_years.by_vehicle_type.Ambulance', 0) }} years.</small>
           </div>
 
           <div class="form-group">

@@ -111,6 +111,11 @@ function populateViewDriverModal(modal, row) {
     );
     setViewDriverText(
         modal,
+        "viewDriverMedicalCertificateExpiry",
+        row.dataset.medicalCertificateExpiry || "Not Recorded",
+    );
+    setViewDriverText(
+        modal,
         "viewDriverAddress",
         row.dataset.address
     );

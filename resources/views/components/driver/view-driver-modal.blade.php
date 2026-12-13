@@ -102,6 +102,11 @@
         </div>
 
         <div class="view-driver-detail-item">
+          <label>Medical Certificate Expiry</label>
+          <p id="viewDriverMedicalCertificateExpiry"></p>
+        </div>
+
+        <div class="view-driver-detail-item">
           <label>Address</label>
           <p id="viewDriverAddress"></p>
         </div>
