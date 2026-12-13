@@ -54,11 +54,12 @@ final class RouteSaveDiagnosticService
                 $number = $exception instanceof QueryException ? ($exception->errorInfo[1] ?? null) : null;
                 $number = is_string($number) && preg_match('/\A[0-9]{1,5}\z/', $number) === 1 ? (int) $number : $number;
                 $state = in_array($state, ['40001', '23000', 'HY000', '42000', '42S02', '42S22', 'HY093', '08000', '08001', '08003', '08004', '08006', '08S01'], true) ? $state : null;
-                $number = in_array($number, [1062, 1205, 1213, 1451, 1452, 3819], true) ? $number : null;
+                $number = in_array($number, [1020, 1062, 1205, 1213, 1451, 1452, 3819], true) ? $number : null;
                 $context += [
                     'category' => match (true) {
                         ! $exception instanceof QueryException => 'operation_failure',
                         $state === '40001' && $number === 1213 => 'deadlock',
+                        $state === 'HY000' && $number === 1020 => 'snapshot_conflict',
                         $state === 'HY000' && $number === 1205 => 'lock_timeout',
                         $state === '23000' && $number === 1062 => 'unique_constraint',
                         $state === '23000' && in_array($number, [1451, 1452], true) => 'foreign_key',

@@ -38,7 +38,8 @@ it('logs only allowlisted scalar failure metadata and a server correlation ID', 
 })->with([
     ['23000', 1062, '23000', 1062, 'unique_constraint'], ['40001', '1213', '40001', 1213, 'deadlock'],
     ['HY000', 1205, 'HY000', 1205, 'lock_timeout'], ['23000', 1452, '23000', 1452, 'foreign_key'],
-    ['HY000', 3819, 'HY000', 3819, 'check_constraint'], ['private-state', 'private-error', null, null, 'query_failure'],
+    ['HY000', 3819, 'HY000', 3819, 'check_constraint'], ['HY000', 1020, 'HY000', 1020, 'snapshot_conflict'],
+    ['private-state', 'private-error', null, null, 'query_failure'],
 ]);
 
 it('correlates retry recovery and terminal failure without trusting client headers', function (): void {

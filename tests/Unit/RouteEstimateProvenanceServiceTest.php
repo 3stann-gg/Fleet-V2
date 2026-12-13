@@ -30,7 +30,11 @@ function repRetryConnection(string $driver = 'mysql'): SQLiteConnection
 
 function repRetryFailure(string $state = '40001', int $code = 1213): QueryException
 {
-    $previous = new PDOException($code === 1213 ? 'Deadlock found when trying to get lock; try restarting transaction' : 'Synthetic terminal SQL failure');
+    $previous = new PDOException(match ($code) {
+        1213 => 'Deadlock found when trying to get lock; try restarting transaction',
+        1020 => "Record has changed since last read in table 'route_plans'",
+        default => 'Synthetic terminal SQL failure',
+    });
     $previous->errorInfo = [$state, $code, 'Synthetic safe metadata'];
 
     return new QueryException('isolated', 'synthetic statement', [], $previous);
@@ -53,6 +57,40 @@ it('replays the complete rolled-back top-level transaction at most three times o
     });
     expect($result)->toBe('committed')->and($calls)->toBe(3)
         ->and($connection->select('SELECT value FROM retry_ledger WHERE value = 1'))->toHaveCount(5)
+        ->and($connection->transactionLevel())->toBe(0)->and($connection->getPdo()->inTransaction())->toBeFalse();
+});
+
+it('replays the rolled-back top-level transaction on MariaDB snapshot conflicts (HY000/1020)', function (string $driver): void {
+    $connection = repRetryConnection($driver);
+    $calls = 0;
+    $method = new ReflectionMethod(RouteEstimateProvenanceService::class, 'writerTransaction');
+    $result = $method->invoke(new RouteEstimateProvenanceService, $connection, function () use ($connection, &$calls): string {
+        $calls++;
+        expect($connection->select('SELECT value FROM retry_ledger WHERE value <> 0'))->toBeEmpty()
+            ->and($connection->transactionLevel())->toBe(1)->and($connection->getPdo()->inTransaction())->toBeTrue();
+        $connection->update('UPDATE retry_ledger SET value = 1');
+        if ($calls < 3) {
+            throw repRetryFailure('HY000', 1020);
+        }
+
+        return 'committed';
+    });
+    expect($result)->toBe('committed')->and($calls)->toBe(3)
+        ->and($connection->select('SELECT value FROM retry_ledger WHERE value = 1'))->toHaveCount(5)
+        ->and($connection->transactionLevel())->toBe(0)->and($connection->getPdo()->inTransaction())->toBeFalse();
+})->with(['mysql', 'mariadb']);
+
+it('exhausts the snapshot-conflict budget without partial writes or open transactions', function (): void {
+    $connection = repRetryConnection('mariadb');
+    $calls = 0;
+    $method = new ReflectionMethod(RouteEstimateProvenanceService::class, 'writerTransaction');
+    $operation = function () use ($connection, &$calls): void {
+        $calls++;
+        $connection->update('UPDATE retry_ledger SET value = 1');
+        throw repRetryFailure('HY000', 1020);
+    };
+    expect(fn () => $method->invoke(new RouteEstimateProvenanceService, $connection, $operation))->toThrow(QueryException::class)
+        ->and($calls)->toBe(3)->and($connection->select('SELECT value FROM retry_ledger WHERE value <> 0'))->toBeEmpty()
         ->and($connection->transactionLevel())->toBe(0)->and($connection->getPdo()->inTransaction())->toBeFalse();
 });
 
@@ -82,7 +120,10 @@ it('does not retry timeouts unique violations non-MySQL failures or application 
     expect(fn () => $method->invoke(new RouteEstimateProvenanceService, $connection, $operation))->toThrow($applicationError ? InvalidArgumentException::class : QueryException::class)
         ->and($calls)->toBe(1)->and($connection->select('SELECT value FROM retry_ledger WHERE value <> 0'))->toBeEmpty()
         ->and($connection->getPdo()->inTransaction())->toBeFalse();
-})->with([['HY000', 1205, 'mysql', false], ['23000', 1062, 'mysql', false], ['40001', 1213, 'sqlite', false], ['40001', 1213, 'mysql', true]]);
+})->with([
+    ['HY000', 1205, 'mysql', false], ['23000', 1062, 'mysql', false], ['40001', 1213, 'sqlite', false], ['40001', 1213, 'mysql', true],
+    ['HY000', 1020, 'sqlite', false], ['40001', 1020, 'mariadb', false], ['HY000', 1213, 'mariadb', false],
+]);
 
 it('preserves a terminal duplicate rejection after a fully rolled-back deadlock retry', function (): void {
     $connection = repRetryConnection();
