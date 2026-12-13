@@ -42,10 +42,11 @@ final class RouteProvenanceRunCoordinator
                 throw new RuntimeException('Invalid worker JSON.');
             }
             if ($success && $worker === 'probe') {
-                if (($decoded['outcome'] ?? null) !== 'row_lock_confirmed' || ($decoded['mysql_error'] ?? null) !== 3572) {
+                $nowaitError = HarnessSafetyPolicy::nowaitLockErrorCode(HarnessSafetyPolicy::configuredEngine());
+                if (($decoded['outcome'] ?? null) !== 'row_lock_confirmed' || ($decoded['mysql_error'] ?? null) !== $nowaitError) {
                     throw new RuntimeException('Invalid probe evidence.');
                 }
-                $event += ['outcome' => 'row_lock_confirmed', 'mysql_error' => 3572];
+                $event += ['outcome' => 'row_lock_confirmed', 'mysql_error' => $nowaitError];
                 foreach (['pid', 'connection_id', 'control_connection_id', 'probe_connection_id'] as $field) {
                     if (! is_int($decoded[$field] ?? null) || $decoded[$field] < 1) {
                         throw new RuntimeException('Missing probe identity.');

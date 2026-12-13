@@ -2,6 +2,7 @@
 
 return [
     'enabled' => env('MYSQL_CONCURRENCY_ENABLED', false),
+    'engine' => env('MYSQL_CONCURRENCY_ENGINE', 'mysql'),
     'host' => env('MYSQL_CONCURRENCY_HOST', ''),
     'port' => env('MYSQL_CONCURRENCY_PORT', ''),
     'database' => env('MYSQL_CONCURRENCY_DATABASE', ''),
