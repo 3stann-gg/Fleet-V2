@@ -8,6 +8,7 @@ use App\Models\TripLog;
 use App\Models\Vehicle;
 use App\Services\AuditLogService;
 use App\Services\PrivateTripProofStorage;
+use App\Services\UploadedPhotoStorage;
 use App\Services\VehicleOdometerService;
 use App\Support\Log1ReservationIdentity;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -110,7 +111,7 @@ class TripLogController extends Controller
 
         $proofUrls = [];
         foreach (self::PROOF_FIELDS as $kind => $field) {
-            if ($this->isPrivateProof($tripLog->{$field})) {
+            if ($this->isPrivateProof($tripLog->{$field}) || UploadedPhotoStorage::isStoredPhoto($tripLog->{$field})) {
                 $proofUrls[$field] = route('trip-logs.proof', [$tripLog, $kind]);
             }
         }
@@ -128,7 +129,9 @@ class TripLogController extends Controller
         $this->authorize('view', $tripLog->dispatch);
         $field = self::PROOF_FIELDS[$kind] ?? null;
         $path = $field === null ? null : $tripLog->{$field};
-        abort_unless($this->isPrivateProof($path), 404);
+        if (! $this->isPrivateProof($path)) {
+            return app(UploadedPhotoStorage::class)->response($path);
+        }
         if (str_starts_with($path, 'db:')) {
             return app(PrivateTripProofStorage::class)->response($path);
         }
@@ -338,7 +341,7 @@ class TripLogController extends Controller
                         throw ValidationException::withMessages(['delivery_proof_photo' => $supplierPickup ? 'Pickup proof is required.' : 'Proof of delivery is required for Supply Delivery dispatches.']);
                     }
 
-                    $disk = $privateProof ? config('filesystems.private_trip_proofs') : 'public';
+                    $disk = $privateProof ? config('filesystems.private_trip_proofs') : null;
                     if ($privateProof && ! in_array($disk, ['database', 'local'], true)) {
                         abort(503, 'Private proof storage is unavailable.');
                     }
@@ -348,7 +351,9 @@ class TripLogController extends Controller
                         if ($file === null) {
                             continue;
                         }
-                        if ($disk === 'database') {
+                        if ($disk === null) {
+                            $path = app(UploadedPhotoStorage::class)->store($file, $directory.$kind);
+                        } elseif ($disk === 'database') {
                             if ($file->getSize() > PrivateTripProofStorage::MAX_KIB * 1024) {
                                 throw ValidationException::withMessages([$field => 'Use an image no larger than 1 MiB.']);
                             }
@@ -404,7 +409,9 @@ class TripLogController extends Controller
                 Log::error('Private trip proof write failed.', ['exception_type' => $e::class]);
                 abort(503, 'Private proof storage is unavailable. Try again.');
             }
-            if ($storedFiles !== [] && $disk !== 'database') {
+            if ($storedFiles !== [] && $disk === null) {
+                array_map(app(UploadedPhotoStorage::class)->delete(...), $storedFiles);
+            } elseif ($storedFiles !== [] && $disk !== 'database') {
                 Storage::disk($disk)->delete(array_values($storedFiles));
             }
 

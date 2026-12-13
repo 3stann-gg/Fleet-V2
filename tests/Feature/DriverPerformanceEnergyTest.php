@@ -52,6 +52,6 @@ it('reports fuel and electricity as separate driver performance values', functio
         ->assertJsonPath('records.0.electricity_used', 18.4)
         ->assertJsonPath(
             'records.0.photo_url',
-            asset('storage/drivers/formal-photo.jpg')
+            route('drivers.photo', $driver)
         );
 });

@@ -9,6 +9,7 @@ use App\Notifications\AccountCreatedNotification;
 use App\Notifications\AccountUpdatedNotification;
 use App\Services\AuditLogService;
 use App\Services\FleetNotificationService;
+use App\Services\UploadedPhotoStorage;
 use App\Support\ClientSafeError;
 use Carbon\Carbon;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -16,10 +17,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DriverController extends Controller
 {
@@ -377,13 +377,8 @@ class DriverController extends Controller
                 'photo'
             )
         ) {
-            $photoPath =
-                $request
-                    ->file('photo')
-                    ->store(
-                        'drivers',
-                        'public'
-                    );
+            $photoPath = app(UploadedPhotoStorage::class)
+                ->store($request->file('photo'), 'drivers');
 
             $validated['photo'] =
                 $photoPath;
@@ -580,20 +575,7 @@ class DriverController extends Controller
             | Delete uploaded photo if transaction failed
             |--------------------------------------------------------------------------
             */
-            if (
-                $photoPath &&
-                Storage::disk(
-                    'public'
-                )->exists(
-                    $photoPath
-                )
-            ) {
-                Storage::disk(
-                    'public'
-                )->delete(
-                    $photoPath
-                );
-            }
+            app(UploadedPhotoStorage::class)->delete($photoPath);
 
             $error = ClientSafeError::from($e, 422);
 
@@ -619,6 +601,23 @@ class DriverController extends Controller
         return response()->json(
             $driver
         );
+    }
+
+    /**
+     * Serve a driver's photo to users who may see the driver record or the
+     * Driver Performance module; drivers only ever see their own photo.
+     */
+    public function photo(Request $request, Driver $driver): StreamedResponse
+    {
+        $user = $request->user();
+
+        abort_unless(
+            $user->can('view', $driver)
+                || (! $user->hasRole('driver') && $user->canViewModule('driver_performance')),
+            403
+        );
+
+        return app(UploadedPhotoStorage::class)->response($driver->photo);
     }
 
     public function update(Request $request, Driver $driver)
@@ -733,75 +732,86 @@ class DriverController extends Controller
             : null;
         unset($validated['qualifications'], $validated['dl_codes'], $validated['dl_codes_present']);
 
+        $previousPhoto = $driver->photo;
+
         if ($request->hasFile('photo')) {
-            $validated['photo'] = $request
-                ->file('photo')
-                ->store('drivers', 'public');
+            $validated['photo'] = app(UploadedPhotoStorage::class)
+                ->store($request->file('photo'), 'drivers');
         }
 
-        DB::transaction(function () use (
-            $driver,
-            $validated,
-            $qualifications,
-            $dlCodes,
-        ) {
-            /*
-            |--------------------------------------------------------------------------
-            | Update Driver Profile
-            |--------------------------------------------------------------------------
-            */
-            $driver->update(
-                $validated
-            );
-
-            if ($qualifications !== null) {
-                $this->syncQualifications($driver, $qualifications);
-            }
-
-            if ($dlCodes !== null) {
-                $this->syncLicenseCodes($driver, $dlCodes);
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | Sync Linked Driver Account
-            |--------------------------------------------------------------------------
-            */
-            $user =
-                $driver->user;
-
-            if (
-                $user &&
-                $user->role === 'driver'
+        try {
+            DB::transaction(function () use (
+                $driver,
+                $validated,
+                $qualifications,
+                $dlCodes,
             ) {
-                $userUpdates = [
-                    'first_name' => $driver->first_name,
+                /*
+                |--------------------------------------------------------------------------
+                | Update Driver Profile
+                |--------------------------------------------------------------------------
+                */
+                $driver->update(
+                    $validated
+                );
 
-                    'last_name' => $driver->last_name,
-
-                    'name' => trim(
-                        $driver->first_name.
-                        ' '.
-                        $driver->last_name
-                    ),
-
-                    'mobile_number' => $driver->contact_number,
-                ];
-
-                if (
-                    $driver->wasChanged(
-                        'email'
-                    )
-                ) {
-                    $userUpdates['email'] =
-                        $driver->email;
+                if ($qualifications !== null) {
+                    $this->syncQualifications($driver, $qualifications);
                 }
 
-                $user->update(
-                    $userUpdates
-                );
-            }
-        });
+                if ($dlCodes !== null) {
+                    $this->syncLicenseCodes($driver, $dlCodes);
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Sync Linked Driver Account
+                |--------------------------------------------------------------------------
+                */
+                $user =
+                    $driver->user;
+
+                if (
+                    $user &&
+                    $user->role === 'driver'
+                ) {
+                    $userUpdates = [
+                        'first_name' => $driver->first_name,
+
+                        'last_name' => $driver->last_name,
+
+                        'name' => trim(
+                            $driver->first_name.
+                            ' '.
+                            $driver->last_name
+                        ),
+
+                        'mobile_number' => $driver->contact_number,
+                    ];
+
+                    if (
+                        $driver->wasChanged(
+                            'email'
+                        )
+                    ) {
+                        $userUpdates['email'] =
+                            $driver->email;
+                    }
+
+                    $user->update(
+                        $userUpdates
+                    );
+                }
+            });
+        } catch (\Throwable $e) {
+            app(UploadedPhotoStorage::class)->delete($validated['photo'] ?? null);
+
+            throw $e;
+        }
+
+        if (isset($validated['photo']) && $previousPhoto !== $validated['photo']) {
+            app(UploadedPhotoStorage::class)->delete($previousPhoto);
+        }
 
         $driver->refresh()->load('qualifications');
 
@@ -1273,7 +1283,7 @@ class DriverController extends Controller
                 $driver->setAttribute(
                     'photo_url',
                     $driver->photo
-                        ? asset('storage/'.Str::of($driver->photo)->trim('/'))
+                        ? route('drivers.photo', $driver)
                         : null
                 );
 

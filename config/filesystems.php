@@ -4,6 +4,9 @@ return [
 
     'private_trip_proofs' => env('PRIVATE_TRIP_PROOF_STORAGE', 'local'),
 
+    // "database" keeps driver, profile and ordinary trip-log photos across redeploys; "public" uses the public disk.
+    'uploaded_photos' => env('UPLOADED_PHOTO_STORAGE', 'database'),
+
     /*
     |--------------------------------------------------------------------------
     | Default Filesystem Disk

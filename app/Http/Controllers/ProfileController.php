@@ -4,13 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
 use App\Services\AuditLogService;
+use App\Services\UploadedPhotoStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Redirect;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProfileController extends Controller
 {
@@ -40,6 +41,14 @@ class ProfileController extends Controller
             'user' => $user,
             'profilePermissions' => $profilePermissions,
         ]);
+    }
+
+    /**
+     * Serve the signed-in user's own profile photo.
+     */
+    public function photo(Request $request): StreamedResponse
+    {
+        return app(UploadedPhotoStorage::class)->response($request->user()->profile_photo);
     }
 
     /**
@@ -105,18 +114,7 @@ class ProfileController extends Controller
                 'remove_profile_photo'
             )
         ) {
-            if (
-                $user->profile_photo &&
-                Storage::disk('public')
-                    ->exists(
-                        $user->profile_photo
-                    )
-            ) {
-                Storage::disk('public')
-                    ->delete(
-                        $user->profile_photo
-                    );
-            }
+            app(UploadedPhotoStorage::class)->delete($user->profile_photo);
 
             $user->profile_photo = null;
         }
@@ -132,30 +130,13 @@ class ProfileController extends Controller
                 'profile_photo'
             )
         ) {
-            if (
-                $user->profile_photo &&
-                Storage::disk('public')
-                    ->exists(
-                        $user->profile_photo
-                    )
-            ) {
-                Storage::disk('public')
-                    ->delete(
-                        $user->profile_photo
-                    );
-            }
-
             $validated[
                 'profile_photo'
             ] =
-                $request
-                    ->file(
-                        'profile_photo'
-                    )
-                    ->store(
-                        'profile-photos',
-                        'public'
-                    );
+                app(UploadedPhotoStorage::class)
+                    ->store($request->file('profile_photo'), 'profile-photos');
+
+            app(UploadedPhotoStorage::class)->delete($user->profile_photo);
         } else {
             unset(
                 $validated[
@@ -291,18 +272,7 @@ class ProfileController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        if (
-            $user->profile_photo &&
-            Storage::disk('public')
-                ->exists(
-                    $user->profile_photo
-                )
-        ) {
-            Storage::disk('public')
-                ->delete(
-                    $user->profile_photo
-                );
-        }
+        app(UploadedPhotoStorage::class)->delete($user->profile_photo);
 
         Auth::logout();
 

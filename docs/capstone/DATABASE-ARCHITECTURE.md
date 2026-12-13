@@ -46,6 +46,7 @@ Values are never recorded in these documents.
 | `QUEUE_CONNECTION` | `config/queue.php` | `database` |
 | `FILESYSTEM_DISK` | `config/filesystems.php` | `local` |
 | `PRIVATE_TRIP_PROOF_STORAGE` | trip proof storage driver | `local` |
+| `UPLOADED_PHOTO_STORAGE` | driver, profile and ordinary trip-log photo storage (`database` or `public`) | `database` |
 | `FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER`, `FINANCE_EXPENSE_RECEIPT_KEYS`, `FINANCE_EXPENSE_RECEIPT_KEY_VERSION` | Finance receipt storage and encryption keys | `local`, `{}`, empty |
 | `APP_KEY` | Laravel encryption (sessions when encrypted, encrypted casts, signed URLs) | none |
 | `APP_TIMEZONE` | `config/app.php` | `Asia/Manila` |
@@ -65,8 +66,8 @@ Strict mode is enabled for the mysql and mariadb connections, which is the Larav
 
 | Data | Disk or storage | Location | Visibility | Label |
 |---|---|---|---|---|
-| Driver photos, profile photos | `public` disk | `storage/app/public`, served through `public/storage` | Public URL | [RV] |
-| Trip proofs (logbook, arrival, delivery photos) | `local` disk by default, or the `private_trip_proofs` database table (base64) when `PRIVATE_TRIP_PROOF_STORAGE` selects database storage (`PrivateTripProofStorage`, `db:` paths) | `storage/app/private`, or the database | Private; served by authorized controllers | [RV] |
+| Driver photos, profile photos, ordinary (non-LOG1/LOG2) trip proofs | The `private_trip_proofs` database table (base64, `db:` paths) by default, or the `public` disk when `UPLOADED_PHOTO_STORAGE=public` (`UploadedPhotoStorage`) | The database, or `storage/app/public` | Private; served by `drivers.photo`, `profile.photo` (owner only) and `trip-logs.proof` after authorization | [RV] |
+| LOG1/LOG2 trip proofs (logbook, arrival, delivery photos) | `local` disk by default, or the `private_trip_proofs` database table (base64) when `PRIVATE_TRIP_PROOF_STORAGE` selects database storage (`PrivateTripProofStorage`, `db:` paths) | `storage/app/private`, or the database | Private; served by authorized controllers | [RV] |
 | Finance fuel receipts | `finance_receipts` disk (`storage/app/finance-receipts`, mode 0700), or the `finance_expense_receipt_objects` database table when `FINANCE_EXPENSE_RECEIPT_STORAGE_DRIVER` selects database storage (`DatabaseFinanceExpenseReceiptStorage`) | Container filesystem or database | Private; database chunks are encrypted with application-level AES-256-GCM using the versioned key map `FINANCE_EXPENSE_RECEIPT_KEYS` | [RV] |
 | Generated CSV reports | Streamed response (`SecureReportCsvExportService`) | Not stored on the server | Download only | [RV] |
 | Generated PDF reports | Built in the user's browser with jsPDF | Not stored on the server | Download only | [RV] |
