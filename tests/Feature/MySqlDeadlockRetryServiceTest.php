@@ -60,6 +60,7 @@ it('does not retry non-deadlock database failures', function (string $sqlState, 
     'unique violation' => ['23000', 1062],
     'audit check violation' => ['HY000', 3819],
     'serialization without MySQL deadlock code' => ['40001', 0],
+    'snapshot conflict code with another SQLSTATE' => ['40001', 1020],
 ]);
 
 it('stops after the configured deadlock retry bound', function () {
@@ -70,6 +71,52 @@ it('stops after the configured deadlock retry bound', function () {
             function () use (&$attempts): void {
                 $attempts++;
                 throw concurrencyQueryException('40001', 1213);
+            },
+            3
+        );
+    };
+
+    expect($operation)->toThrow(QueryException::class);
+
+    expect($attempts)->toBe(3);
+});
+
+it('retries a MariaDB snapshot conflict and rolls back the failed attempt', function () {
+    $attempts = 0;
+
+    $result = app(MySqlDeadlockRetryService::class)->run(function () use (&$attempts): string {
+        $attempts++;
+        DB::table('users')->insert([
+            'name' => 'Snapshot conflict attempt '.$attempts,
+            'email' => "snapshot-conflict-attempt-{$attempts}@example.test",
+            'password' => 'not-a-working-password',
+            'role' => 'staff',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        if ($attempts === 1) {
+            throw concurrencyQueryException('HY000', 1020);
+        }
+
+        return 'committed';
+    });
+
+    expect($result)->toBe('committed')
+        ->and($attempts)->toBe(2)
+        ->and(DB::table('users')->where('email', 'snapshot-conflict-attempt-1@example.test')->exists())->toBeFalse()
+        ->and(DB::table('users')->where('email', 'snapshot-conflict-attempt-2@example.test')->exists())->toBeTrue();
+});
+
+it('stops after the retry bound for repeated MariaDB snapshot conflicts', function () {
+    $attempts = 0;
+
+    $operation = function () use (&$attempts): void {
+        app(MySqlDeadlockRetryService::class)->run(
+            function () use (&$attempts): void {
+                $attempts++;
+                throw concurrencyQueryException('HY000', 1020);
             },
             3
         );
