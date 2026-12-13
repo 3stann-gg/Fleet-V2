@@ -410,7 +410,7 @@ async function openAddFuelModal() {
     const dateField = document.getElementById("fuelRefuelDate");
 
     if (dateField) {
-        dateField.value = new Date().toISOString().slice(0, 10);
+        dateField.value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     }
 
     /*

@@ -270,6 +270,6 @@
             if (vehicle?.current_odometer !== null && vehicle?.current_odometer !== undefined) document.getElementById("chargingOdometer").value = vehicle.current_odometer;
         });
         try { await loadVehicles(); } catch (error) { console.error(error); }
-        document.getElementById("chargingDate")?.setAttribute("value", new Date().toISOString().slice(0, 10));
+        document.getElementById("chargingDate")?.setAttribute("value", new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10));
     });
 })();
