@@ -19,7 +19,8 @@ use Illuminate\Validation\ValidationException;
  *  - a lower reading never lowers it. It is accepted as a historical record only when its event
  *    time provably precedes the latest recorded reading (or, for trip logs and maintenance
  *    completion that already accepted lower readings, when no reading time exists yet);
- *    otherwise it is rejected. Rollback needs a separate, approved correction workflow.
+ *    otherwise it is rejected. Lowering it is possible only through applyCorrection(), which
+ *    VehicleOdometerCorrectionService calls after a different, authorized user approves a request.
  */
 class VehicleOdometerService
 {
@@ -37,6 +38,7 @@ class VehicleOdometerService
         'trip_log' => 'Trip log',
         'post_trip_checklist' => 'Post-trip checklist',
         'maintenance_completion' => 'Maintenance completion',
+        'odometer_correction' => 'Approved odometer correction',
     ];
 
     public const STATE_LABELS = [
@@ -159,6 +161,24 @@ class VehicleOdometerService
         throw ValidationException::withMessages([
             $field => 'Odometer reading cannot be lower than the vehicle\'s current mileage ('.$this->format($baseline).' km). Lowering the current odometer needs an approved odometer correction.',
         ]);
+    }
+
+    /**
+     * Lower the current odometer to an approved corrected reading on a vehicle row the caller has
+     * locked. Only VehicleOdometerCorrectionService may call this, after approval.
+     */
+    public function applyCorrection(Vehicle $vehicle, float $correctedReading, CarbonInterface $approvedAt): void
+    {
+        if (! is_finite($correctedReading) || $correctedReading < 0 || $correctedReading > self::MAX_READING_KM) {
+            throw new \InvalidArgumentException('Corrected odometer reading is out of range.');
+        }
+
+        $vehicle->forceFill([
+            'current_odometer' => round($correctedReading, 2),
+            'odometer_status' => self::STATUS_CONFIRMED,
+            'odometer_source' => 'odometer_correction',
+            'odometer_recorded_at' => CarbonImmutable::instance($approvedAt)->setTimezone((string) config('app.timezone')),
+        ])->save();
     }
 
     private function classify(Vehicle $vehicle): string

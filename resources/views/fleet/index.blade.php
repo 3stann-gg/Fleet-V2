@@ -370,6 +370,7 @@
     <script src="{{ asset('assets/js/vehicle/vehicle-energy.js') }}"></script>
     <script src="{{ asset('assets/js/vehicle/vehicle-motorcycle.js') }}"></script>
     <script src="{{ asset('assets/js/vehicle/vehicle-registration.js') }}"></script>
+    <script src="{{ asset('assets/js/vehicle/vehicle-odometer-correction.js') }}"></script>
     <script src="{{ asset('assets/js/vehicle/vehicle-capabilities.js') }}"></script>
     <script src="{{ asset('assets/js/vehicle/vehicle-image.js') }}"></script>
     <script src="{{ asset('assets/js/vehicle/vehicle-add.js') }}"></script>

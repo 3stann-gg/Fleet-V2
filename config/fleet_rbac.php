@@ -209,6 +209,7 @@ return [
         'fleet_manager' => [
             'dashboard.view',
             'vehicles.view', 'vehicles.create', 'vehicles.update', 'vehicles.archive',
+            'vehicles.odometer_correction.approve',
             'operational_health.view', 'battery_health.update',
             'drivers.view', 'drivers.create', 'drivers.update', 'drivers.archive',
             'driver_performance.view', 'driver_qualifications.update',
