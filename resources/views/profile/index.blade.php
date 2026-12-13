@@ -24,7 +24,7 @@
     }
 
     $profilePhotoUrl = $user->profile_photo
-        ? asset('storage/' . $user->profile_photo)
+        ? route('profile.photo')
         : null;
 
     $roleLabel = $user->role

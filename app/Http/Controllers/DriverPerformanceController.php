@@ -136,7 +136,7 @@ class DriverPerformanceController extends Controller
                         Str::substr((string) $driver->last_name, 0, 1)
                     ),
                     'photo_url' => $driver->photo
-                        ? asset('storage/'.Str::of($driver->photo)->trim('/'))
+                        ? route('drivers.photo', $driver)
                         : null,
                     'status' => $driver->status,
                     'assigned_vehicle' => $driver->vehicle?->display_label,

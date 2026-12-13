@@ -155,10 +155,7 @@
 
     $profilePhotoUrl =
         $sidebarUser?->profile_photo
-            ? asset(
-                'storage/' .
-                $sidebarUser->profile_photo
-            )
+            ? route('profile.photo')
             : null;
 
     $roleLabel =

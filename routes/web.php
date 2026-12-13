@@ -173,6 +173,14 @@ Route::middleware([
         [ProfileController::class, 'edit']
     )->name('profile.edit');
 
+    Route::get('/profile/photo', [ProfileController::class, 'photo'])->name('profile.photo');
+
+    /*
+    | Driver photos are also shown in Driver Performance, so access is decided by
+    | DriverController::photo rather than the Driver module middleware.
+    */
+    Route::get('/drivers/{driver}/photo', [DriverController::class, 'photo'])->name('drivers.photo');
+
     Route::patch(
         '/profile',
         [ProfileController::class, 'update']
