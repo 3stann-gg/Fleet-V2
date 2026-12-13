@@ -1067,3 +1067,45 @@
     }
   }
 }
+
+/* Odometer correction panel (View Vehicle modal) */
+.odometer-correction-panel .odometer-correction-form,
+.odometer-correction-panel .odometer-correction-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.odometer-correction-panel input,
+.odometer-correction-panel textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #d0d7e2;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.odometer-correction-panel .odometer-correction-title {
+  font-weight: 600;
+}
+
+.odometer-correction-panel .odometer-correction-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.odometer-correction-panel .odometer-correction-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.odometer-correction-panel .odometer-correction-history {
+  margin-top: 8px;
+}
+
+#viewVehicleModal .odometer-correction-panel[hidden],
+.odometer-correction-panel .odometer-correction-form[hidden] {
+  display: none;
+}

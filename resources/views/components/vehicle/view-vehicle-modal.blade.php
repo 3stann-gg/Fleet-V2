@@ -255,6 +255,8 @@
           <small id="viewMileageStatus"></small>
         </div>
 
+        <div class="view-vehicle-detail-item full-width odometer-correction-panel" id="viewOdometerCorrection" hidden></div>
+
         <div class="view-vehicle-detail-item" data-view-energy-field="fuel">
           <label>Tank Capacity</label>
           <p id="viewTankCapacity"></p>

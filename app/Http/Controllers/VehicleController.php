@@ -7,6 +7,7 @@ use App\Models\FleetSetting;
 use App\Models\Vehicle;
 use App\Models\VehicleCapability;
 use App\Services\AuditLogService;
+use App\Services\VehicleOdometerCorrectionService;
 use App\Services\VehicleOdometerService;
 use App\Services\VehicleOperationalHealthService;
 use App\Services\VehicleRegistrationService;
@@ -595,6 +596,8 @@ class VehicleController extends Controller
             'operational_health' => $healthService->summarize($vehicle),
 
             'registration' => app(VehicleRegistrationService::class)->present($vehicle, $user),
+
+            'odometer_correction' => app(VehicleOdometerCorrectionService::class)->present($vehicle, $user),
         ]);
     }
 

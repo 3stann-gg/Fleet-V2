@@ -33,6 +33,7 @@ use App\Http\Controllers\UserAccountController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\VehicleController;
 use App\Http\Controllers\VehicleMaintenancePlanController;
+use App\Http\Controllers\VehicleOdometerCorrectionController;
 use App\Http\Controllers\VehicleTrackingController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -257,6 +258,13 @@ Route::middleware([
             '/fleet/{vehicle}/restore',
             [VehicleController::class, 'restore']
         )->name('vehicles.restore');
+
+        Route::post('/fleet/{vehicle}/odometer-corrections', [VehicleOdometerCorrectionController::class, 'store'])
+            ->name('vehicles.odometer-corrections.store');
+        Route::post('/fleet/odometer-corrections/{correction}/approve', [VehicleOdometerCorrectionController::class, 'approve'])
+            ->name('vehicles.odometer-corrections.approve');
+        Route::post('/fleet/odometer-corrections/{correction}/reject', [VehicleOdometerCorrectionController::class, 'reject'])
+            ->name('vehicles.odometer-corrections.reject');
 
         Route::get(
             '/sanitation',

@@ -339,6 +339,11 @@ class Vehicle extends Model
         return $this->hasMany(Maintenance::class);
     }
 
+    public function odometerCorrections(): HasMany
+    {
+        return $this->hasMany(VehicleOdometerCorrection::class);
+    }
+
     public function fuelLogs(): HasMany
     {
         return $this->hasMany(FuelLog::class);

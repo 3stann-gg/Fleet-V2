@@ -511,6 +511,7 @@ function initViewVehicleModal() {
 
             populateViewVehicleModal(modal, data.vehicle);
             window.VehicleRegistrationFields?.renderView(modal, data.registration);
+            window.VehicleOdometerCorrection?.renderView(modal, data.odometer_correction, data.vehicle.id);
 
             openVehicleDetailsModal(modal);
         } catch (error) {
