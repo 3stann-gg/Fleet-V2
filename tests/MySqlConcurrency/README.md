@@ -21,7 +21,7 @@ The harness fails closed unless all of these conditions are verified:
 - `APP_ENV` is exactly `testing` and the explicit opt-in is `1`.
 - The connection is exactly `127.0.0.1:33087`, database `fleet_concurrency_test`, and account `fleet_concurrency@%`.
 - `DB_URL` is empty and the dedicated connection has no URL fallback.
-- MySQL reports version 8, InnoDB, the expected server UUID, and an independent connection ID.
+- The server matches `MYSQL_CONCURRENCY_ENGINE`: MySQL reports version 8; MariaDB reports 11.8 with `innodb_snapshot_isolation` ON. Both must report InnoDB, the expected server identity (`@@server_uuid` on MySQL, `@@server_uid` on MariaDB), and an independent connection ID. A MySQL run never accepts a MariaDB server, and the reverse.
 - The read-only sentinel lives in the separate `fleet_concurrency_guard_test` schema and contains the externally generated instance UUID and current MySQL server UUID. The test account receives only `SELECT` on that sentinel table.
 - No active, mandatory, automatically activated, global, cross-schema, administrative, proxy, or grant-option privileges exist.
 - Every migrated base table uses InnoDB.
@@ -54,6 +54,24 @@ docker compose --env-file .env.mysql-concurrency -f docker-compose.mysql-concurr
 ```
 
 Generate a new instance UUID before the next container initialization.
+
+## MariaDB mode (production engine)
+
+Production runs MariaDB 11.8 through the Laravel `mysql` driver with `innodb_snapshot_isolation` ON. To run every mode against that engine instead of MySQL 8.4, set `MYSQL_CONCURRENCY_ENGINE=mariadb` in `.env.mysql-concurrency` and use the MariaDB Compose file. It has the same endpoint, account, sentinel and tmpfs storage. Run only one of the two services at a time, because both bind `127.0.0.1:33087`.
+
+```powershell
+docker compose --env-file .env.mysql-concurrency -f docker-compose.mariadb-concurrency.yml up -d --wait
+php tests/MySqlConcurrency/bin/run.php --prepare-and-smoke
+docker compose --env-file .env.mysql-concurrency -f docker-compose.mariadb-concurrency.yml down --volumes --remove-orphans
+```
+
+The engine changes only what the two servers really do differently:
+
+- A `FOR UPDATE NOWAIT` conflict is error 3572 on MySQL and error 1205 on MariaDB. Route provenance row-lock evidence expects the configured engine's code.
+- MariaDB drops the audit-failure CHECK constraint with `DROP CONSTRAINT`, not MySQL's `DROP CHECK`.
+- Under snapshot isolation, a transaction that locks a row another transaction committed after its snapshot fails with error 1020. The application's bounded retry (`MySqlDeadlockRetryService`) reruns it. MariaDB runs therefore accept a repeated first lock (`vehicles>vehicles>maintenances`) and a repeated authority attempt for the same vehicle, within the three-attempt bound. Every attempt must still take its locks in the approved order, and the business outcome must be the same as on MySQL.
+
+The disposable MySQL service runs with `--disable-log-bin`. With a binary log, MySQL refuses `CREATE TRIGGER` (error 1419) from the non-SUPER test account, which the LOG 1 identity migration needs.
 
 ## Worker cleanup and current scope
 

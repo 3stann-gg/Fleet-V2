@@ -497,7 +497,7 @@ it('reports worker startup causes while redacting concurrency credentials', func
 it('builds a notification-specific enforced audit failure constraint', function () {
     $constraintName = AuditFailureConstraint::PREFIX.'abcdef123456';
     $addStatement = AuditFailureConstraint::addStatement($constraintName, 42);
-    $dropStatement = AuditFailureConstraint::dropStatement($constraintName);
+    $dropStatement = AuditFailureConstraint::dropStatement($constraintName, 'mysql');
 
     expect($addStatement)->toContain('ALTER TABLE `audit_logs` ADD CONSTRAINT')
         ->and($addStatement)->toContain("`action` = 'Notification Resolved'")
@@ -1455,7 +1455,8 @@ it('keeps normal SQLite configuration isolated and business concurrency executio
         ->and($businessSpecifications)->toContain('new AuditFailureConstraint')
         ->and($auditFailureConstraint)->toContain("->where('CONSTRAINT_SCHEMA', HarnessSafetyPolicy::DATABASE)")
         ->and($auditFailureConstraint)->toContain("->where('TABLE_NAME', 'audit_logs')")
-        ->and($auditFailureConstraint)->toContain('DROP CHECK');
+        ->and($auditFailureConstraint)->toContain('DROP CHECK')
+        ->and($auditFailureConstraint)->toContain('DROP CONSTRAINT');
 });
 
 /*
@@ -1572,3 +1573,38 @@ it('accepts the MariaDB service command only in MariaDB mode', function () {
 
     expect(fn () => HarnessSafetyPolicy::assertDisposableMySqlStorage($container))->toThrow(RuntimeException::class, 'command');
 });
+
+it('drops the audit failure CHECK constraint with the engine-specific clause', function () {
+    $constraintName = AuditFailureConstraint::PREFIX.'0123456789ab';
+
+    expect(AuditFailureConstraint::dropStatement($constraintName, 'mysql'))->toBe("ALTER TABLE `audit_logs` DROP CHECK `{$constraintName}`")
+        ->and(AuditFailureConstraint::dropStatement($constraintName, 'mariadb'))->toBe("ALTER TABLE `audit_logs` DROP CONSTRAINT `{$constraintName}`")
+        ->and(fn () => AuditFailureConstraint::dropStatement($constraintName, 'sqlite'))->toThrow(RuntimeException::class);
+});
+
+it('accepts a MariaDB snapshot-conflict retry only when every attempt keeps the lock order', function (string $order, string $engine, bool $accepted) {
+    expect(HarnessSafetyPolicy::locksInOrder($order, 'vehicles', 'maintenances', $engine))->toBe($accepted);
+})->with([
+    'mysql direct order' => ['vehicles>maintenances', 'mysql', true],
+    'mysql does not accept a retry shape' => ['vehicles>vehicles>maintenances', 'mysql', false],
+    'mariadb direct order' => ['vehicles>maintenances', 'mariadb', true],
+    'mariadb retry after the vehicle lock' => ['vehicles>vehicles>maintenances', 'mariadb', true],
+    'mariadb retry after both locks' => ['vehicles>maintenances>vehicles>maintenances', 'mariadb', true],
+    'mariadb reversed order' => ['maintenances>vehicles', 'mariadb', false],
+    'mariadb maintenance lock never taken' => ['vehicles>vehicles', 'mariadb', false],
+    'mariadb lookalike table' => ['vehicles>maintenances_backup', 'mariadb', false],
+    'mariadb empty' => ['', 'mariadb', false],
+]);
+
+it('accepts repeated MariaDB authority attempts only for the same vehicle within the retry bound', function (array $actual, array $expected, string $engine, bool $accepted) {
+    expect(HarnessSafetyPolicy::matchesAuthorityHistory($actual, $expected, $engine))->toBe($accepted);
+})->with([
+    'mysql exact' => [[6], [6], 'mysql', true],
+    'mysql repeat refused' => [[6, 6], [6], 'mysql', false],
+    'mariadb exact' => [[6], [6], 'mariadb', true],
+    'mariadb snapshot retry' => [[6, 6], [6], 'mariadb', true],
+    'mariadb retry before reassignment' => [[6, 6, 7], [6, 7], 'mariadb', true],
+    'mariadb other vehicle' => [[6, 7], [6], 'mariadb', false],
+    'mariadb beyond the retry bound' => [[6, 6, 6, 6], [6], 'mariadb', false],
+    'mariadb no attempt' => [[], [6], 'mariadb', false],
+]);

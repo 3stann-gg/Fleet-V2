@@ -48,9 +48,14 @@ final class HarnessSafetyPolicy
     /** MySQL ER_LOCK_NOWAIT; MariaDB reports a NOWAIT conflict as ER_LOCK_WAIT_TIMEOUT. */
     private const NOWAIT_LOCK_ERROR = [self::ENGINE_MYSQL => 3572, self::ENGINE_MARIADB => 1205];
 
-    /** @var array<string, list<string>> */
+    /**
+     * Approved server commands. The disposable MySQL service runs without a binary log: with binlog on, MySQL refuses
+     * CREATE TRIGGER (error 1419) from the non-SUPER test account, which the LOG 1 identity migration needs.
+     *
+     * @var array<string, list<string>>
+     */
     private const SERVER_COMMANDS = [
-        self::ENGINE_MYSQL => ['--default-storage-engine=InnoDB'],
+        self::ENGINE_MYSQL => ['--default-storage-engine=InnoDB', '--disable-log-bin'],
         self::ENGINE_MARIADB => ['--default-storage-engine=InnoDB', '--innodb-snapshot-isolation=ON'],
     ];
 
@@ -180,6 +185,49 @@ final class HarnessSafetyPolicy
             : (getenv('MYSQL_CONCURRENCY_ENGINE') ?: self::ENGINE_MYSQL);
 
         return self::assertEngine((string) $engine);
+    }
+
+    /**
+     * Whether a worker's recorded row-lock order starts with $first then $second. On MariaDB, snapshot isolation can
+     * abort an attempt with error 1020 at the first lock, and the application's bounded retry then reruns the whole
+     * transaction, so the order may repeat $first (optionally after $second) before the attempt that succeeds. Every
+     * attempt must still take $first before $second; MySQL runs keep the exact original expectation.
+     */
+    public static function locksInOrder(string $order, string $first, string $second, string $engine): bool
+    {
+        if (self::assertEngine($engine) === self::ENGINE_MYSQL) {
+            return str_starts_with($order, "{$first}>{$second}");
+        }
+
+        $first = preg_quote($first, '/');
+        $second = preg_quote($second, '/');
+
+        return preg_match("/^({$first}>({$second}>)?)*{$first}>{$second}(>|$)/", $order) === 1;
+    }
+
+    /**
+     * Whether a recorded authority-attempt history matches the expected one. MySQL runs must match exactly. On
+     * MariaDB, a snapshot conflict (error 1020) reruns the authority transaction, which records the same vehicle again,
+     * so consecutive repeats are accepted within the application's three-attempt retry bound.
+     *
+     * @param  list<int>  $actual
+     * @param  list<int>  $expected
+     */
+    public static function matchesAuthorityHistory(array $actual, array $expected, string $engine): bool
+    {
+        if (self::assertEngine($engine) === self::ENGINE_MYSQL || $actual === $expected) {
+            return $actual === $expected;
+        }
+
+        $collapsed = [];
+
+        foreach ($actual as $vehicleId) {
+            if ($collapsed === [] || end($collapsed) !== $vehicleId) {
+                $collapsed[] = $vehicleId;
+            }
+        }
+
+        return $collapsed === $expected && count($actual) <= 3 * count($expected);
     }
 
     public static function nowaitLockErrorCode(string $engine): int

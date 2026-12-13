@@ -19,7 +19,7 @@ function rpsStorage(): array
         'Binds' => ['D:\\synthetic\\init.sh:/docker-entrypoint-initdb.d/01-concurrency-guard.sh:ro'],
         'Mounts' => null, 'VolumesFrom' => null],
         'Mounts' => [['Type' => 'bind', 'Destination' => '/docker-entrypoint-initdb.d/01-concurrency-guard.sh', 'RW' => false]],
-        'Config' => ['Cmd' => ['--default-storage-engine=InnoDB'], 'Entrypoint' => ['docker-entrypoint.sh'],
+        'Config' => ['Cmd' => ['--default-storage-engine=InnoDB', '--disable-log-bin'], 'Entrypoint' => ['docker-entrypoint.sh'],
             'Volumes' => ['/var/lib/mysql' => []]]];
 }
 
