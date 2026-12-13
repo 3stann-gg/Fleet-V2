@@ -337,8 +337,12 @@ function populateEditDriverModal(modal, row) {
       row.dataset.email
   );
   setEditDriverFieldValue(
-      "editDriverExperience",
-      row.dataset.experience
+      "editDriverDrivingSince",
+      row.dataset.drivingSince
+  );
+  setEditDriverFieldValue(
+      "editDriverMedicalCertificateExpiry",
+      row.dataset.medicalCertificateExpiry
   );
   setEditDriverFieldValue(
       "editDriverAddress",
@@ -575,8 +579,12 @@ async function initEditDriverModal() {
         document.getElementById("editDriverEmail").value
     );
     formData.append(
-        "experience",
-        document.getElementById("editDriverExperience").value
+        "driving_since",
+        document.getElementById("editDriverDrivingSince")?.value || ""
+    );
+    formData.append(
+        "medical_certificate_expiry",
+        document.getElementById("editDriverMedicalCertificateExpiry")?.value || ""
     );
     formData.append(
         "address",

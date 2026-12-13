@@ -84,7 +84,7 @@ class DispatchSuitabilityService
         $defaultDurationHours = $this->eligibility->defaultDurationHours();
         $conflictCandidates = $this->eligibility->conflictCandidatesForReservation($reservation, $defaultDurationHours);
 
-        $candidates = Vehicle::query()
+        $candidates = $this->eligibility->withPreloadedDriverTripsForReservation($reservation, $defaultDurationHours, fn (): Collection => Vehicle::query()
             ->whereNull('archived_at')
             ->with([
                 'capabilities',
@@ -104,7 +104,7 @@ class DispatchSuitabilityService
                             && (int) $reservation->driver_id === (int) $driver->id,
                     ];
                 });
-            })
+            }))
             ->sortBy(fn (array $candidate): array => [
                 self::STATUS_ORDER[$candidate['status']] ?? 99,
                 $candidate['readiness']['state'] === 'ready' ? 0 : 1,

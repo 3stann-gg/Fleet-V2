@@ -2931,7 +2931,7 @@ class DispatchController extends Controller
         | Flatten Vehicle + Driver Pairs
         |--------------------------------------------------------------------------
         */
-        $pairs = $vehicles
+        $buildPairs = fn () => $vehicles
             ->flatMap(
                 function (
                     Vehicle $vehicle
@@ -3067,7 +3067,10 @@ class DispatchController extends Controller
                             }
                         );
                 }
-            )
+            );
+        $pairs = ($reservation
+            ? $eligibilityService->withPreloadedDriverTripsForReservation($reservation, $defaultDurationHours, $buildPairs)
+            : $buildPairs())
             ->sortBy(fn (array $pair): int => $pair['pair_selectable'] ? 0 : 1)
             ->values();
 

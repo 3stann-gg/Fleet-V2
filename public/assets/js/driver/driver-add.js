@@ -255,8 +255,12 @@ async function initDriverAdd() {
       );
       formData.append("assigned_vehicle_id", vehicle || "");
       formData.append(
-          "experience",
-          document.getElementById("driverExperience").value,
+          "driving_since",
+          document.getElementById("driverDrivingSince")?.value || "",
+      );
+      formData.append(
+          "medical_certificate_expiry",
+          document.getElementById("driverMedicalCertificateExpiry")?.value || "",
       );
       formData.append("status", document.getElementById("driverStatus").value);
       formData.append(

@@ -10,7 +10,10 @@ use App\Models\VehicleCapability;
 use App\Services\Clinical1\VehicleRequirements;
 use App\Support\AssignmentEligibility;
 use Carbon\CarbonImmutable;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class ReservationAssignmentEligibilityService
@@ -20,6 +23,9 @@ class ReservationAssignmentEligibilityService
         'Approved',
         'Scheduled',
     ];
+
+    /** @var array{key: string, rows: Collection<int, Reservation>}|null */
+    private ?array $preloadedTrips = null;
 
     public function __construct(
         private DriverLicenseCompatibilityService $licenseCompatibility,
@@ -213,7 +219,7 @@ class ReservationAssignmentEligibilityService
             false,
         );
 
-        return Vehicle::query()
+        return $this->withPreloadedDriverTrips($requestedAt, $requestedEnd, $existingReservation?->id, fn (): Collection => Vehicle::query()
             ->with(['capabilities', 'drivers.licenseCodes', 'drivers.qualifications'])
             ->whereNull('archived_at')
             ->where(function ($query) use ($existingVehicleId) {
@@ -273,7 +279,7 @@ class ReservationAssignmentEligibilityService
                 $vehicle->setAttribute('reservation_eligibility_message', $firstReason);
 
                 return $vehicle;
-            });
+            }));
     }
 
     private function validatePairPresence(?int $vehicleId, ?int $driverId): void
@@ -355,11 +361,12 @@ class ReservationAssignmentEligibilityService
 
         // A delayed departure shifts the trip later, so the license must cover the shifted end too.
         $effectiveStart = $start->max(CarbonImmutable::now());
+        $coverageEnd = $effectiveStart->addSeconds((int) $start->diffInSeconds($end, true));
         $compatibility = $this->licenseCompatibility->evaluate(
             $driver,
             $vehicle,
             $start,
-            $effectiveStart->addSeconds((int) $start->diffInSeconds($end, true)),
+            $coverageEnd,
         );
 
         foreach ([
@@ -384,7 +391,19 @@ class ReservationAssignmentEligibilityService
             $advisories[] = ['code' => 'license_advisory', 'message' => $warning];
         }
 
-        // Locked checks stop early so conflict rows are locked only for an otherwise eligible pair.
+        $medical = $this->medicalCertificateFailure($driver, $coverageEnd);
+
+        if ($medical !== null) {
+            $fail('driver_medical_certificate', $medical);
+        }
+
+        $experience = $this->experienceFailure($driver, $vehicle, $start);
+
+        if ($experience !== null) {
+            $fail('driver_experience', $experience);
+        }
+
+        // Locked checks stop early so conflict and workload rows are locked only for an otherwise eligible pair.
         if ($failures === [] || ! $lock) {
             $conflict = $this->scheduleConflict(
                 $vehicle,
@@ -402,7 +421,242 @@ class ReservationAssignmentEligibilityService
             }
         }
 
+        if ($failures === [] || ! $lock) {
+            $workload = $this->workloadFailure($driver, $start, $end, $exceptReservationId, $lock, $defaultDurationHours);
+
+            if ($workload !== null) {
+                $fail('driver_workload', $workload);
+            }
+        }
+
         return new AssignmentEligibility($failures, $advisories);
+    }
+
+    /**
+     * The medical certificate must be recorded and valid through the day the trip ends.
+     */
+    private function medicalCertificateFailure(Driver $driver, CarbonImmutable $coverageEnd): ?string
+    {
+        $expiry = $driver->medical_certificate_expiry;
+
+        if ($expiry === null) {
+            return 'Driver has no recorded medical certificate.';
+        }
+
+        $expiryDate = $expiry->toDateString();
+
+        if ($expiryDate < CarbonImmutable::now()->toDateString()) {
+            return "Driver's medical certificate expired on {$expiryDate}.";
+        }
+
+        if ($expiryDate < $coverageEnd->toDateString()) {
+            return "Driver's medical certificate expires on {$expiryDate}, before the trip ends.";
+        }
+
+        return null;
+    }
+
+    /**
+     * Minimum whole years of driving experience for the vehicle type, counted at the trip start.
+     */
+    private function experienceFailure(Driver $driver, Vehicle $vehicle, CarbonImmutable $start): ?string
+    {
+        $type = (string) $vehicle->vehicle_type;
+        $minimum = (int) (config("fleet_driver_criteria.minimum_experience_years.by_vehicle_type.{$type}")
+            ?? config('fleet_driver_criteria.minimum_experience_years.default', 0));
+
+        if ($minimum <= 0) {
+            return null;
+        }
+
+        $years = $driver->experienceYearsAt($start);
+        $requirement = ($type !== '' ? "{$type} assignments require" : 'This assignment requires')
+            ." at least {$minimum} ".Str::plural('year', $minimum).' of driving experience.';
+
+        if ($years === null) {
+            return "Driver's driving start date is not recorded. {$requirement}";
+        }
+
+        if ($years < $minimum) {
+            return "Driver has {$years} ".Str::plural('year', $years)." of driving experience. {$requirement}";
+        }
+
+        return null;
+    }
+
+    /**
+     * Trips less than the minimum rest apart form one duty period, whose total trip time may not
+     * exceed the maximum. Open trips use their planned interval, extended while a started trip
+     * is still running; completed trips count with their actual start and completion times.
+     */
+    private function workloadFailure(
+        Driver $driver,
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+        ?int $exceptReservationId,
+        bool $lock,
+        int $defaultDurationHours,
+    ): ?string {
+        $maxMinutes = max(1, (int) config('fleet_driver_criteria.workload.max_duty_hours', 10)) * 60;
+        $restMinutes = max(0, (int) config('fleet_driver_criteria.workload.min_rest_hours', 8)) * 60;
+        $intervals = $this->driverTripIntervals($driver, $start, $end, $exceptReservationId, $lock, $defaultDurationHours);
+        $intervals[] = ['start' => $start, 'end' => $end, 'requested' => true];
+        usort($intervals, fn (array $a, array $b): int => $a['start'] <=> $b['start']);
+
+        $period = null;
+        $current = null;
+
+        foreach ($intervals as $interval) {
+            if ($current === null || $interval['start']->gte($current['end']->addMinutes($restMinutes))) {
+                if ($current !== null && $current['requested']) {
+                    $period = $current;
+                }
+                $current = ['end' => $interval['end'], 'minutes' => 0, 'covered_until' => null, 'requested' => false];
+            }
+
+            // Count overlapping time once, so the total is the time actually spent on trips.
+            $countFrom = $current['covered_until'] === null ? $interval['start'] : $interval['start']->max($current['covered_until']);
+
+            if ($interval['end']->gt($countFrom)) {
+                $current['minutes'] += (int) $countFrom->diffInMinutes($interval['end'], true);
+                $current['covered_until'] = $interval['end'];
+            }
+
+            $current['end'] = $current['end']->max($interval['end']);
+            $current['requested'] = $current['requested'] || ($interval['requested'] ?? false);
+        }
+
+        if ($current !== null && $current['requested']) {
+            $period = $current;
+        }
+
+        if ($period === null || $period['minutes'] <= $maxMinutes) {
+            return null;
+        }
+
+        $maxHours = intdiv($maxMinutes, 60);
+        $restHours = intdiv($restMinutes, 60);
+        $hours = rtrim(rtrim(number_format($period['minutes'] / 60, 1), '0'), '.');
+
+        return "Driver would exceed {$maxHours} hours of trips without an {$restHours}-hour rest ({$hours} hours in this duty period).";
+    }
+
+    /**
+     * Trip intervals of the driver's open and completed reservations near the requested trip.
+     *
+     * @return list<array{start: CarbonImmutable, end: CarbonImmutable}>
+     */
+    private function driverTripIntervals(
+        Driver $driver,
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+        ?int $exceptReservationId,
+        bool $lock,
+        int $defaultDurationHours,
+    ): array {
+        $preloaded = $this->preloadedTrips;
+
+        if (! $lock && $preloaded !== null && $preloaded['key'] === $this->tripWindowKey($start, $end, $exceptReservationId)) {
+            $reservations = $preloaded['rows']->where('driver_id', $driver->id);
+        } else {
+            $query = $this->driverTripQuery($start, $end, $exceptReservationId)->where('driver_id', $driver->id);
+
+            if ($lock) {
+                $query->lockForUpdate();
+            }
+
+            $reservations = $query->get();
+        }
+
+        $now = CarbonImmutable::now();
+
+        return $reservations->map(function (Reservation $reservation) use ($defaultDurationHours, $now): array {
+            $planned = $this->plannedInterval($reservation, $defaultDurationHours);
+            $startedAt = $reservation->dispatch?->started_at;
+            $completedAt = $reservation->dispatch?->completed_at;
+
+            if ($startedAt === null) {
+                return ['start' => $planned['start'], 'end' => $planned['end']];
+            }
+
+            $startedAt = CarbonImmutable::instance($startedAt);
+
+            if ($completedAt !== null) {
+                return ['start' => $startedAt, 'end' => CarbonImmutable::instance($completedAt)->max($startedAt)];
+            }
+
+            $length = (int) $planned['start']->diffInSeconds($planned['end'], true);
+
+            return ['start' => $startedAt, 'end' => $planned['end']->max($startedAt->addSeconds($length))->max($now)];
+        })->values()->all();
+    }
+
+    /**
+     * Open and completed reservations near a requested trip, for the workload check.
+     *
+     * A duty period holds at most max_duty_hours of trips joined by gaps shorter than the rest,
+     * so four days on either side covers every trip that could join the requested one.
+     *
+     * @return Builder<Reservation>
+     */
+    private function driverTripQuery(CarbonImmutable $start, CarbonImmutable $end, ?int $exceptReservationId): Builder
+    {
+        $query = Reservation::query()
+            ->with(['routePlan:id,reservation_id,estimated_time', 'dispatch:id,reservation_id,started_at,completed_at'])
+            ->whereNotNull('driver_id')
+            ->whereNull('archived_at')
+            ->whereIn('status', [...self::CONFLICTING_STATUSES, 'Completed'])
+            ->whereBetween('schedule_date', [$start->subDays(4)->toDateString(), $end->addDays(4)->toDateString()])
+            ->orderBy('id');
+
+        if ($exceptReservationId !== null) {
+            $query->where('id', '!=', $exceptReservationId);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Run a read-only assessment of many pairs for one requested trip with every driver's nearby
+     * trips loaded once. The preload applies only to unlocked checks of that exact trip window
+     * and is discarded when the callback returns, so it never outlives the comparison.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function withPreloadedDriverTrips(CarbonImmutable $start, CarbonImmutable $end, ?int $exceptReservationId, Closure $callback): mixed
+    {
+        $previous = $this->preloadedTrips;
+        $this->preloadedTrips = [
+            'key' => $this->tripWindowKey($start, $end, $exceptReservationId),
+            'rows' => $this->driverTripQuery($start, $end, $exceptReservationId)->get(),
+        ];
+
+        try {
+            return $callback();
+        } finally {
+            $this->preloadedTrips = $previous;
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function withPreloadedDriverTripsForReservation(Reservation $reservation, ?int $defaultDurationHours, Closure $callback): mixed
+    {
+        $interval = $this->plannedInterval($reservation, $defaultDurationHours ?? $this->defaultDurationHours());
+
+        return $this->withPreloadedDriverTrips($interval['start'], $interval['end'], $reservation->id, $callback);
+    }
+
+    private function tripWindowKey(CarbonImmutable $start, CarbonImmutable $end, ?int $exceptReservationId): string
+    {
+        return $start->toIso8601String().'|'.$end->toIso8601String().'|'.($exceptReservationId ?? '-');
     }
 
     /**

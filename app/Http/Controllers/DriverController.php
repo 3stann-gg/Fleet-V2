@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -302,6 +303,17 @@ class DriverController extends Controller
                         'nullable',
                         'integer',
                         'min:0',
+                    ],
+
+                    'driving_since' => [
+                        'nullable',
+                        'date',
+                        'before_or_equal:today',
+                    ],
+
+                    'medical_certificate_expiry' => [
+                        'nullable',
+                        'date',
                     ],
 
                     'address' => [
@@ -700,6 +712,8 @@ class DriverController extends Controller
                     ->ignore($driver->user_id),
             ],
             'experience' => 'nullable|integer|min:0',
+            'driving_since' => 'nullable|date|before_or_equal:today',
+            'medical_certificate_expiry' => 'nullable|date',
             'address' => 'nullable|string',
             'emergency_contact' => 'nullable|string|max:20',
             'notes' => 'nullable|string',
@@ -1281,6 +1295,10 @@ class DriverController extends Controller
                     $licenseExpiringSoon
                 );
                 $driver->setAttribute(
+                    'experience_display',
+                    $this->experienceDisplay($driver)
+                );
+                $driver->setAttribute(
                     'photo_url',
                     $driver->photo
                         ? route('drivers.photo', $driver)
@@ -1431,6 +1449,25 @@ class DriverController extends Controller
         ]);
     }
 
+    /**
+     * Experience shown to staff: derived from the recorded driving start date, or the legacy
+     * self-reported years clearly marked as such when no start date is recorded.
+     */
+    private function experienceDisplay(Driver $driver): string
+    {
+        $years = $driver->experienceYearsAt(now());
+
+        if ($years !== null) {
+            return $years.' '.Str::plural('year', $years).' (driving since '.$driver->driving_since->format('Y-m-d').')';
+        }
+
+        if ($driver->experience !== null) {
+            return $driver->experience.' '.Str::plural('year', (int) $driver->experience).' (self-reported; driving start date not recorded)';
+        }
+
+        return 'Not Recorded';
+    }
+
     private function getDriverAuditValues(
         Driver $driver
     ): array {
@@ -1462,6 +1499,10 @@ class DriverController extends Controller
             'contact_number' => $driver->contact_number,
 
             'experience' => $driver->experience,
+
+            'driving_since' => $driver->driving_since?->format('Y-m-d'),
+
+            'medical_certificate_expiry' => $driver->medical_certificate_expiry?->format('Y-m-d'),
 
             'assigned_vehicle_id' => $driver->assigned_vehicle_id,
 
